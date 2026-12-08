@@ -18,7 +18,7 @@ class LlmModel(BaseModel, table=True):
     __tablename__ = "llm_model"
 
     id: int = Field(default=None, primary_key=True, unique=True)
-    name: str = Field(..., unique=True, index=True, description="The model identifier (e.g. gemini-3.1-pro-preview)")
+    name: str = Field(..., unique=True, index=True, description="The model identifier (e.g. gemini-4-carbon)")
 
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),

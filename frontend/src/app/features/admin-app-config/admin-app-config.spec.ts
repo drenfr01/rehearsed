@@ -12,16 +12,16 @@ describe('AdminAppConfig', () => {
   let httpTesting: HttpTestingController;
 
   const mockModels = [
-    { id: 1, name: 'gemini-3.1-pro-preview' },
-    { id: 2, name: 'gemini-3.1-flash-lite-preview' },
-    { id: 3, name: 'gemini-3-flash-preview' },
+    { id: 1, name: 'gemini-4-carbon' },
+    { id: 2, name: 'gemini-4-hydrogen' },
+    { id: 3, name: 'gemini-4-neon' },
   ];
 
   const mockConfigs = [
-    { agent_type: 'student_agent', llm_model_id: 3, llm_model_name: 'gemini-3-flash-preview' },
-    { agent_type: 'student_choice_agent', llm_model_id: 2, llm_model_name: 'gemini-3.1-flash-lite-preview' },
-    { agent_type: 'inline_feedback', llm_model_id: 3, llm_model_name: 'gemini-3-flash-preview' },
-    { agent_type: 'summary_feedback', llm_model_id: 1, llm_model_name: 'gemini-3.1-pro-preview' },
+    { agent_type: 'student_agent', llm_model_id: 3, llm_model_name: 'gemini-4-neon' },
+    { agent_type: 'student_choice_agent', llm_model_id: 2, llm_model_name: 'gemini-4-hydrogen' },
+    { agent_type: 'inline_feedback', llm_model_id: 3, llm_model_name: 'gemini-4-neon' },
+    { agent_type: 'summary_feedback', llm_model_id: 1, llm_model_name: 'gemini-4-carbon' },
   ];
 
   beforeEach(async () => {
@@ -100,7 +100,7 @@ describe('AdminAppConfig', () => {
     req.flush({
       agent_type: 'student_agent',
       llm_model_id: 1,
-      llm_model_name: 'gemini-3.1-pro-preview',
+      llm_model_name: 'gemini-4-carbon',
     });
     expect(row.selectedModelId).toBe(1);
   });
@@ -114,7 +114,7 @@ describe('AdminAppConfig', () => {
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-config`).flush({
       agent_type: 'student_agent',
       llm_model_id: 1,
-      llm_model_name: 'gemini-3.1-pro-preview',
+      llm_model_name: 'gemini-4-carbon',
     });
     expect(component.savingAgentType()).toBeNull();
   });

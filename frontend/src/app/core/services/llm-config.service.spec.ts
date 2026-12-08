@@ -31,8 +31,8 @@ describe('LlmConfigService', () => {
   describe('getLlmModels', () => {
     it('should GET /api/v1/llm-models', () => {
       const mockModels = [
-        { id: 1, name: 'gemini-3.1-pro-preview' },
-        { id: 2, name: 'gemini-3-flash-preview' },
+        { id: 1, name: 'gemini-4-carbon' },
+        { id: 2, name: 'gemini-4-hydrogen' },
       ];
 
       service.getLlmModels().subscribe((models) => {
@@ -48,7 +48,7 @@ describe('LlmConfigService', () => {
   describe('getAgentLlmConfigs', () => {
     it('should GET /api/v1/llm-config', () => {
       const mockConfigs: AgentLlmConfig[] = [
-        { agent_type: 'student_agent', llm_model_id: 1, llm_model_name: 'gemini-3.1-pro-preview' },
+        { agent_type: 'student_agent', llm_model_id: 1, llm_model_name: 'gemini-4-carbon' },
       ];
 
       service.getAgentLlmConfigs().subscribe((configs) => {
@@ -67,7 +67,7 @@ describe('LlmConfigService', () => {
       const mockResponse: AgentLlmConfig = {
         agent_type: 'student_agent',
         llm_model_id: 2,
-        llm_model_name: 'gemini-3-flash-preview',
+        llm_model_name: 'gemini-4-hydrogen',
       };
 
       service.updateAgentLlmConfig(update).subscribe((config) => {

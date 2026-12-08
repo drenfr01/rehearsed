@@ -173,7 +173,7 @@ class TestGenerateSummaryFeedback:
                 return_value=mock_feedback_config
             )
             mock_db.agent_llm_config.get_model_name_for_agent = AsyncMock(
-                return_value="gemini-3.1-pro-preview"
+                return_value="gemini-4-carbon"
             )
 
             mock_chain = AsyncMock()
@@ -186,7 +186,7 @@ class TestGenerateSummaryFeedback:
 
             await generate_summary_feedback(1, sample_conversation)
 
-            mock_factory.assert_called_once_with("gemini-3.1-pro-preview")
+            mock_factory.assert_called_once_with("gemini-4-carbon")
             mock_db.agent_llm_config.get_model_name_for_agent.assert_called_once_with(
                 "summary_feedback"
             )
@@ -200,7 +200,7 @@ class TestGenerateSummaryFeedback:
             patch("app.services.summary_feedback.create_chat_llm") as mock_factory,
             patch("app.services.summary_feedback.settings") as mock_settings,
         ):
-            mock_settings.LLM_MODEL = "gemini-3-flash-preview"
+            mock_settings.LLM_MODEL = "gemini-4-hydrogen"
 
             mock_db.feedback.get_feedback_by_type = AsyncMock(
                 return_value=mock_feedback_config
@@ -219,4 +219,4 @@ class TestGenerateSummaryFeedback:
 
             await generate_summary_feedback(1, sample_conversation)
 
-            mock_factory.assert_called_once_with("gemini-3-flash-preview")
+            mock_factory.assert_called_once_with("gemini-4-hydrogen")

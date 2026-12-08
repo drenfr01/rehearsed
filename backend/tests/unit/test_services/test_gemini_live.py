@@ -291,5 +291,5 @@ class TestGeminiLiveSession:
         session._log_audio_debug(b"")
 
     def test_constants(self):
-        assert settings.GEMINI_LIVE_MODEL == "gemini-live-2.5-flash-native-audio"
+        assert settings.GEMINI_LIVE_MODEL == "gemini-4-live"
         assert GEMINI_LIVE_LOCATION == "us-central1"

@@ -18,7 +18,7 @@
 - Avoid deeply nested conditions, exception handling, etc. Use helper functions
 - Use modern Python 3.12+ features whenever possible (`list[str]`, `X | None`, `StrEnum`, `type` aliases, `pathlib.Path` over `os.path`)
 - Use strong typing with dataclasses or pydantic models, avoid large untyped dicts
-- Avoid long parameter lists (> 5–6 args); group cohesive parameters passed together across functions into frozen `slots=True` dataclasses (packing flat public CLI/API kwargs into internal bundles at the boundary)
+- Avoid long parameter lists (> 5–6 args, enforced via `ruff` `PLR0913`); group related, repeated parameters passed across functions into frozen `slots=True` dataclasses (packing flat public CLI/API kwargs into internal bundles at the boundary)
 - Utilize protocols and ABCs to have layers of abstraction and extensibility
 - Avoid magic numbers and utilize config.py files or .env for modularity / easy changes
 
@@ -27,7 +27,7 @@
 - Manage database transactions with a request-scoped `AsyncSession` (Unit of Work) rather than committing repeatedly inside repository methods
 - Use explicit Pydantic request/response DTOs at API boundaries rather than returning raw ORM models directly
 - Use `structlog` with structured key-value fields (never `print()` or interpolated log strings), and catch specific exceptions instead of swallowing errors in broad `except Exception` blocks
-- Keep touched files clean under `ruff` and `ty` (remove refactored files from `[tool.ty.src].exclude`)
+- Keep touched files clean under `ruff` (lint + format), `ty`, and `complexipy` (remove refactored files from `[tool.ty.src].exclude` and any `[tool.complexipy]` ignore list as they are cleaned up)
 
 
 ## Angular (v22+)
@@ -63,6 +63,6 @@
 - Use **Signal Forms (`@angular/forms/signals`)** for all new and refactored forms: hold a typed model `signal<T>(...)`, wrap it with `form()` + declarative schema validators (`required()`, `minLength()`, `email()`, etc.), and bind controls via `[formField]`; use `SignalFormControl` only as a temporary bridge for legacy Reactive Forms during migration
 - For Material dialogs, export explicit `<Name>DialogData` and `<Name>DialogResult` interfaces and type `MatDialogRef<Component, Result>`
 - Use **Angular Aria** primitives and semantic ARIA attributes (e.g., `aria-live="polite"` for dynamic canvas/chat updates) for custom accessible UI
-- Enforce strict TypeScript (v6+)—avoid `any` (use `unknown` + type guards or typed DTO interfaces)
+- Enforce strict TypeScript (v6+)—avoid `any` (use `unknown` + type guards or typed DTO interfaces)—and keep touched files clean under `angular-eslint` (including template accessibility and `sonarjs/cognitive-complexity`) and `prettier`
 - Clean up imperative resources (WebSockets, `AudioContext`, `MediaStream`, `Blob` URLs, Konva stages, listeners) via `DestroyRef.onDestroy()` or `takeUntilDestroyed()`
 - Write behavioral unit tests (using zoneless `TestBed`, `provideHttpClient()` + `provideHttpClientTesting()`, and testing signal/resource state transitions, service interactions, and mocked HTTP/WebSocket flows) rather than empty `should create` stubs

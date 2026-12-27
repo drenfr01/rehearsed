@@ -49,13 +49,14 @@ Rehearsed has grown from an early prototype into a multi-user teacher-training p
 - Introduce clean **interface contracts (Python `Protocol`s)** and wire all concrete implementations in one composition root (`main.py` lifespan + FastAPI `Depends` via `app.state`):
   - **`ClassroomOrchestrator`**: Lets us swap LangGraph ↔ Google ADK ↔ Multi-Session Gemini Live behind a single config switch with zero changes to API routes, admin routes, or Angular.
   - **Framework-free domain models & API DTOs**: Stop leaking `is_resumption` / `interrupt_value` to the browser and stop passing LangChain `BaseMessage` objects into feedback services.
-  - **`Guardrail`, `LiveSessionFactory`, `FeedbackService`, `SpeechToText`, `TextToSpeech`, and `DataStore` protocols**: Eliminate direct imports of global singletons across routers and services, making unit testing and future storage/provider swaps straightforward.
+  - **`Guardrail`, `LiveSessionFactory`, `FeedbackService`, `SpeechToText`, `TextToSpeech`, `ArtifactStore`, and `DataStore` protocols**: Eliminate direct imports of global singletons across routers and services, store whiteboard snapshots cleanly in object storage (GCS), and make unit testing and future provider swaps straightforward.
+  - **Pure `BoardNarrator` helper**: A deterministic, zero-latency Python compiler shared across ADK, Gemini Live, and `FeedbackService` to translate structured whiteboard state and turn diffs into precise mathematical descriptions.
 
 ### Area C: Multi-User Correctness, Security & Scaling Foundations
 - Delete the global `current_scenario` variable; pass `scenario_id` explicitly per session/request and enforce authentication and ownership checks across all scenario endpoints.
-- Keep **Cloud SQL (PostgreSQL)** as the primary relational store (avoiding a costly Firestore rewrite while preserving relational joins, constraints, and ADK's built-in `DatabaseSessionService`), but isolate it behind `DataStore` protocols and migrate queries + Speech-to-Text to non-blocking async I/O so live voice streams never stutter.
+- Keep **Cloud SQL (PostgreSQL)** as the primary relational store (avoiding a costly Firestore rewrite while preserving relational joins, constraints, `JSONB` whiteboard history, and ADK's built-in `DatabaseSessionService`), but isolate it behind `DataStore` protocols and migrate queries + Speech-to-Text to non-blocking async I/O so live voice streams never stutter.
 - Fix frontend reliability bugs: strip MP3 blobs from `localStorage`, chain `login()` → `createSession()`, stop queued audio immediately on Gemini Live interruptions, add Live session resumption, and move WebSocket tokens out of query strings.
-- Move seeding out of module import time, initialize Alembic migrations, consolidate duplicate `admin.py`/`user_content.py` CRUD into shared domain routers, and unify Docker dependencies with `pyproject.toml`/`uv.lock`.
+- Move seeding out of module import time, initialize Alembic migrations (including per-scenario `whiteboard_enabled` / `in_the_moment_feedback_enabled` flags, Turn-0 board seed states, and diagram representation rules), consolidate duplicate `admin.py`/`user_content.py` CRUD into shared domain routers, and unify Docker dependencies with `pyproject.toml`/`uv.lock`.
 
 ### Area D: Replace LangGraph with Google ADK + Deterministic Guardrails
 - Implement `ADKClassroomOrchestrator` behind the `ClassroomOrchestrator` protocol using ADK's `DatabaseSessionService` on existing Cloud SQL.
@@ -66,11 +67,12 @@ Rehearsed has grown from an early prototype into a multi-user teacher-training p
 - Because Gemini Live binds one voice per WebSocket session, support distinct student voices in Rehearsed's 2–3 student classrooms using a **coordinated pool of 1 Live session per student** (`MultiLiveClassroomOrchestrator`). All students receive silent transcript and whiteboard updates so they share context, while only the chosen student speaks natively in their own voice with sub-second latency and natural barge-in.
 - Push async inline feedback and student audio over the same WebSocket connection, eliminating in-memory polling caches (`feedback_cache`, `tts_audio_cache`) and unlocking clean multi-instance Cloud Run scaling. *(If classrooms ever expand beyond ~4–5 students, the modular `ClassroomOrchestrator` + `TextToSpeech` protocols let us also retain a streaming Chat+TTS mode.)*
 
-### Area F: Interactive Shared Whiteboard (Teacher Draws ↔ Student Sees & Draws Back)
-- Embed a vector whiteboard canvas in Angular (**Konva.js + Rough.js** recommended for native Angular integration, crisp coordinate planes, and hand-drawn styling).
-- **Teacher → Student:** On debounced stroke-end or turn-end, send **both** a compressed JPEG snapshot (via Gemini Live's native multimodal image input) **and** a compact JSON summary of board elements so the student understands freehand sketches *and* exact math coordinates.
-- **Student → Teacher:** Use **structured vector tool calling** (`NON_BLOCKING` function calls in Gemini Live) instead of slow, uneditable image generation. Students draw accurately in their own `display_text_color` using both general primitives (`add_text`, `draw_line`, `draw_arrow`, `draw_polyline`, `highlight`) and math helpers (`plot_linear_equation`, `draw_grouped_items`) **while simultaneously explaining their thinking out loud**.
-- Record board state diffs into the conversation transcript so inline and summary feedback evaluate how effectively the teacher uses visual representations.
+### Area F: Interactive Shared Whiteboard (Turn-Based ADK First, Live-Compatible)
+- **Ship Turn-Based ADK Whiteboard First:** Build the whiteboard core as a transport-agnostic layer so V1 ships directly on top of the turn-based `ADKClassroomOrchestrator` (supporting classroom enactments and research studies immediately) and then plugs cleanly into 1-on-1 and Multi-Session Gemini Live via `NON_BLOCKING` function calls without rewriting the canvas or storage stack.
+- **Angular Canvas with 100% Frontend-Owned Layout:** Embed a vector whiteboard in Angular (**Konva.js + Rough.js**) supporting a scenario-configured **Turn-0 Seed State**, minimal teacher tools (pen, text, eraser, undo/redo, clear), a **Pin/Select (`focused_element_id`)** pointing proxy, and extensible **Scenario Primitives** (V1: `equal_groups`, `number_line`, `coordinate_plane`; extensible to arrays/counters). The backend emits pure semantic mathematical parameters (plus optional student "imperfection" flags like `missing_labels`, `unequal_spacing`, `crossed_out`), while Angular owns 100% of deterministic layout and renders student marks in each student's color/hand-drawn style so elements never collide.
+- **Deterministic Board Narrator & Hybrid Grounding:** Before calling the student or feedback models, a pure Python `BoardNarrator` compiles `current_board_state`, `current_turn_board_diff` (explicitly separated from prior history), and `focused_element_id` into a relationship-explicit text description. A compressed image snapshot is passed alongside as secondary multimodal context for teacher freehand sketches, and **Scenario Representation Rules** encode each task's pedagogical diagram conventions.
+- **Non-Destructive History, GCS Snapshots & Mathematical-Invariant Guardrails:** Persist per-object authorship metadata and an append-only `board_history` (`JSONB` in PostgreSQL, explicitly logging `erase` and `clear_board` events and student-work overwrites) so browser refreshes recover full board state. Store snapshots in Google Cloud Storage via `ArtifactStore` (URLs only—never raw Base64 blobs in PostgreSQL or session checkpoints). Validate student actions against deterministic per-primitive mathematical invariants with graceful dialogue-only fallback.
+- **Independent Study Toggles, Langfuse Auditability & Paired Research Export:** Gate `whiteboard_enabled` and `in_the_moment_feedback_enabled` independently per scenario with zero regression on text-only simulations; log raw vs. post-validation actions, `fallback_triggered`, `internal_reasoning` (in ADK mode), prompt versions, and snapshot URLs to Langfuse; and provide a **Paired Turn-by-Turn Research Export** (JSON/CSV) aligning utterances, focus pins, board diffs, snapshot URLs, and feedback.
 
 ---
 
@@ -84,13 +86,14 @@ Each PR is independently reviewable and keeps `main` deployable at every step.
 | **PR 2** | Add Gemini Live WebSocket & Frontend core screen/service tests | Test Hardening | Test `/ws` auth, setup, relay, and teardown on the backend; replace `should create` stubs with real behavioral tests for Classroom, 1-on-1, `GeminiLiveService`, and interceptors. | None (Low) | Backend `gemini_live.py` and frontend Classroom/Live coverage >80%; CI enforces `ty check` and coverage reporting. |
 | **PR 3** | Add orchestration contract tests & golden pedagogical eval suite | Test Hardening | Write API-boundary multi-turn classroom tests (faking only the LLM) and a 12–15 turn math-scenario eval harness measuring routing, persona fidelity, guardrails, and latency. | PR 1 (Low) | Baseline LangGraph eval scores and p50/p95 latencies recorded; contract tests pass without mocking LangGraph internals. |
 | **PR 4** | Fix critical bugs: global `current_scenario`, scenario auth leak, `localStorage` audio bomb, login race | Bug Fixes & Security | Eliminate multi-user scenario corruption, block unauthenticated private-scenario reads, strip MP3 blobs from `localStorage`, and chain `login()` → `createSession()`. | PR 1, PR 2 (Low–Med) | Two-user concurrent scenario test passes; zero `QuotaExceededError`; zero 401 race on login. |
-| **PR 5** | Introduce IoC Protocols & FastAPI DI seams | Modularity | Define `ClassroomOrchestrator`, `Guardrail`, `LiveSessionFactory`, `FeedbackService`, `SpeechToText`, `TextToSpeech`, and `DataStore` protocols wired via `app.state` + `Depends`. Wrap LangGraph behind an adapter. | PR 3, PR 4 (Med) | Zero router-to-router imports of `LangGraphAgent` or direct `database_service` imports in routes/services; all contract tests pass. |
+| **PR 5** | Introduce IoC Protocols & FastAPI DI seams | Modularity | Define `ClassroomOrchestrator`, `Guardrail`, `LiveSessionFactory`, `FeedbackService`, `SpeechToText`, `TextToSpeech`, `ArtifactStore`, and `DataStore` protocols wired via `app.state` + `Depends`. Wrap LangGraph behind an adapter. | PR 3, PR 4 (Med) | Zero router-to-router imports of `LangGraphAgent` or direct `database_service` imports in routes/services; all contract tests pass. |
 | **PR 6** | Decouple API/frontend from LangGraph & fix quick latency wins | Modularity & Latency | Clean chat DTOs (deprecate `is_resumption`/`interrupt_value`), remove LangChain `BaseMessage` from feedback services, fix double-history prompt and unused search tool bindings, migrate DB & STT to non-blocking async. | PR 5 (Med) | Event loop stays unblocked under concurrent load; measurable classroom latency drop on golden evals. |
 | **PR 7** | Harden Gemini Live 1-on-1 UX & migrate to `LiveSession` protocol | Live Voice | Handle `server_content.interrupted` (instant browser audio cutoff), enable session resumption/auto-reconnect, move WS auth token into `setup` message, revoke AudioWorklet Blob URLs. | PR 2, PR 5 (Low–Med) | Barge-in stops queued audio immediately; >15-minute sessions resume without dropping the conversation. |
-| **PR 8** | Operational cleanup: Alembic migrations, CLI seeding, deduplicated CRUD routers, unified Docker deps | Maintenance | Initialize Alembic migrations, move seeding out of `main.py` import time, merge duplicate `admin.py`/`user_content.py` CRUD into shared domain routers, align Docker with `pyproject.toml`/`uv.lock`. | PR 1, PR 5 (Med) | Faster cold starts; single dependency source of truth; ~1,200+ lines of duplicate CRUD removed. |
+| **PR 8** | Operational cleanup: Alembic migrations, CLI seeding, deduplicated CRUD routers, unified Docker deps | Maintenance | Initialize Alembic migrations (including scenario `whiteboard_enabled` / `in_the_moment_feedback_enabled` flags, Turn-0 seed state, representation rules, and `board_history` schema), move seeding out of `main.py` import time, merge duplicate `admin.py`/`user_content.py` CRUD into shared domain routers, align Docker with `pyproject.toml`/`uv.lock`. | PR 1, PR 5 (Med) | Faster cold starts; single dependency source of truth; ~1,200+ lines of duplicate CRUD removed. |
 | **PR 9** | Swap LangGraph → Google ADK orchestrator + real guardrails | ADK Migration | Implement `ADKClassroomOrchestrator` behind `ClassroomOrchestrator` with callback guardrails and 0 ms explicit-mention routing fast-path; switch via feature flag and A/B-test against LangGraph. | PR 3, PR 5, PR 6 (Med–High) | Same contract tests pass on ADK; golden evals match/beat LangGraph on persona fidelity with lower latency and active guardrails. Remove LangGraph once verified. |
-| **PR 10** | Prototype Interactive Whiteboard in 1-on-1 Gemini Live | Whiteboard | Add Angular vector whiteboard + coordinate grid, stream JPEG + scene JSON to Gemini Live, implement `NON_BLOCKING` drawing tool calls rendered in student color while speaking, log board snapshots to summary feedback. | PR 5, PR 7 (Med) | Teacher draws lines/fish-tanks → student interprets accurately → student draws back while talking and feedback grades visual representations. |
-| **PR 11** | Multi-Student Classroom over Gemini Live Pool + Shared Whiteboard | Classroom Live + Whiteboard | Implement `MultiLiveClassroomOrchestrator` (1 Live session per student, shared transcript/whiteboard context, fast turn-router + click-to-call-on), push inline feedback over WebSocket, connect shared whiteboard. | PR 9, PR 10 (High) | 3 distinct student voices respond sub-second, draw in their own colors, and inline/summary feedback updates live without polling caches. |
+| **PR 10** | Turn-Based Interactive Shared Whiteboard in ADK + Research Export | Whiteboard (V1) | Build Angular Konva.js/Rough.js whiteboard (Turn-0 seed, teacher toolbar, `focused_element_id` pin, frontend-laid-out semantic primitives `equal_groups` / `number_line` / `coordinate_plane`), deterministic `BoardNarrator`, non-destructive Postgres `board_history`, GCS snapshot storage (`ArtifactStore`), mathematical-invariant validation + dialogue-only fallback, Langfuse audit telemetry, and Paired Turn-by-Turn JSON/CSV Research Export. | PR 8, PR 9 (Med–High) | Teacher draws/stamps/pins → student responds with dialogue + validated semantic board updates; browser refresh restores board; independent `whiteboard_enabled` / `in_the_moment_feedback_enabled` toggles work with zero regression; latency overhead ≤ 2–3 s; paired JSON/CSV export verified. |
+| **PR 11** | Connect Interactive Whiteboard to 1-on-1 Gemini Live | Live Voice + Whiteboard | Wire the shared Angular whiteboard, `BoardNarrator`, semantic primitives, and `ArtifactStore` into 1-on-1 Gemini Live via `NON_BLOCKING` function calls so students draw while speaking. | PR 7, PR 10 (Med) | Teacher draws/updates board in 1-on-1 Live → student interprets accurately and draws back progressively while talking; board history persists to summary feedback and export. |
+| **PR 12** | Multi-Student Classroom over Gemini Live Pool + Shared Whiteboard | Classroom Live + Whiteboard | Implement `MultiLiveClassroomOrchestrator` (1 Live session per student, shared transcript/whiteboard context, fast turn-router + click-to-call-on), push inline feedback over WebSocket, connect shared whiteboard. | PR 10, PR 11 (High) | 3 distinct student voices respond sub-second, draw in their own colors, and inline/summary feedback updates live without polling caches. |
 
 ---
 
@@ -119,13 +122,19 @@ class ConversationTurn:
     text: str
     speaker_id: str | None = None
     speaker_name: str | None = None
-    whiteboard_snapshot_id: str | None = None
+    focused_element_id: str | None = None
+    board_diff: list[dict[str, Any]] = field(default_factory=list)
+    whiteboard_snapshot_url: str | None = None
 
 
 @dataclass(frozen=True)
 class WhiteboardContext:
-    image_jpeg: bytes | None = None
-    scene_summary: dict[str, Any] | None = None
+    image_bytes: bytes | None = None  # compressed PNG/JPEG for multimodal input
+    snapshot_url: str | None = None  # GCS URL persisted in DB & Langfuse
+    board_state: dict[str, Any] | None = None
+    board_diff: list[dict[str, Any]] = field(default_factory=list)
+    focused_element_id: str | None = None
+    narrated_board: str = ""  # deterministic output from BoardNarrator
 
 
 @dataclass(frozen=True)
@@ -143,6 +152,9 @@ class TurnResult:
     audio_id: str | None = None
     feedback_request_id: str | None = None
     whiteboard_ops: list[dict[str, Any]] = field(default_factory=list)
+    whiteboard_state: dict[str, Any] | None = None
+    focused_element_id: str | None = None
+    audit_metadata: dict[str, Any] = field(default_factory=dict)  # Langfuse-only (never sent to teacher UI)
     guardrail_blocked: bool = False
     guardrail_message: str = ""
     goals_achieved: bool = False
@@ -207,10 +219,27 @@ class LiveSessionFactory(Protocol):
 
 
 class FeedbackService(Protocol):
-    async def generate_inline(self, scenario_id: int, history: list[ConversationTurn]) -> list[str]: ...
+    async def generate_inline(
+        self,
+        scenario_id: int,
+        history: list[ConversationTurn],
+        *,
+        current_turn_diff: list[dict[str, Any]] | None = None,
+        narrated_board: str | None = None,
+    ) -> list[str]: ...
+
     async def generate_summary(
-        self, scenario_id: int, history: list[ConversationTurn]
+        self,
+        scenario_id: int,
+        history: list[ConversationTurn],
+        *,
+        board_history: list[dict[str, Any]] | None = None,
     ) -> SummaryFeedbackResponse | str: ...
+
+
+class ArtifactStore(Protocol):
+    async def put_bytes(self, key: str, data: bytes, *, content_type: str) -> str: ...
+    async def get_url(self, key: str) -> str: ...
 
 
 class SpeechToText(Protocol):
@@ -221,12 +250,12 @@ class TextToSpeech(Protocol):
     async def synthesize(self, *, prompt: str, text: str, voice_name: str) -> bytes: ...
 ```
 
-A matching `DataStore` protocol wraps the async repository interfaces (`ScenarioRepo`, `AgentRepo`, `FeedbackRepo`, `UserRepo`, `SessionRepo`, `LlmConfigRepo`), so routes and orchestrators never depend on SQLAlchemy or psycopg directly.
+A matching `DataStore` protocol wraps the async repository interfaces (`ScenarioRepo`, `AgentRepo`, `FeedbackRepo`, `UserRepo`, `SessionRepo`, `LlmConfigRepo`, `WhiteboardHistoryRepo`), so routes and orchestrators never depend on SQLAlchemy or psycopg directly. A pure, stateless `BoardNarrator` helper compiles structured board state + turn diffs into relationship-explicit text for both orchestrators and `FeedbackService`.
 
 #### Composition Root & FastAPI DI (`backend/app/main.py` & `backend/app/api/v1/deps.py`)
 - Construct an `AppContainer` inside FastAPI's `lifespan` context manager and bind it to `app.state.container`.
 - Select the active orchestrator via `settings.ORCHESTRATOR_BACKEND` (`"langgraph"` | `"adk"` | `"live_pool"`).
-- Expose typed providers in `deps.py`: `get_orchestrator`, `get_live_factory`, `get_feedback_service`, `get_stt`, `get_tts`, `get_data_store`.
+- Expose typed providers in `deps.py`: `get_orchestrator`, `get_live_factory`, `get_feedback_service`, `get_stt`, `get_tts`, `get_artifact_store`, `get_data_store`.
 - Admin, user-content, and LLM-config routes inject `orchestrator: ClassroomOrchestrator = Depends(get_orchestrator)` to call `invalidate_scenario()` / `invalidate_models()`.
 - Tests replace any dependency cleanly using `app.dependency_overrides[get_orchestrator] = lambda: fake_orchestrator` instead of monkeypatching module globals.
 
@@ -234,9 +263,11 @@ A matching `DataStore` protocol wraps the async repository interfaces (`Scenario
 
 ### 4.2 Multi-User Correctness, Async I/O & Frontend Fixes
 
-1. **Per-request/per-session scenario scoping:**
+1. **Per-request/per-session scenario scoping & feature flags:**
    - Remove `ScenarioRepository.current_scenario`, `get_current_scenario()`, and `set_scenario()`.
    - Require `scenario_id: int` on `ChatRequest` (and persist `scenario_id` on `Session` via Alembic migration).
+   - Add per-scenario configuration columns via Alembic: `whiteboard_enabled: bool`, `in_the_moment_feedback_enabled: bool` (independent toggles so studies can run whiteboard-only enactments or compare feedback ON vs. OFF with zero regression on text-only scenarios), `initial_whiteboard_state: JSONB` (Turn-0 seed state), and `representation_rules: text` (diagram convention block).
+   - Add `session_whiteboard_state` / append-only `session_whiteboard_history` (`JSONB`) tables in PostgreSQL to persist board state across refreshes and enable research exports.
    - Enforce `scenario.owner_id is None or scenario.owner_id == user.id` on `GET /scenario/get-by-id/{id}`, `POST /chatbot/chat`, `GET /chatbot/messages`, and `/gemini-live/ws`.
    - Fix `GET /scenario/get-all` when unauthenticated to filter `Scenario.owner_id.is_(None)`.
 
@@ -259,21 +290,23 @@ A matching `DataStore` protocol wraps the async repository interfaces (`Scenario
 
 ```mermaid
 flowchart LR
-    T["Teacher Turn (Text / Audio + Board)"] --> G1["before_model_callback (Input Guardrail)"]
+    T["Teacher Turn (Text / Audio + Board Diff + Pin)"] --> BN["BoardNarrator (0 ms Deterministic) + GCS Snapshot"]
+    BN --> G1["before_model_callback (Input Guardrail)"]
     G1 -- "Blocked" --> R0["Short-circuit LlmResponse (Redirect Teacher)"]
     G1 -- "Allowed" --> RT{"Fast-Path Router"}
     RT -- "Name / Click Match (0 ms)" --> S["Selected Student ADK Agent"]
     RT -- "Ambiguous" --> RC["Lightweight Choice Classifier"] --> S
-    S --> G2["after_model_callback / before_tool_callback"]
-    G2 --> OUT["Stream Response + Whiteboard Ops + Audio"]
-    T -. "Async Sidecar (0 ms critical path)" .-> FB["Inline Feedback + Goal Progress"]
+    S --> G2["after_model_callback / Invariant Validator"]
+    G2 --> OUT["Response + Validated Whiteboard Ops + Audio (Langfuse Audit)"]
+    BN -. "If in_the_moment_feedback_enabled (0 ms critical path)" .-> FB["Inline Feedback + Goal Progress"]
 ```
 
-- **Persistence:** Wire ADK's built-in `DatabaseSessionService` to the existing Cloud SQL PostgreSQL instance (removing `AsyncPostgresSaver`, `psycopg_pool`, and the 3 LangGraph checkpoint tables).
+- **Persistence:** Wire ADK's built-in `DatabaseSessionService` to the existing Cloud SQL PostgreSQL instance (removing `AsyncPostgresSaver`, `psycopg_pool`, and the 3 LangGraph checkpoint tables). Store whiteboard snapshots in GCS (`ArtifactStore`) and reference only URLs in session state and PostgreSQL—never Base64 blobs.
+- **Structured Turn Output (Whiteboard-Enabled Scenarios):** When `scenario.whiteboard_enabled` is true, the student ADK agent emits a Pydantic-validated payload containing `dialogue`, `whiteboard_actions` (semantic primitive operations), optional `focused_element_id`, and audit-only `internal_reasoning` / `template_rule_triggered` fields (stripped before returning to the teacher UI and logged exclusively to Langfuse).
 - **Guardrails via ADK Runner Plugin:**
   - `before_model_callback`: Runs fast rule checks + lightweight appropriateness classifier (replacing the stubbed `_check_appropriate_response`). If blocked, short-circuits by returning an `LlmResponse` without calling the student model.
-  - `after_model_callback`: Enforces non-empty response, grade-appropriate brevity constraints, and strips accidental `[StudentName]:` self-prefixes.
-  - `before_tool_callback`: Validates whiteboard drawing tool coordinates, schema, and per-turn element limits.
+  - `after_model_callback` / `before_tool_callback`: Enforces non-empty response, grade-appropriate brevity constraints, strips accidental `[StudentName]:` self-prefixes, and runs **deterministic mathematical-invariant checks** per whiteboard primitive (e.g., valid tick ordering on a number line, group counts matching stated totals unless a student persona's designed misconception permits an error). Invalid actions fall back gracefully to dialogue-only (`fallback_triggered=True`) without crashing the turn.
+- **Toggleable Feedback Anchored to Current Turn:** When `scenario.in_the_moment_feedback_enabled` is true, invoke `FeedbackService.generate_inline(...)` asynchronously with the current teacher utterance, `current_turn_board_diff`, and `narrated_board` explicitly separated from prior transcript/history so feedback anchors to the turn just taken.
 - **Latency wins:**
   - Deterministic fast-path router checks `target_agent_id` (UI click) and explicit student name mentions in `teacher_text` (**0 ms**) before invoking the lightweight choice classifier.
   - Eliminate double-history prompt injection in `pick_answering_student.py` and remove unused `duckduckgo_search` tool bindings from student LLMs.
@@ -290,50 +323,75 @@ Because Gemini Live binds a single `PrebuiltVoiceConfig` per WebSocket session, 
    - Open one `LiveSession` per student via `LiveSessionFactory`, with `session_resumption` enabled and `language_code="en-US"` explicitly configured to prevent accent/voice drift.
 2. On each teacher turn:
    - Resolve the answering student via UI click-to-call-on / explicit name mention (**0 ms**), falling back to a fast classifier on the teacher's input transcript.
-   - Broadcast teacher and classmate utterances silently to non-speaking sessions (`send_text(f"[{speaker}]: {text}", turn_complete=False)`) so all students share classroom memory while keeping their private misconceptions isolated.
-   - Trigger `turn_complete=True` only on the selected student's `LiveSession` and relay its 24 kHz PCM audio, `transcript_agent`, `interrupted`, and `whiteboard_ops` frames over the client WebSocket.
-3. Run `FeedbackService.generate_inline(...)` asynchronously and push `{ "type": "inline_feedback", ... }` over the same WebSocket—removing `/api/v1/chatbot/feedback/{id}` polling and process-local `feedback_cache`.
+   - Broadcast teacher utterances, classmate utterances, and `BoardNarrator` summaries silently to non-speaking sessions (`send_text(f"[{speaker}]: {text}", turn_complete=False)`) so all students share classroom and whiteboard memory while keeping their private misconceptions isolated.
+   - Trigger `turn_complete=True` only on the selected student's `LiveSession` and relay its 24 kHz PCM audio, `transcript_agent`, `interrupted`, and validated `whiteboard_ops` frames (emitted via `NON_BLOCKING` function calls using the same semantic primitive schemas from PR 10) over the client WebSocket. *(In Live audio mode, tool-call arguments and callback validation results are logged to Langfuse in place of the turn-based `internal_reasoning` wrapper field.)*
+3. When `scenario.in_the_moment_feedback_enabled` is true, run `FeedbackService.generate_inline(...)` asynchronously and push `{ "type": "inline_feedback", ... }` over the same WebSocket—removing `/api/v1/chatbot/feedback/{id}` polling and process-local `feedback_cache`.
 
 ---
 
 ### 4.5 Interactive Shared Whiteboard Design
 
-#### Frontend Canvas
-- **Recommended stack:** **Konva.js + Rough.js** inside a dedicated Angular `WhiteboardComponent`:
-  - Native TypeScript/Angular integration (no React bridge needed).
-  - Layered canvas: static math template layer (e.g., coordinate plane grid, tank containers) underneath an editable vector drawing layer with subtle Rough.js hand-drawn styling colored by each student's `display_text_color`.
+The whiteboard is built as a **transport-agnostic subsystem** that ships first on the **turn-based ADK classroom (PR 10)** and then connects to **1-on-1 and Multi-Session Gemini Live (PR 11–12)** without rewriting the frontend canvas, primitive schemas, narrator, or persistence layer.
 
-#### Input: Teacher → Student (Hybrid Snapshot + Scene JSON)
-- Triggered on `pointerup` debounced by **600 ms** (or explicit turn-end / "Show class").
-- WebSocket payload:
+#### Frontend Canvas & 100% Deterministic Layout Ownership (Angular + Konva.js + Rough.js)
+- **Recommended stack:** **Konva.js + Rough.js** inside a dedicated Angular `WhiteboardComponent` (native TypeScript/Angular integration, no React bridge):
+  - Layered canvas: scenario template / Turn-0 seed layer underneath structured semantic primitives and a teacher freehand annotation layer.
+  - **Turn-0 Seed State:** At session start, load `scenario.initial_whiteboard_state` (e.g., a task diagram or pre-placed initial student representation tagged `created_by: "task_seed"`) so simulations can open with a shared visual artifact.
+  - **Teacher Toolbar (Minimal, Desktop-First):** Freehand pen (2–3 colors), text/label tool, eraser, undo/redo, clear board, **Pin / Highlight / Select (`focused_element_id`)** as a lightweight pointing proxy, and **Scenario Primitives / Stamps**.
+  - **Deterministic Frontend Layout Ownership:** Angular owns 100% of coordinate layout and positioning for structured primitives—never relying on LLM-generated pixel coordinates. The backend emits pure mathematical parameters for extensible **Scenario Primitives**:
+    - **V1 Primitives:** `equal_groups` (e.g., `add_group(item_count=3, label="Tank 1")`), `number_line` (e.g., `add_jump(from_val=0, to_val=3, label="+3")`), and `coordinate_plane` (e.g., `plot_linear_equation(slope, y_intercept, label)`), plus semantic board annotations (`update_element`, `label_element`, `highlight`, `link_color`, `no_change`). Schema is extensible to `array` and `counters` in later phases.
+  - **Visual Distinction & Optional Student Imperfections:** Render student-created primitives in each student's `display_text_color` with subtle Rough.js hand-drawn styling (keeping teacher marks crisp) and optional semantic imperfection flags (`missing_labels`, `unequal_spacing`, `crossed_out`) so K–12 student drawings look authentic without risking broken geometry.
+  - **Non-Destructive Erase & Clear Logging:** `erase` and `clear_board` emit structured diff events preserving deleted object IDs and prior state (with visual/log flags when teacher actions erase or overwrite student-authored objects). Refreshing the browser mid-session restores the latest `current_board_state` from PostgreSQL.
+
+#### Authorship Metadata, Append-Only History & GCS Object Storage
+- **Object Authorship Metadata:** Every structured board object is tagged with:
   ```json
   {
-    "type": "whiteboard_update",
-    "image_jpeg_b64": "<768x768 compressed JPEG>",
-    "scene_summary": {
-      "template": "coordinate_plane",
-      "bounds": { "x": [-10, 10], "y": [-10, 10] },
-      "elements": [
-        {
-          "id": "el_1",
-          "author": "teacher",
-          "kind": "line",
-          "equation": "y = 2/5 x + 1",
-          "points": [[0, 1], [5, 3]]
-        }
-      ]
-    }
+    "id": "el_tank_1",
+    "kind": "equal_groups",
+    "created_by": "student_ash",
+    "created_at_turn": 2,
+    "last_modified_by": "teacher",
+    "last_modified_at_turn": 3,
+    "params": { "item_count": 3, "label": "Tank 1" }
   }
   ```
-- Backend sends the JPEG via `LiveSession.send_image(...)` and injects the compact `scene_summary` silently (`turn_complete=False`), giving the model both visual understanding of messy sketches and exact math coordinates.
+- **PostgreSQL Persistence (`JSONB`):** Persist both `current_board_state` and an append-only `board_history` log (including `erase` and `clear_board` events) per session so turn-by-turn construction and authorship can be reconstructed for refresh recovery, summative feedback, and research exports.
+- **Object Storage for Snapshots (`ArtifactStore`):** Upload compressed PNG/JPEG canvas snapshots directly to Google Cloud Storage and reference them strictly by `snapshot_url` across PostgreSQL, ADK session state, Langfuse, and research exports—never storing raw Base64 blobs in the database or checkpoints.
 
-#### Output: Student → Teacher (`NON_BLOCKING` Vector Tool Calls)
-Expose a `draw_on_whiteboard` `FunctionDeclaration` (`behavior="NON_BLOCKING"` in Gemini Live):
-- **General primitives:** `add_text(x, y, text)`, `draw_line(x1, y1, x2, y2, label?)`, `draw_arrow(...)`, `draw_shape(kind, x, y, w, h, label?)`, `draw_polyline(points)`, `highlight(target_id | rect)`, `clear_my_drawings()`.
-- **Math curriculum helpers:**
-  - `plot_linear_equation(slope, y_intercept, label)` — plots accurately on the coordinate grid in the student's color.
-  - `draw_grouped_items(group_count, items_per_group, container_label, item_label)` — guarantees exact visual fidelity to the student's division strategy/misconception (e.g., 4 tanks × 3 fish vs. groups of 3).
-- **Flow:** Gemini Live emits `tool_call` while speaking → `before_tool_callback` validates bounds and element caps (e.g., ≤ 20 ops/turn) and tags `author` + `color` → backend pushes `{ "type": "whiteboard_ops", "agent_id": ..., "ops": [...] }` to Angular to animate strokes progressively → backend returns `{ "status": "ok", "drawn_ids": [...] }` via `send_tool_response(...)` → board diffs are recorded in the transcript for inline and summary feedback.
+#### Input Pipeline: Teacher → Student (BoardNarrator + Multimodal Snapshot)
+- **Turn Payload (Turn-Based ADK in PR 10; same schema sent on debounced `pointerup` / turn-end in Live PR 11–12):**
+  ```json
+  {
+    "focused_element_id": "el_tank_1",
+    "board_diff": [
+      { "action": "highlight", "target_id": "el_tank_1", "color": "blue" },
+      { "action": "label_element", "target_id": "el_tank_1", "label": "divisor = 3" }
+    ],
+    "whiteboard_state": {
+      "template": "equal_groups",
+      "elements": [
+        { "id": "el_tank_1", "created_by": "student_ash", "kind": "equal_groups", "params": { "item_count": 3, "label": "Tank 1" } }
+      ]
+    },
+    "whiteboard_image": "<compressed PNG/JPEG bytes or multipart upload>"
+  }
+  ```
+- **Deterministic `BoardNarrator`:** A lightweight, zero-latency Python compiler converts `current_board_state`, `current_turn_board_diff`, and `focused_element_id` into a mathematically precise, relationship-explicit text description (e.g., *"Board contains 4 equal-group containers; Tank 1 has 3 fish, is pinned/highlighted by the teacher this turn, and is linked to divisor 3 in 12 ÷ 3 = 4"*). `current_turn_board_diff` and `focused_element_id` are explicitly separated from prior history in the prompt. The snapshot image is passed alongside as secondary multimodal context for teacher freehand marks.
+- **Scenario Representation Rules:** Both student and feedback system prompts include `scenario.representation_rules`, defining pedagogical diagram conventions for the focal representation (e.g., measurement vs. partitive division in equal groups, or situation model vs. solution method on a number line).
+
+#### Output Pipeline: Student → Teacher (Validation & Graceful Fallback)
+- **Turn-Based ADK (PR 10):** Student agent returns a Pydantic structured response `{dialogue, whiteboard_actions, focused_element_id?, internal_reasoning?, template_rule_triggered?}`.
+- **Gemini Live (PR 11–12):** Same semantic primitive operations are exposed as `NON_BLOCKING` function calls (`draw_on_whiteboard`) so students animate updates onto the board while explaining their thinking out loud.
+- **Mathematical-Invariant Validation:** Beyond syntax and per-turn op caps (e.g., ≤ 10 semantic ops/turn), a deterministic validator verifies per-primitive mathematical invariants (e.g., monotonic tick ordering on a number line, group counts matching the stated total unless the student persona's configured misconception explicitly calls for an error). If validation fails, the turn falls back gracefully to dialogue-only (`fallback_triggered=True`) without crashing.
+- **Latency Target:** Whiteboard upload, narration, and multimodal inference add ≤ 2–3 seconds over the text-only baseline in turn-based ADK mode.
+
+#### Telemetry (Langfuse) & Paired Turn-by-Turn Research Export
+- **Langfuse Trace Fields (Per Turn):** Log `whiteboard_state`, `current_turn_board_diff`, `focused_element_id`, **raw LLM output vs. post-validation `whiteboard_actions`**, `fallback_triggered: bool`, `prompt_template_version`, `internal_reasoning` / `template_rule_triggered` (ADK mode only, never shown to teacher), and `snapshot_url`.
+- **Paired Turn-by-Turn Research Export (Required for V1):** Provide an export endpoint for completed sessions returning a structured JSON/CSV bundle pairing every turn as:
+  `{turn_index, actor, utterance_text, focused_element_id, board_diff, snapshot_url, feedback_text}`
+  so transcripts and visual artifacts align automatically for triad-level coding (independent of any optional in-app Turn History UI).
+- **V1 Out of Scope:** Real-time simultaneous CRDT drawing, AI freehand pixel sketching, full LaTeX equation editors, and mobile/tablet optimization (desktop browser is the V1 target).
 
 ---
 
@@ -353,11 +411,14 @@ Expose a `draw_on_whiteboard` `FunctionDeclaration` (`behavior="NON_BLOCKING"` i
 4. **Golden Pedagogical Eval Suite (`backend/evals/golden/`):**
    - Two scripted multi-turn conversations (*Systems of Linear Equations* and *Fish Tank*, 12–15 turns total) invoked directly against `ClassroomOrchestrator`.
    - Automated scoring for: **routing accuracy** (exact match), **persona & misconception fidelity** (Gemini LLM-as-judge + brevity checks), **guardrail trigger accuracy** (inappropriate/off-topic teacher inputs), and **p50/p95 latency** (TTFT and total turn time).
+   - Once PR 10 lands, extend the suite with whiteboard turns scoring semantic primitive validity, mathematical-invariant adherence, and optional offline error labels mirroring the MathemaTikZ taxonomy (`spatial_placement`, `geometric_or_proportional_constraint`, `pedagogical_diagram_convention`, `mathematical_relationship_preservation`).
 
 ---
 
 ### 4.7 Open Decisions
 
-1. **Classroom voice target (PR 11):** Confirm whether classroom scenarios will generally remain at **2–4 students** (making the Multi-Session Gemini Live Pool the primary mode) or need to support **6+ students** (where Streaming Chat + Streaming TTS should remain primary).
+1. **Classroom voice target (PR 12):** Confirm whether classroom scenarios will generally remain at **2–4 students** (making the Multi-Session Gemini Live Pool the primary mode) or need to support **6+ students** (where Streaming Chat + Streaming TTS should remain primary).
 2. **Whiteboard library (PR 10):** Confirm **Konva.js + Rough.js** vs. embedding Excalidraw/tldraw.
 3. **Database direction:** Confirm staying on **Cloud SQL (PostgreSQL)** behind the `DataStore` protocol vs. prioritizing a Firestore migration for scale-to-zero cost.
+4. **DrawEduMath grounding (Non-Commercial Research Only):** Because the Hugging Face DrawEduMath dataset is licensed **CC-BY-NC-4.0**, keep it strictly out of core product code and default database seeds; use it only as an optional external reference when authoring non-commercial research scenario templates (e.g., ZDM study) and offline eval fixtures.
+5. **In-app Turn History Viewer:** Paired turn-by-turn JSON/CSV export is in scope for V1 (PR 10); confirm keeping a read-only in-app Turn History scrubber deferred to post-V1 (the append-only `board_history` table and GCS snapshot URLs make it straightforward to add later).

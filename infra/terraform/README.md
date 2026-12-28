@@ -1,7 +1,10 @@
 # Rehearsed Terraform Infrastructure
 
-Bootstrap IaC for the Cloud Run backend service and the race-free pre-deploy
-Alembic migration Cloud Run Job.
+Bootstrap IaC for the Cloud Run backend service, the private IAM-only GCS
+artifacts bucket (`uniform_bucket_level_access = true`,
+`public_access_prevention = "enforced"`, retention lifecycle rules, and
+`GCS_ARTIFACTS_BUCKET` wiring), and the race-free pre-deploy Alembic migration
+Cloud Run Job.
 
 ## Pre-Cutover Gate (Existing Databases)
 

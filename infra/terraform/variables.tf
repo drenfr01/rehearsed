@@ -77,3 +77,26 @@ variable "enable_migration_job" {
   type        = bool
   default     = true
 }
+
+variable "artifacts_bucket_name" {
+  description = "Optional explicit GCS bucket name for private ADK/whiteboard artifacts. Defaults to '<project_id>-rehearsed-artifacts-<environment>'."
+  type        = string
+  default     = ""
+}
+
+variable "artifacts_bucket_location" {
+  description = "Optional GCS location for the artifacts bucket. Defaults to var.region so artifacts stay co-located with Cloud Run."
+  type        = string
+  default     = ""
+}
+
+variable "artifacts_retention_days" {
+  description = "Retention TTL in days before artifact objects are automatically deleted for IRB/FERPA hygiene."
+  type        = number
+  default     = 365
+
+  validation {
+    condition     = var.artifacts_retention_days >= 1 && floor(var.artifacts_retention_days) == var.artifacts_retention_days
+    error_message = "artifacts_retention_days must be a positive integer."
+  }
+}

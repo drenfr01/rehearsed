@@ -350,6 +350,7 @@ class ADKClassroomOrchestrator:
         turn_id: str,
         whiteboard_enabled: bool,
         acc: _TurnAccumulator,
+        selected_student: StudentProfile | None = None,
     ) -> TurnStreamEvent | None:
         """Process one ADK event into an optional SSE event and update telemetry."""
         acc.record_usage(event)
@@ -371,12 +372,17 @@ class ADKClassroomOrchestrator:
         acc.chunks.append(text)
         if whiteboard_enabled:
             return None
-        return TurnStreamEvent(type="student_text_delta", turn_id=turn_id, payload={"delta": text})
+        payload: dict[str, Any] = {"delta": text}
+        if selected_student is not None:
+            payload["student_id"] = selected_student.id
+            payload["voice_name"] = selected_student.voice_name
+        return TurnStreamEvent(type="student_text_delta", turn_id=turn_id, payload=payload)
 
     async def _run_model_stream(
         self,
         *,
         runner: Runner,
+        turn_agent: ClassroomTurnAgent,
         request: TurnRequest,
         snapshot: ScenarioTurnSnapshot,
         acc: _TurnAccumulator,
@@ -390,11 +396,13 @@ class ADKClassroomOrchestrator:
             new_message=user_content,
             run_config=run_config,
         ):
+            selected = turn_agent.last_routing.selected_student if turn_agent.last_routing else None
             stream_event = self._handle_model_event(
                 event=event,
                 turn_id=request.turn_id,
                 whiteboard_enabled=snapshot.whiteboard_enabled,
                 acc=acc,
+                selected_student=selected,
             )
             if stream_event is None:
                 continue
@@ -423,6 +431,7 @@ class ADKClassroomOrchestrator:
         ):
             async for stream_event in self._run_model_stream(
                 runner=runner,
+                turn_agent=turn_agent,
                 request=request,
                 snapshot=snapshot,
                 acc=acc,

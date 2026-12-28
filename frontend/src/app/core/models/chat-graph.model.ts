@@ -8,6 +8,8 @@ export interface Message {
   turn_id?: string;
   audio_base64?: string;
   audio_id?: string;
+  audio_mime_type?: string;
+  audio_sample_rate?: number;
 }
 
 interface Agent {
@@ -103,6 +105,16 @@ export interface StudentAudioPayload {
   voice_name?: string;
   mime_type?: string;
   audio_base64: string;
+}
+
+export interface StudentAudioChunkPayload {
+  turn_id: string;
+  chunk_index: number;
+  audio_base64: string;
+  sample_rate: number;
+  mime_type: string;
+  student_id?: string;
+  voice_name?: string;
 }
 
 export interface InlineFeedbackPayload {

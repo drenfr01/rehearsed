@@ -1,7 +1,7 @@
 """Unit tests for core domain dataclasses, protocols, subject hashing, and artifact DI."""
 
 from collections.abc import AsyncIterator
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from google.adk.artifacts import InMemoryArtifactService
@@ -50,18 +50,39 @@ async def test_gemini_tts_satisfies_text_to_speech_protocol():
     audio = await tts.synthesize(prompt="cheerful", text="Hello class", voice_name="Aoede")
     assert audio == b"mp3-bytes"
 
+    async def _fake_streaming(requests):
+        async for _req in requests:
+            pass
+
+        async def _responses():
+            yield MagicMock(audio_content=b"pcm-chunk")
+
+        return _responses()
+
+    fake_async_client = MagicMock()
+    fake_async_client.streaming_synthesize = AsyncMock(side_effect=_fake_streaming)
+    tts._async_client = fake_async_client
+
     async def _text_chunks() -> AsyncIterator[str]:
         yield "Hello "
         yield "class"
 
-    streamed = [chunk async for chunk in tts.synthesize_stream(prompt="cheerful", text_stream=_text_chunks(), voice_name="Aoede")]
-    assert streamed == [b"mp3-bytes"]
+    streamed = [
+        chunk
+        async for chunk in tts.synthesize_stream(prompt="cheerful", text_stream=_text_chunks(), voice_name="Aoede")
+    ]
+    assert streamed == [b"pcm-chunk"]
+    fake_async_client.streaming_synthesize.assert_awaited_once()
 
     async def _empty_chunks() -> AsyncIterator[str]:
         yield "   "
 
-    empty = [chunk async for chunk in tts.synthesize_stream(prompt="cheerful", text_stream=_empty_chunks(), voice_name="Aoede")]
+    empty = [
+        chunk
+        async for chunk in tts.synthesize_stream(prompt="cheerful", text_stream=_empty_chunks(), voice_name="Aoede")
+    ]
     assert empty == []
+    assert fake_async_client.streaming_synthesize.await_count == 1
 
 
 @pytest.mark.unit

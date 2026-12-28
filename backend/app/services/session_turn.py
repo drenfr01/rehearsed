@@ -1,8 +1,9 @@
-"""SSE formatting, heartbeat framing, idempotent replay, and non-fatal TTS orchestration."""
+"""SSE formatting, heartbeat framing, idempotent replay, and lazy streaming PCM TTS."""
 
 import asyncio
 import base64
 import json
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -14,6 +15,7 @@ from app.models.simulation import TurnStatus
 from app.schemas.simulation import SessionTurnRequest
 from app.services.database.base import DatabaseService
 from app.services.database.simulation_session import TurnLeaseResult, TurnLeaseState
+from app.services.gemini_text_to_speech import PCM_SAMPLE_RATE_HZ
 
 SSE_HEARTBEAT = ": keep-alive\n\n"
 _TTS_VOICE_PROMPT = "Speak naturally as a curious middle school student in a classroom discussion."
@@ -40,16 +42,20 @@ class _ReplayCapture:
     inline_feedback: list[str] | None = None
     audio_payload: dict[str, Any] | None = None
     warnings: list[dict[str, Any]] = field(default_factory=list)
+    tts_ttfa_ms: float | None = None
 
     def to_payload(self, board_version: int) -> dict[str, Any]:
         """Serialize captured fields into a JSON-safe replay dictionary."""
-        return {
+        payload: dict[str, Any] = {
             "board_version": board_version,
             "student_response": self.student_response,
             "inline_feedback": self.inline_feedback,
             "audio": self.audio_payload,
             "warnings": self.warnings,
         }
+        if self.tts_ttfa_ms is not None:
+            payload["tts_ttfa_ms"] = self.tts_ttfa_ms
+        return payload
 
 
 def format_sse_event(event: TurnStreamEvent) -> str:
@@ -120,80 +126,146 @@ def _iter_replay_events(params: SessionTurnParams) -> AsyncIterator[TurnStreamEv
         board_version = int(payload.get("board_version", params.board_version))
         if payload.get("student_response") is not None:
             yield TurnStreamEvent(type="student_response", turn_id=turn_id, payload=payload["student_response"])
-        if payload.get("audio") is not None:
-            yield TurnStreamEvent(type="student_audio", turn_id=turn_id, payload=payload["audio"])
+        audio = payload.get("audio")
+        if audio is not None:
+            event_type = "student_audio_chunk" if audio.get("mime_type") == "audio/pcm" else "student_audio"
+            audio_payload = {"chunk_index": 0, **audio} if event_type == "student_audio_chunk" else audio
+            yield TurnStreamEvent(type=event_type, turn_id=turn_id, payload=audio_payload)
         if payload.get("inline_feedback") is not None:
             yield TurnStreamEvent(
                 type="inline_feedback",
                 turn_id=turn_id,
                 payload={"items": payload["inline_feedback"]},
             )
-        yield TurnStreamEvent(
-            type="done",
-            turn_id=turn_id,
-            payload={"status": "completed", "replayed": True, "board_version": board_version},
-        )
+        done_payload: dict[str, Any] = {
+            "status": "completed",
+            "replayed": True,
+            "board_version": board_version,
+        }
+        if payload.get("tts_ttfa_ms") is not None:
+            done_payload["tts_ttfa_ms"] = payload["tts_ttfa_ms"]
+        yield TurnStreamEvent(type="done", turn_id=turn_id, payload=done_payload)
 
     return _gen()
 
 
-async def _synthesize_audio_event(
-    *,
-    tts_service: TextToSpeech,
-    turn_id: str,
-    response_payload: dict[str, Any],
-) -> TurnStreamEvent | None:
-    """Synthesize student speech or degrade cleanly to a non-fatal ``warning`` event."""
-    text = str(response_payload.get("text", "")).strip()
-    voice_name = str(response_payload.get("voice_name", "")).strip()
-    if not text or not voice_name:
-        return None
-    try:
-        audio_bytes = await tts_service.synthesize(prompt=_TTS_VOICE_PROMPT, text=text, voice_name=voice_name)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("session_turn_tts_failed", turn_id=turn_id, error_type=type(exc).__name__, error=str(exc))
-        return TurnStreamEvent(
-            type="warning",
-            turn_id=turn_id,
-            payload={"code": "tts_unavailable", "message": "Student audio could not be generated."},
-        )
-    return TurnStreamEvent(
-        type="student_audio",
-        turn_id=turn_id,
-        payload={
-            "student_id": response_payload.get("student_id"),
-            "voice_name": voice_name,
-            "mime_type": "audio/mpeg",
-            "audio_base64": base64.b64encode(audio_bytes).decode("ascii"),
-        },
-    )
+class _StreamingTtsCoordinator:
+    """Lazily pipelines text deltas through ``TextToSpeech.synthesize_stream`` into SSE chunks."""
 
+    def __init__(
+        self,
+        *,
+        tts_service: TextToSpeech,
+        turn_id: str,
+        enabled: bool,
+        turn_start: float,
+        out_queue: asyncio.Queue[TurnStreamEvent | object],
+    ) -> None:
+        self._tts = tts_service
+        self._turn_id = turn_id
+        self._enabled = enabled
+        self._turn_start = turn_start
+        self._out_queue = out_queue
+        self._text_queue: asyncio.Queue[str | None] = asyncio.Queue()
+        self._task: asyncio.Task[None] | None = None
+        self._closed = False
+        self._student_id: str | None = None
+        self._voice_name = ""
+        self._pcm_buffer = bytearray()
+        self._chunk_index = 0
+        self.tts_ttfa_ms: float | None = None
 
-async def _handle_student_response_event(
-    event: TurnStreamEvent,
-    *,
-    params: SessionTurnParams,
-    tts_service: TextToSpeech,
-    capture: _ReplayCapture,
-) -> list[TurnStreamEvent]:
-    """Emit ``student_response`` followed by optional TTS audio or degradation warning."""
-    capture.student_response = event.payload
-    emitted = [event]
-    if not params.body.include_audio:
-        return emitted
-    audio_event = await _synthesize_audio_event(
-        tts_service=tts_service,
-        turn_id=params.body.turn_id,
-        response_payload=event.payload,
-    )
-    if audio_event is None:
-        return emitted
-    if audio_event.type == "student_audio":
-        capture.audio_payload = audio_event.payload
-    else:
-        capture.warnings.append(audio_event.payload)
-    emitted.append(audio_event)
-    return emitted
+    def feed(self, text: str, *, student_id: str | None, voice_name: str) -> None:
+        """Queue a text chunk and start ``synthesize_stream`` lazily on first voice-bearing delta."""
+        if not self._enabled or self._closed or not text:
+            return
+        if voice_name and not self._voice_name:
+            self._voice_name = voice_name
+        if student_id and not self._student_id:
+            self._student_id = student_id
+        if self._task is None and self._voice_name:
+            self._task = asyncio.create_task(self._run_synthesis())
+        if self._task is not None:
+            self._text_queue.put_nowait(text)
+
+    def ensure_final_text(self, text: str, *, student_id: str | None, voice_name: str) -> None:
+        """Trigger synthesis for non-delta turns (e.g., whiteboard mode) if not started yet."""
+        if self._task is None and text.strip():
+            self.feed(text, student_id=student_id, voice_name=voice_name)
+
+    async def finish(self, capture: _ReplayCapture) -> None:
+        """Signal end-of-text, await streaming audio completion, and record replay payload."""
+        if not self._closed:
+            self._closed = True
+            self._text_queue.put_nowait(None)
+        if self._task is not None:
+            await self._task
+        if self._pcm_buffer:
+            capture.audio_payload = {
+                "student_id": self._student_id,
+                "voice_name": self._voice_name,
+                "mime_type": "audio/pcm",
+                "sample_rate": PCM_SAMPLE_RATE_HZ,
+                "audio_base64": base64.b64encode(bytes(self._pcm_buffer)).decode("ascii"),
+            }
+            capture.tts_ttfa_ms = self.tts_ttfa_ms
+
+    async def abort(self) -> None:
+        """Cancel any active TTS task immediately (e.g., blocked or failed turns)."""
+        self._closed = True
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+
+    async def _iter_text(self) -> AsyncIterator[str]:
+        while True:
+            item = await self._text_queue.get()
+            if item is None:
+                return
+            yield item
+
+    async def _run_synthesis(self) -> None:
+        try:
+            async for pcm_chunk in self._tts.synthesize_stream(
+                prompt=_TTS_VOICE_PROMPT,
+                text_stream=self._iter_text(),
+                voice_name=self._voice_name,
+            ):
+                if not pcm_chunk:
+                    continue
+                if self.tts_ttfa_ms is None:
+                    self.tts_ttfa_ms = round((time.perf_counter() - self._turn_start) * 1000.0, 2)
+                self._pcm_buffer.extend(pcm_chunk)
+                event = TurnStreamEvent(
+                    type="student_audio_chunk",
+                    turn_id=self._turn_id,
+                    payload={
+                        "chunk_index": self._chunk_index,
+                        "student_id": self._student_id,
+                        "voice_name": self._voice_name,
+                        "mime_type": "audio/pcm",
+                        "sample_rate": PCM_SAMPLE_RATE_HZ,
+                        "audio_base64": base64.b64encode(pcm_chunk).decode("ascii"),
+                    },
+                )
+                self._chunk_index += 1
+                await self._out_queue.put(event)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "session_turn_tts_failed",
+                turn_id=self._turn_id,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
+            await self._out_queue.put(
+                TurnStreamEvent(
+                    type="warning",
+                    turn_id=self._turn_id,
+                    payload={"code": "tts_unavailable", "message": "Student audio could not be generated."},
+                )
+            )
 
 
 async def _handle_blocked_turn(
@@ -201,67 +273,37 @@ async def _handle_blocked_turn(
     *,
     params: SessionTurnParams,
     database_service: DatabaseService,
-) -> list[TurnStreamEvent]:
-    """Finalize a Model Armor blocked turn and emit ``guardrail_blocked`` + ``done``."""
-    blocked_payload = {**event.payload, "board_version": params.board_version}
+    tts: _StreamingTtsCoordinator,
+    out_queue: asyncio.Queue[TurnStreamEvent | object],
+) -> None:
+    """Abort TTS, finalize blocked turn status, and emit ``guardrail_blocked`` + ``done``."""
+    await tts.abort()
     await _finalize_turn(database_service, params, TurnStatus.BLOCKED)
-    return [
-        TurnStreamEvent(type="guardrail_blocked", turn_id=params.body.turn_id, payload=blocked_payload),
+    await out_queue.put(
+        TurnStreamEvent(
+            type="guardrail_blocked",
+            turn_id=params.body.turn_id,
+            payload={**event.payload, "board_version": params.board_version},
+        )
+    )
+    await out_queue.put(
         TurnStreamEvent(
             type="done",
             turn_id=params.body.turn_id,
             payload={"status": "blocked", "board_version": params.board_version},
-        ),
-    ]
-
-
-async def _dispatch_orchestrator_event(
-    event: TurnStreamEvent,
-    *,
-    params: SessionTurnParams,
-    tts_service: TextToSpeech,
-    database_service: DatabaseService,
-    capture: _ReplayCapture,
-) -> tuple[list[TurnStreamEvent], bool]:
-    """Map one orchestrator event to outbound SSE events and signal termination."""
-    if event.type == "guardrail_blocked":
-        return await _handle_blocked_turn(event, params=params, database_service=database_service), True
-    if event.type == "student_response":
-        out = await _handle_student_response_event(event, params=params, tts_service=tts_service, capture=capture)
-        return out, False
-    if event.type == "inline_feedback":
-        capture.inline_feedback = list(event.payload.get("items", []))
-    elif event.type == "warning":
-        capture.warnings.append(event.payload)
-    elif event.type == "done":
-        await _finalize_turn(
-            database_service,
-            params,
-            TurnStatus.COMPLETED,
-            capture.to_payload(params.board_version),
         )
-        done_event = TurnStreamEvent(
-            type="done",
-            turn_id=params.body.turn_id,
-            payload={**event.payload, "board_version": params.board_version},
-        )
-        return [done_event], True
-    return [event], False
+    )
 
 
-async def execute_session_turn_events(
+async def _produce_orchestrator_events(
     params: SessionTurnParams,
     *,
     orchestrator: ClassroomOrchestrator,
-    tts_service: TextToSpeech,
     database_service: DatabaseService,
-) -> AsyncIterator[TurnStreamEvent]:
-    """Execute or replay one classroom turn without holding a DB session open across AI calls."""
-    if params.lease.state == TurnLeaseState.REPLAY:
-        async for replay_event in _iter_replay_events(params):
-            yield replay_event
-        return
-
+    tts: _StreamingTtsCoordinator,
+    out_queue: asyncio.Queue[TurnStreamEvent | object],
+) -> None:
+    """Run the orchestrator, pipeline text deltas into TTS, and publish SSE events."""
     capture = _ReplayCapture()
     turn_request = TurnRequest(
         run_id=params.run_id,
@@ -273,27 +315,113 @@ async def execute_session_turn_events(
     )
     try:
         async for event in orchestrator.stream_turn(turn_request):
-            out_events, is_terminal = await _dispatch_orchestrator_event(
-                event,
-                params=params,
-                tts_service=tts_service,
-                database_service=database_service,
-                capture=capture,
-            )
-            for out_event in out_events:
-                yield out_event
-            if is_terminal:
+            if event.type == "guardrail_blocked":
+                await _handle_blocked_turn(
+                    event,
+                    params=params,
+                    database_service=database_service,
+                    tts=tts,
+                    out_queue=out_queue,
+                )
                 return
+            if event.type == "student_text_delta":
+                tts.feed(
+                    str(event.payload.get("delta", "")),
+                    student_id=event.payload.get("student_id"),
+                    voice_name=str(event.payload.get("voice_name", "")),
+                )
+                await out_queue.put(event)
+            elif event.type == "student_response":
+                capture.student_response = event.payload
+                tts.ensure_final_text(
+                    str(event.payload.get("text", "")),
+                    student_id=event.payload.get("student_id"),
+                    voice_name=str(event.payload.get("voice_name", "")),
+                )
+                await out_queue.put(event)
+            elif event.type == "inline_feedback":
+                capture.inline_feedback = list(event.payload.get("items", []))
+                await out_queue.put(event)
+            elif event.type == "warning":
+                capture.warnings.append(event.payload)
+                await out_queue.put(event)
+            elif event.type == "done":
+                await tts.finish(capture)
+                await _finalize_turn(
+                    database_service,
+                    params,
+                    TurnStatus.COMPLETED,
+                    capture.to_payload(params.board_version),
+                )
+                done_payload: dict[str, Any] = {**event.payload, "board_version": params.board_version}
+                if tts.tts_ttfa_ms is not None:
+                    done_payload["tts_ttfa_ms"] = tts.tts_ttfa_ms
+                await out_queue.put(TurnStreamEvent(type="done", turn_id=params.body.turn_id, payload=done_payload))
+                return
+            else:
+                await out_queue.put(event)
     except Exception as exc:  # noqa: BLE001
+        await tts.abort()
         logger.error("session_turn_failed", run_id=params.run_id, turn_id=params.body.turn_id, error=str(exc))
         await _finalize_turn(database_service, params, TurnStatus.FAILED)
-        yield TurnStreamEvent(
-            type="error",
-            turn_id=params.body.turn_id,
-            payload={"message": "Turn execution failed.", "board_version": params.board_version},
+        await out_queue.put(
+            TurnStreamEvent(
+                type="error",
+                turn_id=params.body.turn_id,
+                payload={"message": "Turn execution failed.", "board_version": params.board_version},
+            )
         )
-        yield TurnStreamEvent(
-            type="done",
-            turn_id=params.body.turn_id,
-            payload={"status": "failed", "board_version": params.board_version},
+        await out_queue.put(
+            TurnStreamEvent(
+                type="done",
+                turn_id=params.body.turn_id,
+                payload={"status": "failed", "board_version": params.board_version},
+            )
         )
+    finally:
+        await tts.abort()
+        await out_queue.put(_STREAM_END)
+
+
+async def execute_session_turn_events(
+    params: SessionTurnParams,
+    *,
+    orchestrator: ClassroomOrchestrator,
+    tts_service: TextToSpeech,
+    database_service: DatabaseService,
+) -> AsyncIterator[TurnStreamEvent]:
+    """Execute or replay one classroom turn with concurrent clause-buffered PCM TTS."""
+    if params.lease.state == TurnLeaseState.REPLAY:
+        async for replay_event in _iter_replay_events(params):
+            yield replay_event
+        return
+
+    out_queue: asyncio.Queue[TurnStreamEvent | object] = asyncio.Queue()
+    tts = _StreamingTtsCoordinator(
+        tts_service=tts_service,
+        turn_id=params.body.turn_id,
+        enabled=params.body.include_audio,
+        turn_start=time.perf_counter(),
+        out_queue=out_queue,
+    )
+    producer = asyncio.create_task(
+        _produce_orchestrator_events(
+            params,
+            orchestrator=orchestrator,
+            database_service=database_service,
+            tts=tts,
+            out_queue=out_queue,
+        )
+    )
+    try:
+        while True:
+            item = await out_queue.get()
+            if item is _STREAM_END:
+                return
+            assert isinstance(item, TurnStreamEvent)  # noqa: S101
+            yield item
+    finally:
+        if not producer.done():
+            producer.cancel()
+            await asyncio.gather(producer, return_exceptions=True)
+        await tts.abort()

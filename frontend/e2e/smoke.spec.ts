@@ -129,14 +129,15 @@ test('Classroom smoke flow: login, select scenario, SSE chat turn, feedback, and
 
     const sseBody = [
       ': keep-alive\n\n',
-      `event: student_text_delta\ndata: ${JSON.stringify({ turn_id: body.turn_id, delta: text })}\n\n`,
+      `event: student_text_delta\ndata: ${JSON.stringify({ turn_id: body.turn_id, delta: text, student_id: 'agent-maya', voice_name: 'Aoede' })}\n\n`,
       `event: student_response\ndata: ${JSON.stringify({ turn_id: body.turn_id, student_id: 'agent-maya', student_name: 'Maya', text })}\n\n`,
+      `event: student_audio_chunk\ndata: ${JSON.stringify({ turn_id: body.turn_id, chunk_index: 0, audio_base64: 'AAAAAA==', sample_rate: 24000, mime_type: 'audio/pcm' })}\n\n`,
       ...(feedback.length > 0
         ? [
             `event: inline_feedback\ndata: ${JSON.stringify({ turn_id: body.turn_id, items: feedback })}\n\n`,
           ]
         : []),
-      `event: done\ndata: ${JSON.stringify({ turn_id: body.turn_id, status: 'completed', board_version: 0 })}\n\n`,
+      `event: done\ndata: ${JSON.stringify({ turn_id: body.turn_id, status: 'completed', board_version: 0, tts_ttfa_ms: 42 })}\n\n`,
     ].join('');
 
     await route.fulfill({

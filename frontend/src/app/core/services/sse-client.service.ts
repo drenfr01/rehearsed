@@ -1,6 +1,7 @@
 import { Injectable, InjectionToken, Injector, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { AuthService } from './auth.service';
+import { PcmAudioPlayerService } from './pcm-audio-player.service';
 
 export interface SseEvent<T = Record<string, unknown>> {
   event: string;
@@ -89,7 +90,7 @@ function extractErrorDetail(bodyText: string): string {
 export class SseClient {
   private readonly fetchFn = inject(FETCH_FN);
   private readonly injector = inject(Injector);
-  private audioContext: AudioContext | null = null;
+  private readonly pcmPlayer = inject(PcmAudioPlayerService);
 
   postStream<TBody>(url: string, body: TBody): Observable<SseEvent> {
     return new Observable<SseEvent>((subscriber) => {
@@ -104,21 +105,7 @@ export class SseClient {
   }
 
   unlockAudioPlayback(): void {
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-
-      if (!this.audioContext) {
-        this.audioContext = new AudioCtx();
-      }
-      if (this.audioContext.state === 'suspended') {
-        void this.audioContext.resume();
-      }
-    } catch {
-      // Ignore Web Audio unlock errors in unsupported/restricted environments.
-    }
+    this.pcmPlayer.unlock();
   }
 
   private async consumeStream<TBody>(

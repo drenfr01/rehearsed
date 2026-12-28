@@ -11,6 +11,7 @@ import {
   Message,
   SessionRunResponse,
   SessionSummaryFeedbackApiResponse,
+  StudentAudioChunkPayload,
   StudentAudioPayload,
   StudentResponsePayload,
   StudentTextDeltaPayload,
@@ -19,7 +20,25 @@ import {
   TurnErrorPayload,
   TurnWarningPayload,
 } from '../models/chat-graph.model';
+import { DEFAULT_PCM_SAMPLE_RATE, PcmAudioPlayerService } from './pcm-audio-player.service';
 import { SseClient, SseEvent } from './sse-client.service';
+
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
 
 @Injectable({
   providedIn: 'root',
@@ -27,6 +46,7 @@ import { SseClient, SseEvent } from './sse-client.service';
 export class ChatGraphService {
   private readonly httpClient = inject(HttpClient);
   private readonly sseClient = inject(SseClient);
+  private readonly pcmPlayer = inject(PcmAudioPlayerService);
 
   private readonly GRAPH_MESSAGES_KEY = 'chat_graph_messages';
   private readonly INLINE_FEEDBACK_KEY = 'chat_inline_feedback';
@@ -34,6 +54,7 @@ export class ChatGraphService {
   private readonly MAX_AUDIO_CACHE_ENTRIES = 20;
 
   private readonly audioCache = new Map<string, string>();
+  private readonly pcmChunksByTurn = new Map<string, Uint8Array[]>();
   private readonly activeRunId = signal<string | null>(this.loadActiveRunId());
   private readonly graphMessages = signal<Message[]>(this.loadGraphMessagesFromStorage());
   private readonly summaryFeedback = signal<SummaryFeedbackResponse | string>('');
@@ -154,7 +175,9 @@ export class ChatGraphService {
   }
 
   resetGraphMessages(): void {
+    this.pcmPlayer.stop();
     this.audioCache.clear();
+    this.pcmChunksByTurn.clear();
     this.activeRunId.set(null);
     this.graphMessages.set([]);
     this.inlineFeedback.set([]);
@@ -197,6 +220,7 @@ export class ChatGraphService {
     teacherText: string,
     targetAgentId: string | null,
   ): Observable<SseEvent> {
+    this.pcmPlayer.stop();
     const turnId = this.generateTurnId();
     const userMessage: Message = { role: 'user', content: teacherText, turn_id: turnId };
     this.graphMessages.update((messages) => [...messages, userMessage]);
@@ -234,6 +258,9 @@ export class ChatGraphService {
         break;
       case 'student_audio':
         this.applyStudentAudio(event.data as unknown as StudentAudioPayload);
+        break;
+      case 'student_audio_chunk':
+        this.applyStudentAudioChunk(event.data as unknown as StudentAudioChunkPayload);
         break;
       case 'inline_feedback':
         this.applyInlineFeedbackEvent(event.data as unknown as InlineFeedbackPayload);
@@ -305,7 +332,46 @@ export class ChatGraphService {
     this.graphMessages.update((messages) =>
       messages.map((m) =>
         m.role === 'assistant' && m.turn_id === payload.turn_id
-          ? { ...m, audio_base64: payload.audio_base64, audio_id: payload.turn_id }
+          ? {
+              ...m,
+              audio_base64: payload.audio_base64,
+              audio_id: payload.turn_id,
+              audio_mime_type: payload.mime_type ?? 'audio/mpeg',
+            }
+          : m,
+      ),
+    );
+  }
+
+  private applyStudentAudioChunk(payload: StudentAudioChunkPayload): void {
+    if (!payload.audio_base64 || !payload.turn_id) return;
+    const sampleRate = payload.sample_rate || DEFAULT_PCM_SAMPLE_RATE;
+    const chunkBytes = base64ToBytes(payload.audio_base64);
+    this.pcmPlayer.enqueuePcmBytes(chunkBytes, sampleRate);
+
+    const existing = this.pcmChunksByTurn.get(payload.turn_id) ?? [];
+    existing.push(chunkBytes);
+    this.pcmChunksByTurn.set(payload.turn_id, existing);
+
+    const totalLen = existing.reduce((sum, part) => sum + part.byteLength, 0);
+    const merged = new Uint8Array(totalLen);
+    let offset = 0;
+    for (const part of existing) {
+      merged.set(part, offset);
+      offset += part.byteLength;
+    }
+    const combinedBase64 = bytesToBase64(merged);
+    this.cacheAudio(payload.turn_id, combinedBase64);
+    this.graphMessages.update((messages) =>
+      messages.map((m) =>
+        m.role === 'assistant' && m.turn_id === payload.turn_id
+          ? {
+              ...m,
+              audio_base64: combinedBase64,
+              audio_id: payload.turn_id,
+              audio_mime_type: payload.mime_type || 'audio/pcm',
+              audio_sample_rate: sampleRate,
+            }
           : m,
       ),
     );

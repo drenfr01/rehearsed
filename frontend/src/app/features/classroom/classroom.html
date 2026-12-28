@@ -156,7 +156,14 @@
                           @if (hasAudioForMessage(message)) {
                             <button
                               mat-icon-button
-                              (click)="togglePlayPauseForMessage($index, message.audio_base64)"
+                              (click)="
+                                togglePlayPauseForMessage(
+                                  $index,
+                                  message.audio_base64,
+                                  message.audio_mime_type,
+                                  message.audio_sample_rate
+                                )
+                              "
                               class="inline-audio-button"
                               [class.playing]="isMessagePlaying($index)"
                               [matTooltip]="getAudioTooltip($index)"

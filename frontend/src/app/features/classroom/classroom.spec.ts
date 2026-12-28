@@ -9,6 +9,7 @@ import { EMPTY, of, throwError } from 'rxjs';
 import { Agent } from '../../core/models/agent.model';
 import { Scenario } from '../../core/models/scenario.model';
 import { ChatGraphService } from '../../core/services/chat-graph.service';
+import { PcmAudioPlayerService } from '../../core/services/pcm-audio-player.service';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { SseClient } from '../../core/services/sse-client.service';
 import { Classroom } from './classroom';
@@ -39,6 +40,7 @@ describe('Classroom', () => {
   let chatGraphSpy: jasmine.SpyObj<ChatGraphService>;
   let scenarioServiceSpy: jasmine.SpyObj<ScenarioService>;
   let sseClientSpy: jasmine.SpyObj<SseClient>;
+  let pcmPlayerSpy: jasmine.SpyObj<PcmAudioPlayerService>;
   let dialogSpy: jasmine.SpyObj<MatDialog>;
   let warningsSig: ReturnType<typeof signal<string[]>>;
   let currentScenarioSig: ReturnType<typeof signal<Scenario | null>>;
@@ -76,6 +78,11 @@ describe('Classroom', () => {
     chatGraphSpy.sendLegacyAudioMessage.and.returnValue(EMPTY);
 
     sseClientSpy = jasmine.createSpyObj<SseClient>('SseClient', ['unlockAudioPlayback']);
+    pcmPlayerSpy = jasmine.createSpyObj<PcmAudioPlayerService>(
+      'PcmAudioPlayerService',
+      ['unlock', 'enqueueBase64Pcm', 'stop'],
+      { isPlaying: signal(false) },
+    );
 
     scenarioServiceSpy = jasmine.createSpyObj<ScenarioService>(
       'ScenarioService',
@@ -108,6 +115,7 @@ describe('Classroom', () => {
         { provide: ChatGraphService, useValue: chatGraphSpy },
         { provide: ScenarioService, useValue: scenarioServiceSpy },
         { provide: SseClient, useValue: sseClientSpy },
+        { provide: PcmAudioPlayerService, useValue: pcmPlayerSpy },
         { provide: MatDialog, useValue: dialogSpy },
       ],
     }).compileComponents();
@@ -204,6 +212,13 @@ describe('Classroom', () => {
 
     await component.togglePlayPauseForMessage(0, btoa('mp3-bytes'));
     expect(component.isMessagePlaying(0)).toBeFalse();
+  });
+
+  it('replays PCM audio messages via shared PcmAudioPlayerService', async () => {
+    await component.togglePlayPauseForMessage(0, 'QUJDRA==', 'audio/pcm', 24000);
+    expect(pcmPlayerSpy.unlock).toHaveBeenCalledWith(24000);
+    expect(pcmPlayerSpy.enqueueBase64Pcm).toHaveBeenCalledWith('QUJDRA==', 24000);
+    expect(component.isMessagePlaying(0)).toBeTrue();
   });
 
   it('handles recorded audio playback, pause, and clear lifecycle', () => {

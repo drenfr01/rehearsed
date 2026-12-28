@@ -4,12 +4,14 @@ import { TestBed } from '@angular/core/testing';
 import { Subject, of } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { ChatGraphService } from './chat-graph.service';
+import { PcmAudioPlayerService } from './pcm-audio-player.service';
 import { SseClient, SseEvent } from './sse-client.service';
 
 describe('ChatGraphService', () => {
   let service: ChatGraphService;
   let httpTesting: HttpTestingController;
   let sseClientSpy: jasmine.SpyObj<SseClient>;
+  let pcmPlayerSpy: jasmine.SpyObj<PcmAudioPlayerService>;
 
   beforeEach(() => {
     localStorage.clear();
@@ -18,12 +20,17 @@ describe('ChatGraphService', () => {
       'unlockAudioPlayback',
     ]);
     sseClientSpy.postStream.and.returnValue(of());
+    pcmPlayerSpy = jasmine.createSpyObj<PcmAudioPlayerService>('PcmAudioPlayerService', [
+      'enqueuePcmBytes',
+      'stop',
+    ]);
 
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         { provide: SseClient, useValue: sseClientSpy },
+        { provide: PcmAudioPlayerService, useValue: pcmPlayerSpy },
       ],
     });
     service = TestBed.inject(ChatGraphService);
@@ -86,8 +93,14 @@ describe('ChatGraphService', () => {
       },
     });
     stream$.next({
-      event: 'student_audio',
-      data: { turn_id: turnId, audio_base64: 'QUJD' },
+      event: 'student_audio_chunk',
+      data: {
+        turn_id: turnId,
+        chunk_index: 0,
+        audio_base64: 'QUJDRA==',
+        sample_rate: 24000,
+        mime_type: 'audio/pcm',
+      },
     });
     stream$.next({
       event: 'inline_feedback',
@@ -100,11 +113,14 @@ describe('ChatGraphService', () => {
     expect(service.loadedIsStreaming()).toBeFalse();
     expect(service.loadedInlineFeedback()).toEqual(['Great open prompt!']);
     expect(service.loadedFeedbackStatus()).toBe('ready');
+    expect(pcmPlayerSpy.enqueuePcmBytes).toHaveBeenCalledTimes(1);
 
     const assistant = service.loadedGraphMessages().find((m) => m.role === 'assistant');
     expect(assistant?.content).toBe('Four tanks!');
     expect(assistant?.student_name).toBe('Ash');
-    expect(assistant?.audio_base64).toBe('QUJD');
+    expect(assistant?.audio_base64).toBe('QUJDRA==');
+    expect(assistant?.audio_mime_type).toBe('audio/pcm');
+    expect(assistant?.audio_sample_rate).toBe(24000);
 
     TestBed.flushEffects();
     const persisted = JSON.parse(localStorage.getItem('chat_graph_messages') || '[]') as Array<

@@ -166,11 +166,14 @@ async def _run_adk_turn(
     student_id: str | None = None
     reply_text = ""
     blocked = False
+    tts_ttfa_ms = 0.0
     telemetry = TurnTelemetry()
     start = time.perf_counter()
     async for event in orchestrator.stream_turn(request):
         if event.type == "guardrail_blocked":
             blocked = True
+        elif event.type == "student_audio_chunk" and tts_ttfa_ms == 0.0:
+            tts_ttfa_ms = round((time.perf_counter() - start) * 1000.0, 2)
         elif event.type == "student_response":
             student_id = event.payload.get("student_id")
             reply_text = str(event.payload.get("text", ""))
@@ -179,6 +182,15 @@ async def _run_adk_turn(
                 router_ms=float(raw_tel.get("router_ms", 0.0)),
                 student_ttft_ms=float(raw_tel.get("student_ttft_ms", 0.0)),
                 student_total_ms=float(raw_tel.get("student_total_ms", 0.0)),
+                tts_ttfa_ms=tts_ttfa_ms,
+            )
+        elif event.type == "done" and event.payload.get("tts_ttfa_ms") is not None:
+            tts_ttfa_ms = float(event.payload["tts_ttfa_ms"])
+            telemetry = TurnTelemetry(
+                router_ms=telemetry.router_ms,
+                student_ttft_ms=telemetry.student_ttft_ms,
+                student_total_ms=telemetry.student_total_ms,
+                tts_ttfa_ms=tts_ttfa_ms,
             )
     if telemetry.student_total_ms == 0.0:
         telemetry = TurnTelemetry(student_total_ms=round((time.perf_counter() - start) * 1000.0, 2))

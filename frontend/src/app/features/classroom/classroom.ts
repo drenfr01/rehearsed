@@ -2,6 +2,10 @@ import { Component, DestroyRef, inject, signal, OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { finalize } from 'rxjs';
 import { ChatGraphService } from '../../core/services/chat-graph.service';
+import {
+  DEFAULT_PCM_SAMPLE_RATE,
+  PcmAudioPlayerService,
+} from '../../core/services/pcm-audio-player.service';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { SseClient } from '../../core/services/sse-client.service';
 import { Agent } from '../../core/models/agent.model';
@@ -49,6 +53,7 @@ export class Classroom implements OnInit {
   private readonly chatGraphService = inject(ChatGraphService);
   private readonly scenarioService = inject(ScenarioService);
   private readonly sseClient = inject(SseClient);
+  private readonly pcmPlayer = inject(PcmAudioPlayerService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly dialog = inject(MatDialog);
 
@@ -159,6 +164,7 @@ export class Classroom implements OnInit {
   }
 
   private cleanupAllAudio(): void {
+    this.pcmPlayer.stop();
     if (this.audioElement) {
       this.audioElement.pause();
       this.audioElement = null;
@@ -172,12 +178,20 @@ export class Classroom implements OnInit {
   async togglePlayPauseForMessage(
     messageIndex: number,
     audioBase64: string | undefined,
+    audioMimeType?: string,
+    sampleRate?: number,
   ): Promise<void> {
+    if (audioMimeType === 'audio/pcm') {
+      this.togglePcmReplay(messageIndex, audioBase64, sampleRate ?? DEFAULT_PCM_SAMPLE_RATE);
+      return;
+    }
+
     if (this.playingMessageIndex() === messageIndex && this.audioElement) {
       this.toggleCurrentAudioElement();
       return;
     }
 
+    this.pcmPlayer.stop();
     this.audioElement?.pause();
 
     const audioUrl = await this.getOrCreateAudioUrl(messageIndex, audioBase64 || '');
@@ -187,6 +201,26 @@ export class Classroom implements OnInit {
     }
 
     await this.playAudioUrl(messageIndex, audioUrl);
+  }
+
+  private togglePcmReplay(
+    messageIndex: number,
+    audioBase64: string | undefined,
+    sampleRate: number,
+  ): void {
+    if (this.playingMessageIndex() === messageIndex && this.pcmPlayer.isPlaying()) {
+      this.pcmPlayer.stop();
+      this.isPlaying.set(false);
+      this.playingMessageIndex.set(null);
+      return;
+    }
+    if (!audioBase64) return;
+    this.audioElement?.pause();
+    this.pcmPlayer.stop();
+    this.pcmPlayer.unlock(sampleRate);
+    this.pcmPlayer.enqueueBase64Pcm(audioBase64, sampleRate);
+    this.isPlaying.set(true);
+    this.playingMessageIndex.set(messageIndex);
   }
 
   private toggleCurrentAudioElement(): void {

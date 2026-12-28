@@ -2,15 +2,57 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideAnimations } from '@angular/platform-browser/animations';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
+import { of, throwError } from 'rxjs';
 import { ScenarioSelection } from './scenario-selection';
+import { ScenarioService } from '../../core/services/scenario.service';
+import { UserContentService } from '../../core/services/user-content.service';
+import { Scenario } from '../../core/models/scenario.model';
+
+function makeScenario(overrides: Partial<Scenario> = {}): Scenario {
+  return {
+    id: 1,
+    name: 'Fish Tank',
+    description: 'Equal groups task',
+    overview: 'Elementary math overview',
+    system_instructions: 'inst',
+    initial_prompt: 'prompt',
+    teaching_objectives: 'obj',
+    created_at: new Date().toISOString(),
+    owner_id: null,
+    is_global: true,
+    ...overrides,
+  };
+}
 
 describe('ScenarioSelection', () => {
   let component: ScenarioSelection;
   let fixture: ComponentFixture<ScenarioSelection>;
+  let scenarioSpy: jasmine.SpyObj<ScenarioService>;
+  let userContentSpy: jasmine.SpyObj<UserContentService>;
+  let router: Router;
 
   beforeEach(async () => {
     localStorage.clear();
+    scenarioSpy = jasmine.createSpyObj<ScenarioService>('ScenarioService', [
+      'getScenarios',
+      'setCurrentScenario',
+    ]);
+    scenarioSpy.getScenarios.and.returnValue(
+      of([
+        makeScenario({ id: 1, name: 'Global Task', owner_id: null, is_global: true }),
+        makeScenario({ id: 2, name: 'My Task', owner_id: 5, is_global: false }),
+      ]),
+    );
+    scenarioSpy.setCurrentScenario.and.returnValue(of(makeScenario()));
+
+    userContentSpy = jasmine.createSpyObj<UserContentService>('UserContentService', [
+      'copyGlobalScenario',
+    ]);
+    userContentSpy.copyGlobalScenario.and.returnValue(
+      of(makeScenario({ id: 3, name: 'Copied', owner_id: 5, is_global: false })),
+    );
+
     await TestBed.configureTestingModule({
       imports: [ScenarioSelection],
       providers: [
@@ -18,8 +60,13 @@ describe('ScenarioSelection', () => {
         provideHttpClientTesting(),
         provideAnimations(),
         provideRouter([]),
+        { provide: ScenarioService, useValue: scenarioSpy },
+        { provide: UserContentService, useValue: userContentSpy },
       ],
     }).compileComponents();
+
+    router = TestBed.inject(Router);
+    spyOn(router, 'navigate').and.resolveTo(true);
 
     fixture = TestBed.createComponent(ScenarioSelection);
     component = fixture.componentInstance;
@@ -28,7 +75,44 @@ describe('ScenarioSelection', () => {
 
   afterEach(() => localStorage.clear());
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
+  it('loads scenarios and renders global and local badges', () => {
+    expect(scenarioSpy.getScenarios).toHaveBeenCalledTimes(1);
+    const cards = Array.from(
+      fixture.nativeElement.querySelectorAll('.scenario-card'),
+    ) as HTMLElement[];
+    expect(cards.length).toBe(2);
+    expect(cards[0].querySelector('.scenario-title')?.textContent?.trim()).toBe('Global Task');
+    expect(cards[0].querySelector('.scenario-type-badge.global')).not.toBeNull();
+    expect(cards[1].querySelector('.scenario-title')?.textContent?.trim()).toBe('My Task');
+    expect(cards[1].querySelector('.scenario-type-badge.local')).not.toBeNull();
+  });
+
+  it('renders error message when loading scenarios fails', () => {
+    scenarioSpy.getScenarios.and.returnValue(throwError(() => new Error('Load failed')));
+    component.loadScenarios();
+    fixture.detectChanges();
+
+    const errorEl = fixture.nativeElement.querySelector('.error-message') as HTMLElement;
+    expect(errorEl?.textContent?.trim()).toBe('Load failed');
+    expect(fixture.nativeElement.querySelector('.loading-container')).toBeNull();
+  });
+
+  it('selects a scenario via View Details button and navigates to overview', () => {
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('.view-details-button'),
+    ) as HTMLButtonElement[];
+    buttons[1].click();
+
+    expect(scenarioSpy.setCurrentScenario).toHaveBeenCalledWith(2);
+    expect(router.navigate).toHaveBeenCalledWith(['/app/scenario-overview'], { replaceUrl: true });
+  });
+
+  it('copies a global scenario and reloads scenarios list', () => {
+    const globalScenario = makeScenario({ id: 1, name: 'Global Task' });
+    component.copyToMyScenarios(globalScenario);
+    fixture.detectChanges();
+
+    expect(userContentSpy.copyGlobalScenario).toHaveBeenCalledWith(1);
+    expect(scenarioSpy.getScenarios).toHaveBeenCalledTimes(2);
   });
 });

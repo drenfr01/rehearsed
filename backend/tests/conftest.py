@@ -77,15 +77,19 @@ def test_engine():
 
     from alembic import command
     from alembic.config import Config
+    from sqlalchemy.pool import StaticPool
 
     test_db_url = os.getenv("TEST_DATABASE_URL", "sqlite:///:memory:")
     is_sqlite = test_db_url.startswith("sqlite")
     alembic_cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
 
-    engine = create_engine(
-        test_db_url,
-        connect_args={"check_same_thread": False} if is_sqlite else {},
-    )
+    engine_kwargs: dict = {}
+    if is_sqlite:
+        engine_kwargs["connect_args"] = {"check_same_thread": False}
+        if test_db_url == "sqlite:///:memory:":
+            engine_kwargs["poolclass"] = StaticPool
+
+    engine = create_engine(test_db_url, **engine_kwargs)
 
     if is_sqlite:
         SQLModel.metadata.create_all(engine)
@@ -105,12 +109,17 @@ def test_engine():
 
 @pytest.fixture(autouse=True)
 def isolate_database(test_engine) -> Generator[None]:
-    """Bind database_service to test_engine and truncate all tables after each test."""
+    """Bind database_service to test_engine, truncate tables, and clear in-memory caches after each test."""
     from app.services.database import database_service
+    from app.services.feedback_cache import feedback_cache
+    from app.services.tts_audio_cache import tts_audio_cache
 
     database_service.engine = test_engine
     yield
     _truncate_all_tables(test_engine)
+    database_service.scenarios.current_scenario = None
+    feedback_cache._entries.clear()
+    tts_audio_cache._entries.clear()
 
 
 @pytest.fixture

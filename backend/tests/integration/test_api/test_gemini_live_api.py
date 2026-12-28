@@ -1,11 +1,16 @@
 """Integration tests for Gemini Live API endpoints."""
 
+import base64
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
+from app.main import app
 from app.schemas.graph import SummaryFeedbackResponse
+from app.utils.auth import create_access_token
 
 
 @pytest.mark.integration
@@ -151,3 +156,141 @@ class TestSummaryFeedbackEndpoint:
             },
         )
         assert response.status_code == 422
+
+
+class _FakeGeminiLiveSession:
+    """In-memory fake matching GeminiLiveSession's interface."""
+
+    def __init__(self, *args, **kwargs):
+        self.args = args
+        self.kwargs = kwargs
+        self.connected = False
+        self.closed = False
+        self.sent_audio: list[bytes] = []
+        self.sent_texts: list[str] = []
+        self.queued_messages: list[dict] = []
+
+    async def connect(self) -> None:
+        self.connected = True
+
+    async def send_audio(self, pcm_bytes: bytes) -> None:
+        self.sent_audio.append(pcm_bytes)
+
+    async def send_text(self, content: str) -> None:
+        self.sent_texts.append(content)
+
+    async def receive_messages(self):
+        for msg in self.queued_messages:
+            yield msg
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.integration
+class TestGeminiLiveWebSocket:
+    """Test /api/v1/gemini-live/ws authentication, relay, and teardown."""
+
+    @pytest.fixture
+    def ws_client(self, test_engine) -> TestClient:
+        """Return a TestClient bound to the isolated test engine."""
+        return TestClient(app)
+
+    def test_ws_missing_token_closes_4001(self, ws_client: TestClient):
+        """Connecting without a token closes with code 4001."""
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.receive_text()
+        assert exc_info.value.code == 4001
+
+    def test_ws_invalid_token_closes_4001(self, ws_client: TestClient):
+        """Connecting with an invalid token closes with code 4001."""
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws?token=invalid.jwt.token") as ws:
+                ws.receive_text()
+        assert exc_info.value.code == 4001
+
+    def test_ws_nonexistent_session_closes_4001(self, ws_client: TestClient):
+        """Valid JWT pointing to a missing session closes with code 4001."""
+        token = create_access_token("missing-session-id", token_type="session").access_token
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with ws_client.websocket_connect(f"/api/v1/gemini-live/ws?token={token}") as ws:
+                ws.receive_text()
+        assert exc_info.value.code == 4001
+
+    def test_ws_setup_validation_errors(self, ws_client: TestClient, auth_token: str):
+        """Setup frames missing fields or referencing unknown entities return error JSON."""
+        with ws_client.websocket_connect(f"/api/v1/gemini-live/ws?token={auth_token}") as ws:
+            ws.send_json({"type": "setup"})
+            err1 = ws.receive_json()
+            assert err1["type"] == "error"
+
+            ws.send_json({"type": "setup", "scenario_id": 999999, "agent_id": "missing"})
+            err2 = ws.receive_json()
+            assert err2["type"] == "error"
+
+            ws.send_json({"type": "end"})
+
+    def test_ws_happy_path_relay_and_teardown(
+        self,
+        ws_client: TestClient,
+        auth_token: str,
+        test_scenario,
+        test_agent,
+    ):
+        """Full WS lifecycle: setup, audio/text uplink, relayed frames, and clean close."""
+        created_sessions: list[_FakeGeminiLiveSession] = []
+
+        def factory(*args, **kwargs):
+            fake = _FakeGeminiLiveSession(*args, **kwargs)
+            fake.queued_messages = [
+                {"type": "transcript_user", "text": "Hi "},
+                {"type": "transcript_agent", "text": "Hello teacher!"},
+                {"type": "audio", "data": base64.b64encode(b"\x01\x02").decode()},
+                {"type": "interrupted"},
+                {"type": "turn_complete"},
+            ]
+            created_sessions.append(fake)
+            return fake
+
+        with patch("app.api.v1.gemini_live.GeminiLiveSession", side_effect=factory):
+            with ws_client.websocket_connect(f"/api/v1/gemini-live/ws?token={auth_token}") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "scenario_id": test_scenario.id,
+                        "agent_id": test_agent.id,
+                    }
+                )
+                setup_msg = ws.receive_json()
+                assert setup_msg["type"] == "setup_complete"
+                assert setup_msg["initial_prompt"] == test_scenario.initial_prompt
+
+                received_types = [ws.receive_json()["type"] for _ in range(5)]
+                assert received_types == [
+                    "transcript_user",
+                    "transcript_agent",
+                    "audio",
+                    "interrupted",
+                    "turn_complete",
+                ]
+
+                ws.send_json({"type": "audio", "data": base64.b64encode(b"\x00\x01").decode()})
+                ws.send_json({"type": "text", "content": "Hi student"})
+                ws.send_json({"type": "end"})
+
+        assert len(created_sessions) == 1
+        fake = created_sessions[0]
+        assert fake.connected is True
+        assert fake.closed is True
+        assert fake.sent_audio == [b"\x00\x01"]
+        assert fake.sent_texts == [test_scenario.initial_prompt, "Hi student"]
+
+    def test_ws_invalid_json_handled_gracefully(self, ws_client: TestClient, auth_token: str, test_chat_session):
+        """Malformed JSON frame logs a warning without triggering an error log."""
+        with patch("app.api.v1.gemini_live.logger") as mock_logger:
+            with ws_client.websocket_connect(f"/api/v1/gemini-live/ws?token={auth_token}") as ws:
+                ws.send_text("{not valid json")
+
+        mock_logger.warning.assert_any_call("gemini_live_ws_invalid_json", session_id=test_chat_session.id)
+        mock_logger.error.assert_not_called()

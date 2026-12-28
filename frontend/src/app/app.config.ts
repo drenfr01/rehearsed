@@ -18,7 +18,7 @@ import {
 import { Observable, tap } from 'rxjs';
 import { AuthService } from './core/services/auth.service';
 
-function bearerTokenInterceptor(
+export function bearerTokenInterceptor(
   request: HttpRequest<any>,
   next: HttpHandlerFn,
 ): Observable<HttpEvent<any>> {
@@ -36,7 +36,7 @@ function bearerTokenInterceptor(
   return next(request);
 }
 
-function unauthorizedInterceptor(
+export function unauthorizedInterceptor(
   request: HttpRequest<any>,
   next: HttpHandlerFn,
 ): Observable<HttpEvent<any>> {

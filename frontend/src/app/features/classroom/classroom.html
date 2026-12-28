@@ -81,6 +81,16 @@
                 >
                   End Session
                 </button>
+                @if (activeRunId()) {
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    (click)="onExportZip()"
+                    [disabled]="isLoading()"
+                  >
+                    Export ZIP
+                  </button>
+                }
               </div>
 
               <!-- Recorded Audio Display -->
@@ -188,32 +198,62 @@
           </div>
         </div>
 
-        <!-- Right Column: Immediate Feedback -->
-        <div class="feedback-column">
-          <div class="feedback-header">
-            <mat-icon class="feedback-icon">feedback</mat-icon>
-            <h3>Immediate Feedback</h3>
+        <!-- Whiteboard Panel (feature-flagged per scenario) -->
+        @if (whiteboardEnabled()) {
+          <div class="whiteboard-column">
+            <app-whiteboard
+              [elements]="boardElements()"
+              [freehandStrokes]="boardStrokes()"
+              [focusedElementId]="boardFocusedId()"
+              [narratedBoard]="boardNarrator()"
+              [boardVersion]="boardVersion()"
+              [canUndo]="boardCanUndo()"
+              [canRedo]="boardCanRedo()"
+              [disabled]="isLoading()"
+              [conflictNotice]="boardConflictNotice()"
+              [studentColors]="studentColorMap()"
+              (strokeAdded)="onBoardStrokeAdded($event)"
+              (stampGroup)="onBoardStampGroup($event)"
+              (stampLine)="onBoardStampLine($event)"
+              (elementPinned)="onBoardElementPinned($event)"
+              (elementLabeled)="onBoardElementLabeled($event)"
+              (elementErased)="onBoardElementErased($event)"
+              (strokeErased)="onBoardStrokeErased($event)"
+              (boardCleared)="onBoardCleared()"
+              (undoRequested)="onBoardUndo()"
+              (redoRequested)="onBoardRedo()"
+            />
           </div>
-          <div class="feedback-content">
-            @if (inlineFeedback().length > 0) {
-              @for (feedback of inlineFeedback(); track $index) {
-                <div class="feedback-item">
-                  <div class="feedback-text">{{ feedback }}</div>
+        }
+
+        <!-- Right Column: Immediate Feedback -->
+        @if (inlineFeedbackEnabled()) {
+          <div class="feedback-column">
+            <div class="feedback-header">
+              <mat-icon class="feedback-icon">feedback</mat-icon>
+              <h3>Immediate Feedback</h3>
+            </div>
+            <div class="feedback-content">
+              @if (inlineFeedback().length > 0) {
+                @for (feedback of inlineFeedback(); track $index) {
+                  <div class="feedback-item">
+                    <div class="feedback-text">{{ feedback }}</div>
+                  </div>
+                }
+              } @else if (feedbackStatus() === 'pending') {
+                <div class="no-feedback feedback-loading">
+                  <mat-icon class="empty-feedback-icon hourglass-icon">hourglass_empty</mat-icon>
+                  <p>Generating feedback...</p>
+                </div>
+              } @else {
+                <div class="no-feedback">
+                  <mat-icon class="empty-feedback-icon">info_outline</mat-icon>
+                  <p>Let's get started with opening up the discussion.</p>
                 </div>
               }
-            } @else if (feedbackStatus() === 'pending') {
-              <div class="no-feedback feedback-loading">
-                <mat-icon class="empty-feedback-icon hourglass-icon">hourglass_empty</mat-icon>
-                <p>Generating feedback...</p>
-              </div>
-            } @else {
-              <div class="no-feedback">
-                <mat-icon class="empty-feedback-icon">info_outline</mat-icon>
-                <p>Let's get started with opening up the discussion.</p>
-              </div>
-            }
+            </div>
           </div>
-        </div>
+        }
       </div>
     </mat-card-content>
   </mat-card>

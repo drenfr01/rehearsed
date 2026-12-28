@@ -71,6 +71,7 @@ describe('Classroom', () => {
         loadedTranscribedText: signal(''),
         loadedWarnings: warningsSig,
         loadedIsStreaming: signal(false),
+        loadedActiveRunId: signal<string | null>(null),
       },
     );
     chatGraphSpy.sendTurn.and.returnValue(EMPTY);

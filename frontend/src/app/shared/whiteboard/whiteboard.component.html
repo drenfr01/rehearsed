@@ -1,0 +1,159 @@
+<section class="whiteboard-shell" aria-label="Interactive shared whiteboard">
+  <div class="whiteboard-toolbar" role="toolbar" aria-label="Whiteboard tools">
+    <div class="tool-group">
+      <button
+        mat-stroked-button
+        type="button"
+        [class.active-tool]="activeTool() === 'pen'"
+        [disabled]="disabled()"
+        (click)="selectTool('pen')"
+        matTooltip="Freehand pen"
+      >
+        <mat-icon>edit</mat-icon>
+        Pen
+      </button>
+      <button
+        mat-stroked-button
+        type="button"
+        [class.active-tool]="activeTool() === 'pin'"
+        [disabled]="disabled()"
+        (click)="selectTool('pin')"
+        matTooltip="Pin or highlight an element for the next turn"
+      >
+        <mat-icon>push_pin</mat-icon>
+        Pin
+      </button>
+      <button
+        mat-stroked-button
+        type="button"
+        [class.active-tool]="activeTool() === 'label'"
+        [disabled]="disabled()"
+        (click)="selectTool('label')"
+        matTooltip="Click an element to apply the label text"
+      >
+        <mat-icon>label</mat-icon>
+        Label
+      </button>
+      <button
+        mat-stroked-button
+        type="button"
+        [class.active-tool]="activeTool() === 'eraser'"
+        [disabled]="disabled()"
+        (click)="selectTool('eraser')"
+        matTooltip="Erase an element or ink stroke"
+      >
+        <mat-icon>auto_fix_normal</mat-icon>
+        Erase
+      </button>
+    </div>
+
+    <div class="color-swatches" aria-label="Pen colors">
+      @for (color of penColors; track color) {
+        <button
+          type="button"
+          class="swatch-btn"
+          [style.background-color]="color"
+          [class.active-swatch]="activePenColor() === color"
+          [disabled]="disabled()"
+          [attr.aria-label]="'Select pen color ' + color"
+          (click)="selectPenColor(color)"
+        ></button>
+      }
+    </div>
+
+    <div class="stamp-group">
+      <input
+        type="text"
+        class="toolbar-input"
+        placeholder="Label"
+        [value]="labelDraft()"
+        [disabled]="disabled()"
+        aria-label="Stamp or element label"
+        (input)="onLabelInput($event)"
+      />
+      <input
+        type="number"
+        min="1"
+        max="50"
+        class="toolbar-num"
+        [value]="groupCountDraft()"
+        [disabled]="disabled()"
+        aria-label="Equal group item count"
+        (input)="onGroupCountInput($event)"
+      />
+      <button mat-stroked-button type="button" [disabled]="disabled()" (click)="onStampGroup()">
+        + Group
+      </button>
+      <input
+        type="number"
+        step="0.5"
+        class="toolbar-num"
+        [value]="slopeDraft()"
+        [disabled]="disabled()"
+        aria-label="Line slope"
+        (input)="onSlopeInput($event)"
+      />
+      <input
+        type="number"
+        step="1"
+        class="toolbar-num"
+        [value]="interceptDraft()"
+        [disabled]="disabled()"
+        aria-label="Line y-intercept"
+        (input)="onInterceptInput($event)"
+      />
+      <button mat-stroked-button type="button" [disabled]="disabled()" (click)="onStampLine()">
+        + Line
+      </button>
+    </div>
+
+    <div class="history-group">
+      <button
+        mat-icon-button
+        type="button"
+        [disabled]="disabled() || !canUndo()"
+        (click)="undoRequested.emit()"
+        matTooltip="Undo"
+        aria-label="Undo whiteboard action"
+      >
+        <mat-icon>undo</mat-icon>
+      </button>
+      <button
+        mat-icon-button
+        type="button"
+        [disabled]="disabled() || !canRedo()"
+        (click)="redoRequested.emit()"
+        matTooltip="Redo"
+        aria-label="Redo whiteboard action"
+      >
+        <mat-icon>redo</mat-icon>
+      </button>
+      <button
+        mat-icon-button
+        type="button"
+        [disabled]="disabled()"
+        (click)="boardCleared.emit()"
+        matTooltip="Clear board"
+        aria-label="Clear whiteboard"
+      >
+        <mat-icon>delete_outline</mat-icon>
+      </button>
+      <span class="version-badge" data-testid="whiteboard-version">v{{ boardVersion() }}</span>
+    </div>
+  </div>
+
+  @if (conflictNotice()) {
+    <div class="conflict-banner" role="alert">
+      <mat-icon>sync_problem</mat-icon>
+      <span>{{ conflictNotice() }}</span>
+    </div>
+  }
+
+  <div class="stage-frame">
+    <div #stageHost class="stage-host" data-testid="whiteboard-stage"></div>
+  </div>
+
+  <p class="sr-narrator" role="status" aria-live="polite" data-testid="whiteboard-narrator">
+    {{ statusSummary() }}
+  </p>
+</section>

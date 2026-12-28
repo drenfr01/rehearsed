@@ -255,3 +255,113 @@ test('1-on-1 Live smoke flow: setup, WS connect, text turn, and summary feedback
   await page.getByRole('button', { name: /^end$/i }).click();
   await expect(page.getByText('Focused 1-on-1 rehearsal with Maya.')).toBeVisible();
 });
+
+test('Whiteboard classroom flow: toggle isolation, stamp/SSE update, refresh restore, and ZIP export', async ({
+  page,
+}) => {
+  const wbScenario = {
+    ...MOCK_SCENARIO,
+    whiteboard_enabled: true,
+    in_the_moment_feedback_enabled: false,
+  };
+  let savedVersion = 0;
+  let savedElements: Array<Record<string, unknown>> = [];
+  let exportedZipRequested = false;
+
+  await mockAuthAndScenarios(page);
+  await page.route('**/api/v1/scenario/get-all', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([wbScenario]),
+    });
+  });
+  await page.route('**/api/v1/scenario/get-by-id/1', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(wbScenario),
+    });
+  });
+  await page.route('**/api/v1/sessions', async (route) => {
+    await route.fulfill({
+      status: 201,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 'mock-wb-run-1',
+        scenario_id: 1,
+        mode: 'classroom',
+        orchestrator_backend: 'adk',
+      }),
+    });
+  });
+  await page.route('**/api/v1/sessions/mock-wb-run-1/whiteboard', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        run_id: 'mock-wb-run-1',
+        board_version: savedVersion,
+        elements: savedElements,
+        freehand_strokes: [],
+        narrated_board:
+          savedElements.length > 0
+            ? 'Board contains 1 element(s): Tank 1 with 3 items.'
+            : 'Board has no structured elements yet.',
+      }),
+    });
+  });
+  await page.route('**/api/v1/sessions/mock-wb-run-1/turn', async (route) => {
+    const body = route.request().postDataJSON() as { turn_id: string };
+    savedVersion = 2;
+    savedElements = [
+      {
+        id: 'el_tank_1',
+        kind: 'equal_groups',
+        created_by: 'agent-maya',
+        created_at_turn: 2,
+        last_modified_by: 'agent-maya',
+        last_modified_at_turn: 2,
+        params: { item_count: 3, label: 'Tank 1' },
+      },
+    ];
+    const sseBody = [
+      `event: student_response\ndata: ${JSON.stringify({ turn_id: body.turn_id, student_id: 'agent-maya', student_name: 'Maya', text: 'I drew Tank 1 with 3 fish!' })}\n\n`,
+      `event: whiteboard_update\ndata: ${JSON.stringify({ turn_id: body.turn_id, board_version: savedVersion, elements: savedElements, freehand_strokes: [], narrated_board: 'Board contains 1 element(s): Tank 1 with 3 items.', student_actions: [], fallback_triggered: false })}\n\n`,
+      `event: done\ndata: ${JSON.stringify({ turn_id: body.turn_id, status: 'completed', board_version: savedVersion })}\n\n`,
+    ].join('');
+    await route.fulfill({ status: 200, contentType: 'text/event-stream', body: sseBody });
+  });
+  await page.route('**/api/v1/sessions/mock-wb-run-1/export?format=zip', async (route) => {
+    exportedZipRequested = true;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/zip',
+      body: Buffer.from('PK\x03\x04'),
+    });
+  });
+
+  await loginThroughUi(page);
+  await page.getByRole('button', { name: /view details/i }).click();
+  await page.getByRole('button', { name: /begin simulation/i }).click();
+  await expect(page).toHaveURL(/\/app\/classroom/);
+
+  await expect(page.getByTestId('whiteboard-stage')).toBeVisible();
+  await expect(page.getByText('Immediate Feedback')).toHaveCount(0);
+
+  await page.getByRole('button', { name: '+ Group' }).click();
+  await page
+    .getByPlaceholder('Type your response or question to the students...')
+    .fill('Check my group');
+  await page.getByRole('button', { name: /^submit$/i }).click();
+
+  await expect(page.getByTestId('whiteboard-narrator')).toContainText('Tank 1 with 3 items');
+  await expect(page.getByTestId('whiteboard-version')).toContainText('v2');
+
+  await page.reload();
+  await expect(page.getByTestId('whiteboard-version')).toContainText('v2');
+  await expect(page.getByTestId('whiteboard-narrator')).toContainText('Tank 1 with 3 items');
+
+  await page.getByRole('button', { name: /export zip/i }).click();
+  await expect.poll(() => exportedZipRequested).toBe(true);
+});

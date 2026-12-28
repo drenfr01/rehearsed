@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, effect, inject, signal } from '@angular/core';
-import { Observable, finalize, map, of, switchMap, tap, throwError } from 'rxjs';
+import { Observable, catchError, finalize, map, of, switchMap, tap, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
   FeedbackStatus,
@@ -19,8 +19,11 @@ import {
   TurnWarningPayload,
   UtteranceTranscribedPayload,
 } from '../models/chat-graph.model';
+import { WhiteboardTurnPayload, WhiteboardUpdateEventPayload } from '../models/whiteboard.model';
+import { isWhiteboardConflictDetail } from '../utils/whiteboard.util';
 import { DEFAULT_PCM_SAMPLE_RATE, PcmAudioPlayerService } from './pcm-audio-player.service';
-import { SseClient, SseEvent } from './sse-client.service';
+import { SseClient, SseEvent, SseHttpError } from './sse-client.service';
+import { WhiteboardService } from './whiteboard.service';
 
 function base64ToBytes(base64: string): Uint8Array {
   const binary = atob(base64);
@@ -46,6 +49,7 @@ export class ChatGraphService {
   private readonly httpClient = inject(HttpClient);
   private readonly sseClient = inject(SseClient);
   private readonly pcmPlayer = inject(PcmAudioPlayerService);
+  private readonly whiteboardService = inject(WhiteboardService);
 
   private readonly GRAPH_MESSAGES_KEY = 'chat_graph_messages';
   private readonly INLINE_FEEDBACK_KEY = 'chat_inline_feedback';
@@ -125,6 +129,7 @@ export class ChatGraphService {
     teacherText: string,
     targetAgentId: string | null = null,
     scenarioId?: number,
+    whiteboardPayload?: WhiteboardTurnPayload,
   ): Observable<SseEvent> {
     const trimmed = teacherText.trim();
     if (!trimmed) {
@@ -132,7 +137,9 @@ export class ChatGraphService {
     }
 
     return this.ensureActiveRunId(scenarioId).pipe(
-      switchMap((runId) => this.executeTurnStream(runId, trimmed, targetAgentId)),
+      switchMap((runId) =>
+        this.executeTurnStream(runId, trimmed, targetAgentId, whiteboardPayload),
+      ),
     );
   }
 
@@ -158,6 +165,7 @@ export class ChatGraphService {
     audioMimeType = 'audio/webm',
     targetAgentId: string | null = null,
     scenarioId?: number,
+    whiteboardPayload?: WhiteboardTurnPayload,
   ): Observable<SseEvent> {
     if (!audioBase64.trim()) {
       return throwError(() => new Error('Recorded audio cannot be empty.'));
@@ -165,13 +173,20 @@ export class ChatGraphService {
 
     return this.ensureActiveRunId(scenarioId).pipe(
       switchMap((runId) =>
-        this.executeAudioTurnStream(runId, audioBase64, audioMimeType, targetAgentId),
+        this.executeAudioTurnStream(
+          runId,
+          audioBase64,
+          audioMimeType,
+          targetAgentId,
+          whiteboardPayload,
+        ),
       ),
     );
   }
 
   resetGraphMessages(): void {
     this.pcmPlayer.stop();
+    this.whiteboardService.reset();
     this.audioCache.clear();
     this.pcmChunksByTurn.clear();
     this.activeRunId.set(null);
@@ -215,6 +230,7 @@ export class ChatGraphService {
     runId: string,
     teacherText: string,
     targetAgentId: string | null,
+    whiteboardPayload?: WhiteboardTurnPayload,
   ): Observable<SseEvent> {
     this.pcmPlayer.stop();
     const turnId = this.generateTurnId();
@@ -232,9 +248,11 @@ export class ChatGraphService {
         teacher_text: teacherText,
         target_agent_id: targetAgentId,
         include_audio: true,
+        ...(whiteboardPayload ?? {}),
       })
       .pipe(
         tap((event) => this.handleSseEvent(event)),
+        catchError((err: unknown) => this.handleTurnHttpError(err)),
         finalize(() => {
           this.isStreaming.set(false);
           if (this.feedbackStatus() === 'pending') {
@@ -249,6 +267,7 @@ export class ChatGraphService {
     audioBase64: string,
     audioMimeType: string,
     targetAgentId: string | null,
+    whiteboardPayload?: WhiteboardTurnPayload,
   ): Observable<SseEvent> {
     this.pcmPlayer.stop();
     const turnId = this.generateTurnId();
@@ -267,9 +286,11 @@ export class ChatGraphService {
         audio_mime_type: audioMimeType || 'audio/webm',
         target_agent_id: targetAgentId,
         include_audio: true,
+        ...(whiteboardPayload ?? {}),
       })
       .pipe(
         tap((event) => this.handleSseEvent(event)),
+        catchError((err: unknown) => this.handleTurnHttpError(err)),
         finalize(() => {
           this.isStreaming.set(false);
           if (this.feedbackStatus() === 'pending') {
@@ -277,6 +298,17 @@ export class ChatGraphService {
           }
         }),
       );
+  }
+
+  private handleTurnHttpError(err: unknown): Observable<never> {
+    if (
+      err instanceof SseHttpError &&
+      err.status === 409 &&
+      isWhiteboardConflictDetail(err.detail)
+    ) {
+      this.whiteboardService.reconcileConflict(err.detail);
+    }
+    return throwError(() => err);
   }
 
   private handleSseEvent(event: SseEvent): void {
@@ -289,6 +321,11 @@ export class ChatGraphService {
         break;
       case 'student_response':
         this.applyStudentResponse(event.data as unknown as StudentResponsePayload);
+        break;
+      case 'whiteboard_update':
+        this.whiteboardService.applyServerUpdate(
+          event.data as unknown as WhiteboardUpdateEventPayload,
+        );
         break;
       case 'student_audio':
         this.applyStudentAudio(event.data as unknown as StudentAudioPayload);
@@ -310,6 +347,7 @@ export class ChatGraphService {
         break;
       case 'done': {
         const donePayload = event.data as unknown as TurnDonePayload;
+        this.whiteboardService.syncBoardVersion(donePayload.board_version);
         this.isStreaming.set(false);
         if (donePayload.status === 'failed') {
           this.feedbackStatus.set('failed');
@@ -429,6 +467,7 @@ export class ChatGraphService {
   }
 
   private applyGuardrailBlocked(payload: GuardrailBlockedPayload): void {
+    this.whiteboardService.syncBoardVersion(payload.board_version);
     this.graphMessages.update((messages) =>
       messages.filter((m) => !(m.role === 'assistant' && m.turn_id === payload.turn_id)),
     );
@@ -446,6 +485,7 @@ export class ChatGraphService {
   }
 
   private applyErrorEvent(payload: TurnErrorPayload): void {
+    this.whiteboardService.syncBoardVersion(payload.board_version);
     if (payload.message) {
       this.warnings.update((items) => [...items, payload.message]);
     }

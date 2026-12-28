@@ -1,4 +1,13 @@
-import { Component, DestroyRef, inject, signal, OnInit } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  inject,
+  signal,
+  computed,
+  effect,
+  viewChild,
+  OnInit,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { finalize } from 'rxjs';
 import { ChatGraphService } from '../../core/services/chat-graph.service';
@@ -8,7 +17,9 @@ import {
 } from '../../core/services/pcm-audio-player.service';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { SseClient } from '../../core/services/sse-client.service';
+import { WhiteboardService } from '../../core/services/whiteboard.service';
 import { Agent } from '../../core/models/agent.model';
+import { WhiteboardComponent } from '../../shared/whiteboard/whiteboard.component';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -45,6 +56,7 @@ const AGENT_COLOR_CLASSES: Record<string, string> = {
     NgClass,
     FormsModule,
     ClassroomStatus,
+    WhiteboardComponent,
   ],
   templateUrl: './classroom.html',
   styleUrl: './classroom.css',
@@ -54,8 +66,11 @@ export class Classroom implements OnInit {
   private readonly scenarioService = inject(ScenarioService);
   private readonly sseClient = inject(SseClient);
   private readonly pcmPlayer = inject(PcmAudioPlayerService);
+  private readonly whiteboardService = inject(WhiteboardService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly dialog = inject(MatDialog);
+  private readonly whiteboardRef = viewChild(WhiteboardComponent);
+  private lastLoadedBoardRunId: string | null = null;
 
   protected readonly isLoading = signal(false);
   protected readonly error = signal<string>('');
@@ -83,8 +98,50 @@ export class Classroom implements OnInit {
   protected readonly transcribedText = this.chatGraphService.loadedTranscribedText;
   protected readonly warnings = this.chatGraphService.loadedWarnings;
   protected readonly isStreaming = this.chatGraphService.loadedIsStreaming;
+  protected readonly activeRunId = this.chatGraphService.loadedActiveRunId;
+
+  protected readonly whiteboardEnabled = computed(() =>
+    Boolean(this.scenarioService.loadedCurrentScenario()?.whiteboard_enabled),
+  );
+  protected readonly inlineFeedbackEnabled = computed(
+    () => this.scenarioService.loadedCurrentScenario()?.in_the_moment_feedback_enabled !== false,
+  );
+  protected readonly studentColorMap = computed<ReadonlyMap<string, string>>(() => {
+    const map = new Map<string, string>();
+    for (const agent of this.agentMap().values()) {
+      if (agent.display_text_color) {
+        map.set(agent.id, agent.display_text_color);
+        map.set(agent.name, agent.display_text_color);
+      }
+    }
+    return map;
+  });
+
+  protected readonly boardElements = this.whiteboardService.elements;
+  protected readonly boardStrokes = this.whiteboardService.freehandStrokes;
+  protected readonly boardFocusedId = this.whiteboardService.focusedElementId;
+  protected readonly boardNarrator = this.whiteboardService.narratedBoard;
+  protected readonly boardVersion = this.whiteboardService.boardVersion;
+  protected readonly boardCanUndo = this.whiteboardService.canUndo;
+  protected readonly boardCanRedo = this.whiteboardService.canRedo;
+  protected readonly boardConflictNotice = this.whiteboardService.conflictNotice;
 
   constructor() {
+    effect(() => {
+      const runId = this.activeRunId();
+      if (this.whiteboardEnabled() && runId && runId !== this.lastLoadedBoardRunId) {
+        this.lastLoadedBoardRunId = runId;
+        this.whiteboardService
+          .loadState(runId)
+          .pipe(takeUntilDestroyed(this.destroyRef))
+          .subscribe({
+            error: (err: unknown) => {
+              console.warn('Failed to restore whiteboard state:', err);
+            },
+          });
+      }
+    });
+
     this.destroyRef.onDestroy(() => {
       this.cleanupAllAudio();
       this.cleanupRecordedAudio();
@@ -373,9 +430,27 @@ export class Classroom implements OnInit {
     this.error.set('');
 
     const scenarioId = this.scenarioService.loadedCurrentScenario()?.id;
+    const wbPayload = this.whiteboardEnabled()
+      ? this.whiteboardService.buildTurnPayload(
+          () => this.whiteboardRef()?.captureSnapshot() ?? null,
+        )
+      : undefined;
     this.sseClient.unlockAudioPlayback();
-    this.chatGraphService
-      .sendAudioTurn(audioBase64, audioBlob.type || 'audio/webm', null, scenarioId)
+    const turn$ = wbPayload
+      ? this.chatGraphService.sendAudioTurn(
+          audioBase64,
+          audioBlob.type || 'audio/webm',
+          null,
+          scenarioId,
+          wbPayload,
+        )
+      : this.chatGraphService.sendAudioTurn(
+          audioBase64,
+          audioBlob.type || 'audio/webm',
+          null,
+          scenarioId,
+        );
+    turn$
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.isLoading.set(false)),
@@ -397,8 +472,15 @@ export class Classroom implements OnInit {
     this.userInput.set('');
 
     const scenarioId = this.scenarioService.loadedCurrentScenario()?.id;
-    this.chatGraphService
-      .sendTurn(text, null, scenarioId)
+    const wbPayload = this.whiteboardEnabled()
+      ? this.whiteboardService.buildTurnPayload(
+          () => this.whiteboardRef()?.captureSnapshot() ?? null,
+        )
+      : undefined;
+    const turn$ = wbPayload
+      ? this.chatGraphService.sendTurn(text, null, scenarioId, wbPayload)
+      : this.chatGraphService.sendTurn(text, null, scenarioId);
+    turn$
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.isLoading.set(false)),
@@ -409,6 +491,54 @@ export class Classroom implements OnInit {
         },
       });
   }
+
+  protected onExportZip(): void {
+    const runId = this.activeRunId();
+    if (!runId) return;
+    this.whiteboardService
+      .downloadResearchExport(runId, 'zip')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (blob) => {
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `rehearsed-${runId}.zip`;
+          link.click();
+          URL.revokeObjectURL(url);
+        },
+        error: (err: Error) => {
+          this.error.set(err.message || 'Failed to export session ZIP.');
+        },
+      });
+  }
+
+  protected onBoardStrokeAdded = (stroke: Parameters<WhiteboardService['addFreehandStroke']>[0]) =>
+    this.whiteboardService.addFreehandStroke(stroke);
+
+  protected onBoardStampGroup = (evt: { itemCount: number; label: string }) =>
+    this.whiteboardService.stampEqualGroup(evt.itemCount, evt.label);
+
+  protected onBoardStampLine = (evt: { slope: number; yIntercept: number; label: string }) =>
+    this.whiteboardService.stampLinearEquation(evt.slope, evt.yIntercept, evt.label);
+
+  protected onBoardElementPinned = (elementId: string | null) =>
+    this.whiteboardService.pinElement(elementId);
+
+  protected onBoardElementLabeled = (evt: { elementId: string; label: string }) =>
+    this.whiteboardService.labelElement(evt.elementId, evt.label);
+
+  protected onBoardElementErased = (elementId: string) =>
+    this.whiteboardService.eraseElement(elementId);
+
+  protected onBoardStrokeErased = (strokeId: string) =>
+    this.whiteboardService.eraseStroke(strokeId);
+
+  protected onBoardCleared = () => this.whiteboardService.clearBoard();
+
+  protected onBoardUndo = () => this.whiteboardService.undo();
+
+  protected onBoardRedo = () => this.whiteboardService.redo();
 
   onEndScenario(): void {
     this.isLoading.set(true);

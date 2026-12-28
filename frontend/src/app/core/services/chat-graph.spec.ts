@@ -215,6 +215,41 @@ describe('ChatGraphService', () => {
     expect(console.warn).toHaveBeenCalled();
   });
 
+  it('streams an audio turn and replaces Transcribing placeholder on utterance_transcribed', () => {
+    const stream$ = new Subject<SseEvent>();
+    sseClientSpy.postStream.and.returnValue(stream$);
+
+    service.startClassroomRun(1).subscribe();
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/sessions`).flush({
+      id: 'run-audio',
+      scenario_id: 1,
+      mode: 'classroom',
+      orchestrator_backend: 'adk',
+    });
+
+    service.sendAudioTurn('YWJj', 'audio/webm').subscribe();
+    const [url, body] = sseClientSpy.postStream.calls.mostRecent().args;
+    expect(url).toBe(`${environment.baseUrl}/api/v1/sessions/run-audio/turn`);
+    const turnId = (body as { turn_id: string }).turn_id;
+
+    expect(service.loadedGraphMessages()[0].content).toBe('Transcribing...');
+
+    stream$.next({
+      event: 'utterance_transcribed',
+      data: { turn_id: turnId, text: 'Sage, explain your slope.', stt_ms: 85 },
+    });
+    stream$.next({
+      event: 'student_response',
+      data: { turn_id: turnId, student_id: 's2', student_name: 'Sage', text: 'Rise over run!' },
+    });
+    stream$.next({ event: 'done', data: { turn_id: turnId, status: 'completed' } });
+    stream$.complete();
+
+    expect(service.loadedTranscribedText()).toBe('Sage, explain your slope.');
+    expect(service.loadedGraphMessages()[0].content).toBe('Sage, explain your slope.');
+    expect(service.loadedGraphMessages()[1].student_name).toBe('Sage');
+  });
+
   it('fetches server-side summary feedback on endSessionAndFetchSummary', () => {
     service.startClassroomRun(1).subscribe();
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/sessions`).flush({

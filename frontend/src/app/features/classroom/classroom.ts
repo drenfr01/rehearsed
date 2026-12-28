@@ -373,8 +373,9 @@ export class Classroom implements OnInit {
     this.error.set('');
 
     const scenarioId = this.scenarioService.loadedCurrentScenario()?.id;
+    this.sseClient.unlockAudioPlayback();
     this.chatGraphService
-      .sendLegacyAudioMessage(audioBase64, scenarioId)
+      .sendAudioTurn(audioBase64, audioBlob.type || 'audio/webm', null, scenarioId)
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.isLoading.set(false)),

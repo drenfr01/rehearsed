@@ -46,10 +46,16 @@ class DeleteSimulationSessionResponse(BaseModel):
 
 
 class SessionTurnRequest(BaseModel):
-    """Request body for executing a single ADK classroom turn over SSE."""
+    """Request body for executing a single ADK classroom text or audio turn over SSE."""
 
     turn_id: str = Field(..., min_length=1, max_length=64, description="Client-generated idempotency turn ID")
-    teacher_text: str = Field(..., min_length=1, max_length=8000, description="Teacher utterance text")
+    teacher_text: str | None = Field(default=None, max_length=8000, description="Optional teacher utterance text")
+    audio_base64: str | None = Field(default=None, description="Optional base64-encoded teacher audio clip")
+    audio_mime_type: str = Field(
+        default="audio/webm",
+        max_length=64,
+        description="MIME type of ``audio_base64`` (e.g. audio/webm, audio/wav)",
+    )
     target_agent_id: str | None = Field(default=None, description="Optional explicit student ID click target")
     include_audio: bool = Field(default=True, description="Whether to synthesize student TTS audio")
 

@@ -3,8 +3,6 @@ import { Injectable, effect, inject, signal } from '@angular/core';
 import { Observable, finalize, map, of, switchMap, tap, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import {
-  ChatRequest,
-  ChatResponse,
   FeedbackStatus,
   GuardrailBlockedPayload,
   InlineFeedbackPayload,
@@ -19,6 +17,7 @@ import {
   TurnDonePayload,
   TurnErrorPayload,
   TurnWarningPayload,
+  UtteranceTranscribedPayload,
 } from '../models/chat-graph.model';
 import { DEFAULT_PCM_SAMPLE_RATE, PcmAudioPlayerService } from './pcm-audio-player.service';
 import { SseClient, SseEvent } from './sse-client.service';
@@ -154,24 +153,21 @@ export class ChatGraphService {
       );
   }
 
-  sendLegacyAudioMessage(audioBase64: string, scenarioId?: number): Observable<ChatResponse> {
-    const humanMessage: Message = { role: 'user', content: 'Transcribing...' };
-    this.graphMessages.update((messages) => [...messages, humanMessage]);
-    this.inlineFeedback.set([]);
-    this.feedbackStatus.set('pending');
+  sendAudioTurn(
+    audioBase64: string,
+    audioMimeType = 'audio/webm',
+    targetAgentId: string | null = null,
+    scenarioId?: number,
+  ): Observable<SseEvent> {
+    if (!audioBase64.trim()) {
+      return throwError(() => new Error('Recorded audio cannot be empty.'));
+    }
 
-    const chatRequest: ChatRequest = {
-      is_resumption: true,
-      resumption_text: '',
-      resumption_approved: false,
-      messages: [],
-      audio_base64: audioBase64,
-      scenario_id: scenarioId,
-    };
-
-    return this.httpClient
-      .post<ChatResponse>(`${environment.baseUrl}/api/v1/chatbot/chat`, chatRequest)
-      .pipe(tap((response) => this.handleLegacyAudioResponse(response)));
+    return this.ensureActiveRunId(scenarioId).pipe(
+      switchMap((runId) =>
+        this.executeAudioTurnStream(runId, audioBase64, audioMimeType, targetAgentId),
+      ),
+    );
   }
 
   resetGraphMessages(): void {
@@ -248,8 +244,46 @@ export class ChatGraphService {
       );
   }
 
+  private executeAudioTurnStream(
+    runId: string,
+    audioBase64: string,
+    audioMimeType: string,
+    targetAgentId: string | null,
+  ): Observable<SseEvent> {
+    this.pcmPlayer.stop();
+    const turnId = this.generateTurnId();
+    const placeholder: Message = { role: 'user', content: 'Transcribing...', turn_id: turnId };
+    this.graphMessages.update((messages) => [...messages, placeholder]);
+    this.inlineFeedback.set([]);
+    this.feedbackStatus.set('pending');
+    this.warnings.set([]);
+    this.isStreaming.set(true);
+
+    const url = `${environment.baseUrl}/api/v1/sessions/${runId}/turn`;
+    return this.sseClient
+      .postStream(url, {
+        turn_id: turnId,
+        audio_base64: audioBase64,
+        audio_mime_type: audioMimeType || 'audio/webm',
+        target_agent_id: targetAgentId,
+        include_audio: true,
+      })
+      .pipe(
+        tap((event) => this.handleSseEvent(event)),
+        finalize(() => {
+          this.isStreaming.set(false);
+          if (this.feedbackStatus() === 'pending') {
+            this.feedbackStatus.set(null);
+          }
+        }),
+      );
+  }
+
   private handleSseEvent(event: SseEvent): void {
     switch (event.event) {
+      case 'utterance_transcribed':
+        this.applyUtteranceTranscribed(event.data as unknown as UtteranceTranscribedPayload);
+        break;
       case 'student_text_delta':
         this.applyTextDelta(event.data as unknown as StudentTextDeltaPayload);
         break;
@@ -285,6 +319,17 @@ export class ChatGraphService {
       default:
         break;
     }
+  }
+
+  private applyUtteranceTranscribed(payload: UtteranceTranscribedPayload): void {
+    const text = (payload.text || '').trim();
+    this.transcribedText.set(text);
+    if (!text) return;
+    this.graphMessages.update((messages) =>
+      messages.map((m) =>
+        m.role === 'user' && m.turn_id === payload.turn_id ? { ...m, content: text } : m,
+      ),
+    );
   }
 
   private applyTextDelta(payload: StudentTextDeltaPayload): void {
@@ -405,42 +450,6 @@ export class ChatGraphService {
       this.warnings.update((items) => [...items, payload.message]);
     }
     this.feedbackStatus.set('failed');
-  }
-
-  private handleLegacyAudioResponse(response: ChatResponse): void {
-    if (response.inline_feedback?.length > 0) {
-      this.inlineFeedback.set(response.inline_feedback);
-      this.feedbackStatus.set('ready');
-    } else {
-      this.feedbackStatus.set(null);
-    }
-    this.transcribedText.set(response.transcribed_text || '');
-    if (response.transcribed_text) {
-      this.replaceLastUserMessage(response.transcribed_text);
-    }
-    if (response.interrupt_task && response.student_responses?.length > 0) {
-      const student = response.student_responses[response.student_responses.length - 1];
-      const msg: Message = {
-        role: 'assistant',
-        content: response.interrupt_value,
-        student_name: student.student_details.name,
-        audio_base64: student.audio_base64 || undefined,
-        audio_id: student.audio_id || undefined,
-      };
-      this.graphMessages.update((messages) => [...messages, msg]);
-      if (msg.audio_id && msg.audio_base64) {
-        this.cacheAudio(msg.audio_id, msg.audio_base64);
-      }
-    }
-  }
-
-  private replaceLastUserMessage(transcribedText: string): void {
-    const messages = this.graphMessages();
-    const lastUserIndex = messages.map((m) => m.role).lastIndexOf('user');
-    if (lastUserIndex === -1) return;
-    const updated = [...messages];
-    updated[lastUserIndex] = { ...updated[lastUserIndex], content: transcribedText };
-    this.graphMessages.set(updated);
   }
 
   private stripAudioForStorage(messages: Message[]): Message[] {

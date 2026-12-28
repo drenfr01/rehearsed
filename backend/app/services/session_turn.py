@@ -32,12 +32,14 @@ class SessionTurnParams:
     body: SessionTurnRequest
     board_version: int
     lease: TurnLeaseResult
+    audio_bytes: bytes | None = None
 
 
 @dataclass(slots=True)
 class _ReplayCapture:
     """Buffers terminal turn payload fields for idempotent replay persistence."""
 
+    utterance_transcribed: dict[str, Any] | None = None
     student_response: dict[str, Any] | None = None
     inline_feedback: list[str] | None = None
     audio_payload: dict[str, Any] | None = None
@@ -48,6 +50,7 @@ class _ReplayCapture:
         """Serialize captured fields into a JSON-safe replay dictionary."""
         payload: dict[str, Any] = {
             "board_version": board_version,
+            "utterance_transcribed": self.utterance_transcribed,
             "student_response": self.student_response,
             "inline_feedback": self.inline_feedback,
             "audio": self.audio_payload,
@@ -117,34 +120,52 @@ async def _finalize_turn(
         )
 
 
-def _iter_replay_events(params: SessionTurnParams) -> AsyncIterator[TurnStreamEvent]:
-    """Return an async iterator emitting cached events for a completed ``turn_id``."""
-
-    async def _gen() -> AsyncIterator[TurnStreamEvent]:
-        payload = params.lease.replay_payload or {}
-        turn_id = params.body.turn_id
-        board_version = int(payload.get("board_version", params.board_version))
-        if payload.get("student_response") is not None:
-            yield TurnStreamEvent(type="student_response", turn_id=turn_id, payload=payload["student_response"])
-        audio = payload.get("audio")
-        if audio is not None:
-            event_type = "student_audio_chunk" if audio.get("mime_type") == "audio/pcm" else "student_audio"
-            audio_payload = {"chunk_index": 0, **audio} if event_type == "student_audio_chunk" else audio
-            yield TurnStreamEvent(type=event_type, turn_id=turn_id, payload=audio_payload)
-        if payload.get("inline_feedback") is not None:
-            yield TurnStreamEvent(
+def _build_replay_events(params: SessionTurnParams) -> list[TurnStreamEvent]:
+    """Construct the ordered replay event list for a completed ``turn_id``."""
+    payload = params.lease.replay_payload or {}
+    turn_id = params.body.turn_id
+    board_version = int(payload.get("board_version", params.board_version))
+    events: list[TurnStreamEvent] = []
+    if payload.get("utterance_transcribed") is not None:
+        events.append(
+            TurnStreamEvent(
+                type="utterance_transcribed",
+                turn_id=turn_id,
+                payload=payload["utterance_transcribed"],
+            )
+        )
+    if payload.get("student_response") is not None:
+        events.append(TurnStreamEvent(type="student_response", turn_id=turn_id, payload=payload["student_response"]))
+    audio = payload.get("audio")
+    if audio is not None:
+        event_type = "student_audio_chunk" if audio.get("mime_type") == "audio/pcm" else "student_audio"
+        audio_payload = {"chunk_index": 0, **audio} if event_type == "student_audio_chunk" else audio
+        events.append(TurnStreamEvent(type=event_type, turn_id=turn_id, payload=audio_payload))
+    if payload.get("inline_feedback") is not None:
+        events.append(
+            TurnStreamEvent(
                 type="inline_feedback",
                 turn_id=turn_id,
                 payload={"items": payload["inline_feedback"]},
             )
-        done_payload: dict[str, Any] = {
-            "status": "completed",
-            "replayed": True,
-            "board_version": board_version,
-        }
-        if payload.get("tts_ttfa_ms") is not None:
-            done_payload["tts_ttfa_ms"] = payload["tts_ttfa_ms"]
-        yield TurnStreamEvent(type="done", turn_id=turn_id, payload=done_payload)
+        )
+    done_payload: dict[str, Any] = {
+        "status": "completed",
+        "replayed": True,
+        "board_version": board_version,
+    }
+    if payload.get("tts_ttfa_ms") is not None:
+        done_payload["tts_ttfa_ms"] = payload["tts_ttfa_ms"]
+    events.append(TurnStreamEvent(type="done", turn_id=turn_id, payload=done_payload))
+    return events
+
+
+def _iter_replay_events(params: SessionTurnParams) -> AsyncIterator[TurnStreamEvent]:
+    """Return an async iterator emitting cached events for a completed ``turn_id``."""
+
+    async def _gen() -> AsyncIterator[TurnStreamEvent]:
+        for replay_event in _build_replay_events(params):
+            yield replay_event
 
     return _gen()
 
@@ -295,6 +316,61 @@ async def _handle_blocked_turn(
     )
 
 
+async def _route_orchestrator_event(
+    event: TurnStreamEvent,
+    *,
+    params: SessionTurnParams,
+    database_service: DatabaseService,
+    tts: _StreamingTtsCoordinator,
+    capture: _ReplayCapture,
+    out_queue: asyncio.Queue[TurnStreamEvent | object],
+) -> bool:
+    """Handle a single orchestrator event and return True when the turn terminates."""
+    if event.type == "guardrail_blocked":
+        await _handle_blocked_turn(
+            event,
+            params=params,
+            database_service=database_service,
+            tts=tts,
+            out_queue=out_queue,
+        )
+        return True
+    if event.type == "utterance_transcribed":
+        capture.utterance_transcribed = event.payload
+    elif event.type == "student_text_delta":
+        tts.feed(
+            str(event.payload.get("delta", "")),
+            student_id=event.payload.get("student_id"),
+            voice_name=str(event.payload.get("voice_name", "")),
+        )
+    elif event.type == "student_response":
+        capture.student_response = event.payload
+        tts.ensure_final_text(
+            str(event.payload.get("text", "")),
+            student_id=event.payload.get("student_id"),
+            voice_name=str(event.payload.get("voice_name", "")),
+        )
+    elif event.type == "inline_feedback":
+        capture.inline_feedback = list(event.payload.get("items", []))
+    elif event.type == "warning":
+        capture.warnings.append(event.payload)
+    elif event.type == "done":
+        await tts.finish(capture)
+        await _finalize_turn(
+            database_service,
+            params,
+            TurnStatus.COMPLETED,
+            capture.to_payload(params.board_version),
+        )
+        done_payload: dict[str, Any] = {**event.payload, "board_version": params.board_version}
+        if tts.tts_ttfa_ms is not None:
+            done_payload["tts_ttfa_ms"] = tts.tts_ttfa_ms
+        await out_queue.put(TurnStreamEvent(type="done", turn_id=params.body.turn_id, payload=done_payload))
+        return True
+    await out_queue.put(event)
+    return False
+
+
 async def _produce_orchestrator_events(
     params: SessionTurnParams,
     *,
@@ -311,55 +387,22 @@ async def _produce_orchestrator_events(
         scenario_id=params.scenario_id,
         turn_id=params.body.turn_id,
         teacher_text=params.body.teacher_text,
+        teacher_audio=params.audio_bytes,
+        teacher_audio_mime_type=params.body.audio_mime_type,
         target_agent_id=params.body.target_agent_id,
     )
     try:
         async for event in orchestrator.stream_turn(turn_request):
-            if event.type == "guardrail_blocked":
-                await _handle_blocked_turn(
-                    event,
-                    params=params,
-                    database_service=database_service,
-                    tts=tts,
-                    out_queue=out_queue,
-                )
+            done = await _route_orchestrator_event(
+                event,
+                params=params,
+                database_service=database_service,
+                tts=tts,
+                capture=capture,
+                out_queue=out_queue,
+            )
+            if done:
                 return
-            if event.type == "student_text_delta":
-                tts.feed(
-                    str(event.payload.get("delta", "")),
-                    student_id=event.payload.get("student_id"),
-                    voice_name=str(event.payload.get("voice_name", "")),
-                )
-                await out_queue.put(event)
-            elif event.type == "student_response":
-                capture.student_response = event.payload
-                tts.ensure_final_text(
-                    str(event.payload.get("text", "")),
-                    student_id=event.payload.get("student_id"),
-                    voice_name=str(event.payload.get("voice_name", "")),
-                )
-                await out_queue.put(event)
-            elif event.type == "inline_feedback":
-                capture.inline_feedback = list(event.payload.get("items", []))
-                await out_queue.put(event)
-            elif event.type == "warning":
-                capture.warnings.append(event.payload)
-                await out_queue.put(event)
-            elif event.type == "done":
-                await tts.finish(capture)
-                await _finalize_turn(
-                    database_service,
-                    params,
-                    TurnStatus.COMPLETED,
-                    capture.to_payload(params.board_version),
-                )
-                done_payload: dict[str, Any] = {**event.payload, "board_version": params.board_version}
-                if tts.tts_ttfa_ms is not None:
-                    done_payload["tts_ttfa_ms"] = tts.tts_ttfa_ms
-                await out_queue.put(TurnStreamEvent(type="done", turn_id=params.body.turn_id, payload=done_payload))
-                return
-            else:
-                await out_queue.put(event)
     except Exception as exc:  # noqa: BLE001
         await tts.abort()
         logger.error("session_turn_failed", run_id=params.run_id, turn_id=params.body.turn_id, error=str(exc))

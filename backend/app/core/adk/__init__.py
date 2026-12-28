@@ -25,6 +25,13 @@ from app.core.adk.types import (
     ScenarioTurnSnapshot,
     StudentProfile,
 )
+from app.core.adk.voice_ingress import (
+    VoiceIngressOutput,
+    VoiceIngressRequest,
+    VoiceIngressResult,
+    transcribe_and_route_audio,
+    transcribe_audio_only,
+)
 
 __all__ = [
     "ADK_APP_NAME",
@@ -41,6 +48,9 @@ __all__ = [
     "ScenarioTurnSnapshot",
     "SessionSummaryRequest",
     "StudentProfile",
+    "VoiceIngressOutput",
+    "VoiceIngressRequest",
+    "VoiceIngressResult",
     "adk_trace_context",
     "build_inline_feedback_prompt",
     "build_router_prompt",
@@ -54,4 +64,6 @@ __all__ = [
     "route_student_with_llm",
     "setup_adk_telemetry",
     "strip_historical_images_callback",
+    "transcribe_and_route_audio",
+    "transcribe_audio_only",
 ]

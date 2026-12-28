@@ -1768,9 +1768,21 @@ export type SessionSummaryFeedbackResponse = {
 /**
  * SessionTurnRequest
  *
- * Request body for executing a single ADK classroom turn over SSE.
+ * Request body for executing a single ADK classroom text or audio turn over SSE.
  */
 export type SessionTurnRequest = {
+    /**
+     * Audio Base64
+     *
+     * Optional base64-encoded teacher audio clip
+     */
+    audio_base64?: string | null;
+    /**
+     * Audio Mime Type
+     *
+     * MIME type of ``audio_base64`` (e.g. audio/webm, audio/wav)
+     */
+    audio_mime_type?: string;
     /**
      * Include Audio
      *
@@ -1786,9 +1798,9 @@ export type SessionTurnRequest = {
     /**
      * Teacher Text
      *
-     * Teacher utterance text
+     * Optional teacher utterance text
      */
-    teacher_text: string;
+    teacher_text?: string | null;
     /**
      * Turn Id
      *

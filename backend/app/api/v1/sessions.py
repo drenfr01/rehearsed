@@ -1,5 +1,7 @@
 """Simulation practice run API endpoints decoupled from login auth sessions."""
 
+import base64
+import binascii
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -179,15 +181,34 @@ async def delete_simulation_session(
     return DeleteSimulationSessionResponse(message="Simulation session deleted successfully")
 
 
+_MAX_TURN_AUDIO_BYTES = 10 * 1024 * 1024
+
+
+def _decode_turn_audio(body: SessionTurnRequest) -> bytes | None:
+    """Validate that a turn has text or valid base64 audio (<= 10 MB)."""
+    if body.teacher_text and body.teacher_text.strip():
+        return None
+    if not body.audio_base64 or not body.audio_base64.strip():
+        raise HTTPException(status_code=422, detail="Either teacher_text or audio_base64 must be provided")
+    try:
+        audio_bytes = base64.b64decode(body.audio_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail="Invalid base64 audio payload")
+    if not audio_bytes:
+        raise HTTPException(status_code=422, detail="Decoded audio payload is empty")
+    if len(audio_bytes) > _MAX_TURN_AUDIO_BYTES:
+        raise HTTPException(status_code=422, detail="Audio payload exceeds maximum allowed size")
+    return audio_bytes
+
+
 async def _prepare_turn_lease(
     database_service: DatabaseService,
     run_id: str,
     user_id: int,
     body: SessionTurnRequest,
-) -> tuple[SimulationSession, int, TurnLeaseResult]:
-    """Run short Tx 1 validating ownership, backend pinning, and turn idempotency lease."""
-    if not body.teacher_text.strip():
-        raise HTTPException(status_code=422, detail="teacher_text must not be empty")
+) -> tuple[SimulationSession, int, TurnLeaseResult, bytes | None]:
+    """Run short Tx 1 validating input, ownership, backend pinning, and turn idempotency lease."""
+    audio_bytes = _decode_turn_audio(body)
 
     async with database_service.unit_of_work() as uow:
         run = await _get_owned_run(uow, run_id, user_id)
@@ -206,7 +227,7 @@ async def _prepare_turn_lease(
 
     if lease.state == TurnLeaseState.IN_PROGRESS:
         raise HTTPException(status_code=409, detail="Turn is already in progress.")
-    return run, board_version, lease
+    return run, board_version, lease, audio_bytes
 
 
 @router.post(
@@ -228,7 +249,7 @@ async def stream_session_turn(
 ) -> StreamingResponse:
     """Execute or replay an ADK classroom turn over Server-Sent Events."""
     assert user.id is not None  # noqa: S101
-    run, board_version, lease = await _prepare_turn_lease(database_service, run_id, user.id, body)
+    run, board_version, lease, audio_bytes = await _prepare_turn_lease(database_service, run_id, user.id, body)
     params = SessionTurnParams(
         run_id=run_id,
         user_id=user.id,
@@ -236,6 +257,7 @@ async def stream_session_turn(
         body=body,
         board_version=board_version,
         lease=lease,
+        audio_bytes=audio_bytes,
     )
     event_source = execute_session_turn_events(
         params,

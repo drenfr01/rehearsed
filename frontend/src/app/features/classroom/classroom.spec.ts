@@ -63,7 +63,7 @@ describe('Classroom', () => {
 
     chatGraphSpy = jasmine.createSpyObj<ChatGraphService>(
       'ChatGraphService',
-      ['sendTurn', 'endSessionAndFetchSummary', 'sendLegacyAudioMessage'],
+      ['sendTurn', 'endSessionAndFetchSummary', 'sendAudioTurn'],
       {
         loadedGraphMessages: signal([]),
         loadedInlineFeedback: signal([]),
@@ -75,7 +75,7 @@ describe('Classroom', () => {
     );
     chatGraphSpy.sendTurn.and.returnValue(EMPTY);
     chatGraphSpy.endSessionAndFetchSummary.and.returnValue(of('Strong questioning!'));
-    chatGraphSpy.sendLegacyAudioMessage.and.returnValue(EMPTY);
+    chatGraphSpy.sendAudioTurn.and.returnValue(EMPTY);
 
     sseClientSpy = jasmine.createSpyObj<SseClient>('SseClient', ['unlockAudioPlayback']);
     pcmPlayerSpy = jasmine.createSpyObj<PcmAudioPlayerService>(

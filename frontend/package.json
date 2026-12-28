@@ -8,10 +8,11 @@
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
     "e2e": "playwright test",
-    "format": "prettier --write \"src/**/*.{ts,html,scss,css}\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.js knip.json",
-    "format:check": "prettier --check \"src/**/*.{ts,html,scss,css}\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.js knip.json",
+    "format": "prettier --write \"src/**/*.{ts,html,scss,css}\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.js knip.json openapi-ts.config.ts",
+    "format:check": "prettier --check \"src/**/*.{ts,html,scss,css}\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.js knip.json openapi-ts.config.ts",
     "lint": "eslint \"src/**/*.{ts,html}\" \"e2e/**/*.ts\"",
-    "knip": "knip"
+    "knip": "knip",
+    "api:generate": "openapi-ts"
   },
   "prettier": {
     "printWidth": 100,
@@ -46,6 +47,7 @@
     "@angular/cli": "^22.3.2",
     "@angular/compiler-cli": "^22.3.4",
     "@eslint/js": "^10.0.1",
+    "@hey-api/openapi-ts": "^0.99.0",
     "@playwright/test": "^1.66.1",
     "@types/jasmine": "~5.1.0",
     "angular-eslint": "^22.9.0",
@@ -62,5 +64,10 @@
     "prettier": "^3.10.3",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.77.0"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "semver": "^7.8.6",
+    "js-yaml": "^4.3.3"
   }
 }

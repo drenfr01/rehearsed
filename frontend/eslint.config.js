@@ -7,6 +7,9 @@ const sonarjs = require('eslint-plugin-sonarjs');
 
 module.exports = defineConfig([
   {
+    ignores: ['src/app/core/api/**'],
+  },
+  {
     files: ['src/**/*.ts', 'e2e/**/*.ts'],
     extends: [
       eslint.configs.recommended,

@@ -13,6 +13,11 @@ import {
 } from '@angular/common/http';
 import { Observable, tap } from 'rxjs';
 import { AuthService } from './core/services/auth.service';
+import { provideHeyApiClient } from './core/api/client/client.gen';
+import { client } from './core/api/client.gen';
+import { environment } from '../environments/environment';
+
+client.setConfig({ baseUrl: environment.baseUrl });
 
 export function bearerTokenInterceptor(
   request: HttpRequest<unknown>,
@@ -58,5 +63,6 @@ export const appConfig: ApplicationConfig = {
       withXhr(),
       withInterceptors([bearerTokenInterceptor, unauthorizedInterceptor]),
     ),
+    provideHeyApiClient(client),
   ],
 };

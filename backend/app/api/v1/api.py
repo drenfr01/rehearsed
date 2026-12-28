@@ -35,7 +35,7 @@ api_router.include_router(llm_config_router, prefix="/llm-config", tags=["llm-co
 api_router.include_router(avatars_router, prefix="/avatars", tags=["avatars"])
 
 
-@api_router.get("/health")
+@api_router.get("/health", tags=["v1"])
 async def health_check():
     """Health check endpoint.
 

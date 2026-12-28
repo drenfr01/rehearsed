@@ -1,0 +1,67 @@
+name: OpenAPI Contract Drift Check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/openapi.json'
+      - 'frontend/openapi-ts.config.ts'
+      - 'frontend/src/app/core/api/**'
+      - '.github/workflows/contract-ci.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/openapi.json'
+      - 'frontend/openapi-ts.config.ts'
+      - 'frontend/src/app/core/api/**'
+      - '.github/workflows/contract-ci.yml'
+
+jobs:
+  check-openapi-drift:
+    name: Verify OpenAPI & Hey API SDK are in sync
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version-file: "backend/.python-version"
+
+      - name: Install UV
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.9.18"
+          enable-cache: true
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen --extra dev --group test
+
+      - name: Export OpenAPI schema offline
+        working-directory: backend
+        env:
+          APP_ENV: test
+        run: uv run --frozen python scripts/export_openapi.py --output ../frontend/openapi.json
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.x"
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Regenerate Hey API client
+        working-directory: frontend
+        run: npm run api:generate
+
+      - name: Fail if generated OpenAPI schema or client drifted
+        run: git diff --exit-code frontend/openapi.json frontend/src/app/core/api

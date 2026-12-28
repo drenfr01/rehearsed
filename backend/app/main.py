@@ -16,6 +16,7 @@ from fastapi import (
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
 from langfuse import Langfuse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -54,11 +55,18 @@ async def lifespan(app: FastAPI):
     logger.info("application_shutdown")
 
 
+def _custom_generate_unique_id(route: APIRoute) -> str:
+    """Generate concise, deterministic OpenAPI operationIds (<tag>_<route_name>)."""
+    tag = str(route.tags[0]).replace("-", "_") if route.tags else "default"
+    return f"{tag}_{route.name}"
+
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     description=settings.DESCRIPTION,
     openapi_url=f"{settings.API_V1_STR}/openapi.json",
+    generate_unique_id_function=_custom_generate_unique_id,
     lifespan=lifespan,
 )
 
@@ -141,7 +149,7 @@ async def root(request: Request):
     }
 
 
-@app.get("/health")
+@app.get("/health", tags=["system"])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["health"][0])
 async def health_check(request: Request) -> JSONResponse:
     """Health check endpoint with environment-specific information.

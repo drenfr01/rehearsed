@@ -6,7 +6,6 @@ streaming chat, message history management, and chat history clearing.
 
 import base64
 import json
-from typing import List
 
 from fastapi import (
     APIRouter,
@@ -94,8 +93,7 @@ async def chat(
                         session_id=session.id,
                     )
                     raise HTTPException(
-                        status_code=400, 
-                        detail="Could not transcribe audio. Please try again or type your message."
+                        status_code=400, detail="Could not transcribe audio. Please try again or type your message."
                     )
             except base64.binascii.Error as e:
                 logger.error(
@@ -107,21 +105,21 @@ async def chat(
 
         if chat_request.is_resumption:
             result: ChatResponse = await agent.get_resumption_response(
-                resumption_text, 
-                session.id, 
-                user_id=session.user_id, 
+                resumption_text,
+                session.id,
+                user_id=session.user_id,
                 scenario_id=database_service.scenarios.get_current_scenario().id,
-                tts_service=text_to_speech_service
-                )
+                tts_service=text_to_speech_service,
+            )
         else:
             result: ChatResponse = await agent.get_response(
-                chat_request.messages, 
-                session.id, 
-                user_id=session.user_id, 
+                chat_request.messages,
+                session.id,
+                user_id=session.user_id,
                 scenario_id=database_service.scenarios.get_current_scenario().id,
-                tts_service=text_to_speech_service
-                )
-        
+                tts_service=text_to_speech_service,
+            )
+
         # Include transcribed text in response if audio was provided
         if chat_request.audio_base64 and resumption_text:
             result.transcribed_text = resumption_text
@@ -133,12 +131,12 @@ async def chat(
                 latest = result.student_responses[-1]
                 audio_id = latest.audio_id or ""
                 has_audio = bool(latest.audio_base64 or "")
-                
+
                 # Extract voice_name safely (voice is Optional on Agent)
                 voice_name = ""
                 if latest.student_details and latest.student_details.voice:
                     voice_name = latest.student_details.voice.voice_name or ""
-                
+
                 # Only generate TTS if we have audio_id, no existing audio, and a voice_name
                 if audio_id and not has_audio and voice_name:
                     existing = tts_audio_cache.get(audio_id)
@@ -147,8 +145,10 @@ async def chat(
                         personality = ""
                         if latest.student_personality:
                             personality = latest.student_personality.personality_description or ""
-                        tts_prompt = f"Speak as a {personality or 'helpful and engaged'} student in a classroom setting."
-                        
+                        tts_prompt = (
+                            f"Speak as a {personality or 'helpful and engaged'} student in a classroom setting."
+                        )
+
                         tts_audio_cache.put_pending(audio_id, session.id)
                         background_tasks.add_task(
                             generate_tts_and_store,
@@ -219,7 +219,11 @@ async def chat_stream(
                 full_response = ""
                 with llm_stream_duration_seconds.labels(model=agent.llm.model_name).time():
                     async for chunk in agent.get_stream_response(
-                        chat_request.messages, session.id, user_id=session.user_id, scenario_id=chat_request.scenario_id, tts_service=text_to_speech_service
+                        chat_request.messages,
+                        session.id,
+                        user_id=session.user_id,
+                        scenario_id=chat_request.scenario_id,
+                        tts_service=text_to_speech_service,
                     ):
                         full_response += chunk
                         response = StreamResponse(content=chunk, done=False)
@@ -280,9 +284,7 @@ async def get_session_messages(
             raise ValueError("No scenario is currently set. Please set a scenario before retrieving messages.")
         scenario_id = current_scenario.id
         messages = await agent.get_chat_history(
-            session.id, 
-            scenario_id=scenario_id,
-            tts_service=text_to_speech_service
+            session.id, scenario_id=scenario_id, tts_service=text_to_speech_service
         )
         return ChatResponse(messages=messages)
     except ValueError as e:
@@ -341,9 +343,9 @@ async def get_feedback(
     entry = feedback_cache.get(feedback_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="Feedback request not found")
-    
+
     # Verify the feedback belongs to this session
     if entry.session_id != session.id:
         raise HTTPException(status_code=403, detail="Not authorized to access this feedback")
-    
+
     return entry.to_api_payload()

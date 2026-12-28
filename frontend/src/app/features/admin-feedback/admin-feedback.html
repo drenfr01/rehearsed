@@ -2,7 +2,9 @@
   <mat-card class="header-card">
     <mat-card-header>
       <mat-card-title>Admin Dashboard</mat-card-title>
-      <mat-card-subtitle>Manage system users, scenarios, agents, personalities, and feedback</mat-card-subtitle>
+      <mat-card-subtitle
+        >Manage system users, scenarios, agents, personalities, and feedback</mat-card-subtitle
+      >
     </mat-card-header>
     <mat-card-content>
       <div class="admin-nav">
@@ -40,12 +42,7 @@
       <mat-card-subtitle>Manage inline and summary feedback configurations</mat-card-subtitle>
     </mat-card-header>
     <mat-card-content>
-      <button 
-        mat-raised-button 
-        color="primary" 
-        (click)="toggleCreateForm()"
-        class="create-button"
-      >
+      <button mat-raised-button color="primary" (click)="toggleCreateForm()" class="create-button">
         <mat-icon>{{ showCreateForm() ? 'close' : 'add' }}</mat-icon>
         {{ showCreateForm() ? 'Cancel' : 'Create New Feedback' }}
       </button>
@@ -53,9 +50,13 @@
       @if (showCreateForm()) {
         <mat-card class="create-form-card">
           <mat-card-content>
-            <form [formGroup]="createFeedbackForm" (ngSubmit)="createFeedback()" class="create-form">
+            <form
+              [formGroup]="createFeedbackForm"
+              (ngSubmit)="createFeedback()"
+              class="create-form"
+            >
               <h3>Create New Feedback</h3>
-              
+
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Feedback Type</mat-label>
                 <mat-select formControlName="feedback_type">
@@ -82,7 +83,12 @@
 
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Objective</mat-label>
-                <textarea matInput formControlName="objective" rows="4" placeholder="The objective of the feedback"></textarea>
+                <textarea
+                  matInput
+                  formControlName="objective"
+                  rows="4"
+                  placeholder="The objective of the feedback"
+                ></textarea>
                 @if (createFeedbackForm.get('objective')?.hasError('required')) {
                   <mat-error>Objective is required</mat-error>
                 }
@@ -90,7 +96,12 @@
 
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Instructions</mat-label>
-                <textarea matInput formControlName="instructions" rows="4" placeholder="Instructions for the feedback"></textarea>
+                <textarea
+                  matInput
+                  formControlName="instructions"
+                  rows="4"
+                  placeholder="Instructions for the feedback"
+                ></textarea>
                 @if (createFeedbackForm.get('instructions')?.hasError('required')) {
                   <mat-error>Instructions are required</mat-error>
                 }
@@ -98,7 +109,12 @@
 
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Constraints</mat-label>
-                <textarea matInput formControlName="constraints" rows="4" placeholder="Constraints for the feedback"></textarea>
+                <textarea
+                  matInput
+                  formControlName="constraints"
+                  rows="4"
+                  placeholder="Constraints for the feedback"
+                ></textarea>
                 @if (createFeedbackForm.get('constraints')?.hasError('required')) {
                   <mat-error>Constraints are required</mat-error>
                 }
@@ -106,7 +122,12 @@
 
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Context</mat-label>
-                <textarea matInput formControlName="context" rows="4" placeholder="Context for the feedback"></textarea>
+                <textarea
+                  matInput
+                  formControlName="context"
+                  rows="4"
+                  placeholder="Context for the feedback"
+                ></textarea>
                 @if (createFeedbackForm.get('context')?.hasError('required')) {
                   <mat-error>Context is required</mat-error>
                 }
@@ -114,13 +135,18 @@
 
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Output Format (Optional)</mat-label>
-                <textarea matInput formControlName="output_format" rows="4" placeholder="Output format for the feedback (optional, mainly used for summary feedback)"></textarea>
+                <textarea
+                  matInput
+                  formControlName="output_format"
+                  rows="4"
+                  placeholder="Output format for the feedback (optional, mainly used for summary feedback)"
+                ></textarea>
               </mat-form-field>
 
               <div class="form-actions">
-                <button 
-                  mat-raised-button 
-                  color="primary" 
+                <button
+                  mat-raised-button
+                  color="primary"
                   type="submit"
                   [disabled]="!createFeedbackForm.valid"
                 >
@@ -155,7 +181,11 @@
             <ng-container matColumnDef="feedback_type">
               <th mat-header-cell *matHeaderCellDef>Type</th>
               <td mat-cell *matCellDef="let feedback">
-                <span class="feedback-type-chip" [class.inline]="feedback.feedback_type === 'inline'" [class.summary]="feedback.feedback_type === 'summary'">
+                <span
+                  class="feedback-type-chip"
+                  [class.inline]="feedback.feedback_type === 'inline'"
+                  [class.summary]="feedback.feedback_type === 'summary'"
+                >
                   {{ getFeedbackTypeLabel(feedback.feedback_type) }}
                 </span>
               </td>
@@ -164,13 +194,20 @@
             <!-- Scenario Column -->
             <ng-container matColumnDef="scenario">
               <th mat-header-cell *matHeaderCellDef>Scenario</th>
-              <td mat-cell *matCellDef="let feedback">{{ getScenarioName(feedback.scenario_id) }}</td>
+              <td mat-cell *matCellDef="let feedback">
+                {{ getScenarioName(feedback.scenario_id) }}
+              </td>
             </ng-container>
 
             <!-- Objective Column -->
             <ng-container matColumnDef="objective">
               <th mat-header-cell *matHeaderCellDef>Objective</th>
-              <td mat-cell *matCellDef="let feedback" [matTooltip]="feedback.objective" matTooltipClass="multiline-tooltip">
+              <td
+                mat-cell
+                *matCellDef="let feedback"
+                [matTooltip]="feedback.objective"
+                matTooltipClass="multiline-tooltip"
+              >
                 {{ truncateText(feedback.objective, 80) }}
               </td>
             </ng-container>
@@ -185,17 +222,17 @@
             <ng-container matColumnDef="actions">
               <th mat-header-cell *matHeaderCellDef>Actions</th>
               <td mat-cell *matCellDef="let feedback">
-                <button 
-                  mat-icon-button 
-                  color="primary" 
+                <button
+                  mat-icon-button
+                  color="primary"
                   (click)="openEditDialog(feedback)"
                   matTooltip="Edit feedback"
                 >
                   <mat-icon>edit</mat-icon>
                 </button>
-                <button 
-                  mat-icon-button 
-                  color="warn" 
+                <button
+                  mat-icon-button
+                  color="warn"
                   (click)="deleteFeedback(feedback.id, feedback.feedback_type)"
                   matTooltip="Delete feedback"
                 >
@@ -205,7 +242,7 @@
             </ng-container>
 
             <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
-            <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
+            <tr mat-row *matRowDef="let row; columns: displayedColumns"></tr>
           </table>
 
           @if (feedbacks().length === 0) {
@@ -219,4 +256,3 @@
     </mat-card-content>
   </mat-card>
 </div>
-

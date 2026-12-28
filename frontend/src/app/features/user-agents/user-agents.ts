@@ -17,7 +17,11 @@ import { UserContentService } from '../../core/services/user-content.service';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { Agent, AgentCreate, AgentPersonality, AgentVoice } from '../../core/models/agent.model';
 import { Scenario } from '../../core/models/scenario.model';
-import { EditAgentDialog, EditAgentDialogData, EditAgentDialogResult } from '../../shared/dialogs/edit-agent-dialog/edit-agent-dialog';
+import {
+  EditAgentDialog,
+  EditAgentDialogData,
+  EditAgentDialogResult,
+} from '../../shared/dialogs/edit-agent-dialog/edit-agent-dialog';
 import { forkJoin } from 'rxjs';
 
 export const AGENT_DISPLAY_COLORS = [
@@ -63,7 +67,15 @@ export class UserAgents implements OnInit {
   personalities = signal<AgentPersonality[]>([]);
   voices = signal<AgentVoice[]>([]);
   displayColors = AGENT_DISPLAY_COLORS;
-  displayedColumns: string[] = ['id', 'name', 'scenario', 'personality', 'voice', 'created_at', 'actions'];
+  displayedColumns: string[] = [
+    'id',
+    'name',
+    'scenario',
+    'personality',
+    'voice',
+    'created_at',
+    'actions',
+  ];
   isLoading = signal(false);
   showCreateForm = signal(false);
 
@@ -90,12 +102,12 @@ export class UserAgents implements OnInit {
 
   loadData() {
     this.isLoading.set(true);
-    
+
     forkJoin({
       agents: this.userContentService.getMyAgents(),
       scenarios: this.scenarioService.getScenarios(),
       personalities: this.userContentService.getMyAgentPersonalities(),
-      voices: this.userContentService.getAgentVoices()
+      voices: this.userContentService.getAgentVoices(),
     }).subscribe({
       next: (data) => {
         this.agents.set(data.agents);
@@ -124,7 +136,7 @@ export class UserAgents implements OnInit {
       const agentData: AgentCreate = this.createAgentForm.value;
       const subscription = this.userContentService.createAgent(agentData).subscribe({
         next: (agent) => {
-          this.agents.update(agents => [...agents, agent]);
+          this.agents.update((agents) => [...agents, agent]);
           this.snackBar.open('Agent created successfully', 'Close', { duration: 3000 });
           this.createAgentForm.reset();
           this.showCreateForm.set(false);
@@ -162,9 +174,7 @@ export class UserAgents implements OnInit {
   private saveEdit(agentId: string, data: EditAgentDialogResult) {
     const subscription = this.userContentService.updateAgent(agentId, data).subscribe({
       next: (updatedAgent) => {
-        this.agents.update(agents => 
-          agents.map(a => a.id === agentId ? updatedAgent : a)
-        );
+        this.agents.update((agents) => agents.map((a) => (a.id === agentId ? updatedAgent : a)));
         this.snackBar.open('Agent updated successfully', 'Close', { duration: 3000 });
       },
       error: (error) => {
@@ -180,7 +190,7 @@ export class UserAgents implements OnInit {
     if (confirm(`Are you sure you want to delete agent "${name}"?`)) {
       const subscription = this.userContentService.deleteAgent(agentId).subscribe({
         next: () => {
-          this.agents.update(agents => agents.filter(a => a.id !== agentId));
+          this.agents.update((agents) => agents.filter((a) => a.id !== agentId));
           this.snackBar.open('Agent deleted successfully', 'Close', { duration: 3000 });
         },
         error: (error) => {
@@ -194,12 +204,12 @@ export class UserAgents implements OnInit {
   }
 
   getScenarioName(scenarioId: number): string {
-    const scenario = this.scenarios().find(s => s.id === scenarioId);
+    const scenario = this.scenarios().find((s) => s.id === scenarioId);
     return scenario?.name || 'Unknown';
   }
 
   getPersonalityName(personalityId: number): string {
-    const personality = this.personalities().find(p => p.id === personalityId);
+    const personality = this.personalities().find((p) => p.id === personalityId);
     return personality?.name || 'Unknown';
   }
 
@@ -208,4 +218,3 @@ export class UserAgents implements OnInit {
     return new Date(dateString).toLocaleString();
   }
 }
-

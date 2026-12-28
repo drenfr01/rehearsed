@@ -9,13 +9,7 @@ import { Router } from '@angular/router';
 
 @Component({
   selector: 'app-header',
-  imports: [
-    RouterModule,
-    MatToolbarModule,
-    MatButtonModule,
-    MatIconModule,
-    MatTooltipModule
-  ],
+  imports: [RouterModule, MatToolbarModule, MatButtonModule, MatIconModule, MatTooltipModule],
   templateUrl: './header.html',
   styleUrl: './header.css',
 })
@@ -37,14 +31,10 @@ export class Header {
   ];
 
   // User content routes (available to all authenticated users)
-  userContentRoutes = [
-    { path: '/app/my-content', label: 'My Content', icon: 'folder_special' }
-  ];
+  userContentRoutes = [{ path: '/app/my-content', label: 'My Content', icon: 'folder_special' }];
 
   // Admin routes
-  adminRoutes = [
-    { path: '/app/admin', label: 'Admin Dashboard' }
-  ];
+  adminRoutes = [{ path: '/app/admin', label: 'Admin Dashboard' }];
 
   getTruncatedSessionId(): string {
     const sessionToken = this.token();
@@ -71,5 +61,4 @@ export class Header {
       subscription.unsubscribe();
     });
   }
-
 }

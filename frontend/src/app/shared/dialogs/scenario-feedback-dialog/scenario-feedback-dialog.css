@@ -16,9 +16,7 @@
   margin: 0;
   padding: 1rem 1rem 1.5rem 1rem;
   border-bottom: 2px solid var(--mat-sys-outline-variant);
-  background: linear-gradient(135deg, 
-    var(--mat-sys-primary) 0%, 
-    var(--mat-sys-tertiary) 100%);
+  background: linear-gradient(135deg, var(--mat-sys-primary) 0%, var(--mat-sys-tertiary) 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -97,11 +95,11 @@
   .dialog-title {
     font-size: 1.5rem;
   }
-  
+
   .dialog-actions {
     flex-direction: column;
   }
-  
+
   .action-button {
     width: 100%;
   }

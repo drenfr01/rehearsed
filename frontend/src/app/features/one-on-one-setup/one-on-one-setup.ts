@@ -38,8 +38,8 @@ export class OneOnOneSetup implements OnInit {
   protected selectedScenario = signal<Scenario | null>(null);
   protected selectedAgent = signal<Agent | null>(null);
 
-  protected canBegin = computed(() =>
-    this.selectedScenario() !== null && this.selectedAgent() !== null
+  protected canBegin = computed(
+    () => this.selectedScenario() !== null && this.selectedAgent() !== null,
   );
 
   ngOnInit() {

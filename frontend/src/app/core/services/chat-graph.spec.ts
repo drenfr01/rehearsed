@@ -51,7 +51,10 @@ describe('ChatGraphService', () => {
     });
 
     it('should remove localStorage entries', () => {
-      localStorage.setItem('chat_graph_messages', JSON.stringify([{ role: 'user', content: 'hi' }]));
+      localStorage.setItem(
+        'chat_graph_messages',
+        JSON.stringify([{ role: 'user', content: 'hi' }]),
+      );
       localStorage.setItem('chat_inline_feedback', JSON.stringify(['good']));
       service.resetGraphMessages();
       expect(localStorage.getItem('chat_graph_messages')).toBeNull();
@@ -162,12 +165,20 @@ describe('ChatGraphService', () => {
         interrupt_task: 'student_response',
         interrupt_value: 'Student answer',
         interrupt_value_type: 'text',
-        student_responses: [{
-          student_response: 'Answer',
-          student_details: { id: 'a1', name: 'Alice', objective: '', instructions: '', constraints: '' },
-          student_personality: { id: '1', name: 'Curious', personality_description: '' },
-          audio_base64: '',
-        }],
+        student_responses: [
+          {
+            student_response: 'Answer',
+            student_details: {
+              id: 'a1',
+              name: 'Alice',
+              objective: '',
+              instructions: '',
+              constraints: '',
+            },
+            student_personality: { id: '1', name: 'Curious', personality_description: '' },
+            audio_base64: '',
+          },
+        ],
       };
 
       const chatRequest: ChatRequest = {
@@ -178,10 +189,12 @@ describe('ChatGraphService', () => {
       };
 
       service.sendGraphRequest(chatRequest, true).subscribe();
-      httpTesting.expectOne(`${environment.baseUrl}/api/v1/chatbot/chat`).flush(responseWithInterrupt);
+      httpTesting
+        .expectOne(`${environment.baseUrl}/api/v1/chatbot/chat`)
+        .flush(responseWithInterrupt);
 
       const messages = service.loadedGraphMessages();
-      const assistantMsg = messages.find(m => m.role === 'assistant');
+      const assistantMsg = messages.find((m) => m.role === 'assistant');
       expect(assistantMsg).toBeTruthy();
       expect(assistantMsg!.content).toBe('Student answer');
       expect(assistantMsg!.student_name).toBe('Alice');

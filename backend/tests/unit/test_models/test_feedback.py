@@ -1,6 +1,6 @@
 """Unit tests for Feedback model."""
 
-from datetime import UTC, datetime
+from datetime import datetime
 
 import pytest
 

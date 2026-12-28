@@ -55,7 +55,9 @@ describe('UserAgents', () => {
 
   it('should export AGENT_DISPLAY_COLORS', () => {
     expect(AGENT_DISPLAY_COLORS.length).toBeGreaterThan(0);
-    expect(AGENT_DISPLAY_COLORS[0]).toEqual(jasmine.objectContaining({ value: jasmine.any(String), label: jasmine.any(String) }));
+    expect(AGENT_DISPLAY_COLORS[0]).toEqual(
+      jasmine.objectContaining({ value: jasmine.any(String), label: jasmine.any(String) }),
+    );
   });
 
   it('should toggle create form', () => {

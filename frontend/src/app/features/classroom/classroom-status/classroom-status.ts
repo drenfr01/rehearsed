@@ -15,11 +15,7 @@ export interface StudentStatus {
 @Component({
   selector: 'app-classroom-status',
   standalone: true,
-  imports: [
-    CommonModule,
-    MatIconModule,
-    MatTooltipModule,
-  ],
+  imports: [CommonModule, MatIconModule, MatTooltipModule],
   templateUrl: './classroom-status.html',
   styleUrl: './classroom-status.css',
 })
@@ -29,7 +25,7 @@ export class ClassroomStatus implements OnInit {
 
   // Input: current messages from the classroom
   messages = input<Message[]>([]);
-  
+
   // Internal state for agents
   protected agents = signal<Agent[]>([]);
   protected isLoading = signal<boolean>(true);
@@ -39,14 +35,14 @@ export class ClassroomStatus implements OnInit {
   protected studentMessageCounts = computed(() => {
     const messages = this.messages();
     const counts = new Map<string, number>();
-    
+
     for (const message of messages) {
       if (message.role === 'assistant' && message.student_name) {
         const current = counts.get(message.student_name) || 0;
         counts.set(message.student_name, current + 1);
       }
     }
-    
+
     return counts;
   });
 
@@ -54,8 +50,8 @@ export class ClassroomStatus implements OnInit {
   protected studentStatuses = computed<StudentStatus[]>(() => {
     const agents = this.agents();
     const counts = this.studentMessageCounts();
-    
-    return agents.map(agent => ({
+
+    return agents.map((agent) => ({
       agent,
       messageCount: counts.get(agent.name) || 0,
     }));
@@ -108,17 +104,16 @@ export class ClassroomStatus implements OnInit {
     if (!displayTextColor) {
       return 'student-teal'; // default
     }
-    
+
     const colorMap: Record<string, string> = {
-      'teal': 'student-teal',
+      teal: 'student-teal',
       'light purple': 'student-light-purple',
       'dark purple': 'student-dark-purple',
-      'mustard': 'student-mustard',
+      mustard: 'student-mustard',
       'light blue': 'student-light-blue',
-      'coral': 'student-coral',
+      coral: 'student-coral',
     };
-    
+
     return colorMap[displayTextColor.toLowerCase()] || 'student-teal';
   }
 }
-

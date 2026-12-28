@@ -7,15 +7,8 @@ import { MatIconModule } from '@angular/material/icon';
 
 @Component({
   selector: 'app-user-content',
-  imports: [
-    CommonModule,
-    RouterModule,
-    MatCardModule,
-    MatButtonModule,
-    MatIconModule,
-  ],
+  imports: [CommonModule, RouterModule, MatCardModule, MatButtonModule, MatIconModule],
   templateUrl: './user-content.html',
   styleUrl: './user-content.css',
 })
 export class UserContent {}
-

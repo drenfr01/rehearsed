@@ -14,8 +14,13 @@ describe('ClassroomStatus', () => {
   let httpTesting: HttpTestingController;
 
   const mockScenario: Scenario = {
-    id: 1, name: 'Test', description: 'd', overview: 'o',
-    system_instructions: 'si', initial_prompt: 'ip', teaching_objectives: 'to',
+    id: 1,
+    name: 'Test',
+    description: 'd',
+    overview: 'o',
+    system_instructions: 'si',
+    initial_prompt: 'ip',
+    teaching_objectives: 'to',
   };
 
   beforeEach(async () => {
@@ -24,11 +29,7 @@ describe('ClassroomStatus', () => {
 
     await TestBed.configureTestingModule({
       imports: [ClassroomStatus],
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
 
     httpTesting = TestBed.inject(HttpTestingController);
@@ -52,11 +53,20 @@ describe('ClassroomStatus', () => {
   });
 
   it('should load agents on init when scenario is set', () => {
-    const mockAgents: Agent[] = [{
-      id: 'a1', name: 'Alice', scenario_id: 1, agent_personality_id: 1,
-      voice: 'v', display_text_color: 'teal', objective: '', instructions: '',
-      constraints: '', context: '',
-    }];
+    const mockAgents: Agent[] = [
+      {
+        id: 'a1',
+        name: 'Alice',
+        scenario_id: 1,
+        agent_personality_id: 1,
+        voice: 'v',
+        display_text_color: 'teal',
+        objective: '',
+        instructions: '',
+        constraints: '',
+        context: '',
+      },
+    ];
     fixture.detectChanges();
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/1/agents`).flush(mockAgents);
   });

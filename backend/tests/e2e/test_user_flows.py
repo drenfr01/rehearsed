@@ -41,7 +41,7 @@ class TestUserRegistrationFlow:
         )
         assert pending_users_response.status_code == 200
         pending_users = pending_users_response.json()
-        
+
         # Find the user we just registered
         new_user = next((u for u in pending_users if u["email"] == email), None)
         assert new_user is not None, f"Newly registered user {email} not found in pending users"

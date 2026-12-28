@@ -2,22 +2,22 @@
   <div class="footer-container">
     <div class="footer-content">
       <div class="footer-left"></div>
-      
+
       <div class="footer-center">
         <img src="/rehearsed-logo.png" alt="Rehearsed Logo" class="footer-logo" />
       </div>
-      
+
       <div class="footer-right">
         <div class="copyright">
           <mat-icon>copyright</mat-icon>
           <span>Rehearsed Copyright {{ currentYear }}</span>
         </div>
-        
+
         <nav class="footer-links">
           @for (link of footerLinks; track link.path) {
-            <a 
+            <a
               mat-button
-              [routerLink]="link.path" 
+              [routerLink]="link.path"
               routerLinkActive="active-link"
               class="footer-link"
             >

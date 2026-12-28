@@ -11,7 +11,7 @@ from __future__ import annotations
 import base64
 import time
 from dataclasses import dataclass
-from typing import Dict, Literal, Optional
+from typing import Literal
 
 from app.core.logging import logger
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
@@ -22,11 +22,12 @@ TTSStatus = Literal["pending", "ready", "failed"]
 @dataclass
 class TTSAudioEntry:
     """A single entry in the TTS audio cache."""
+
     audio_id: str
     session_id: str
     status: TTSStatus
     created_at: float
-    audio_bytes: Optional[bytes] = None
+    audio_bytes: bytes | None = None
     error: str = ""
 
     def to_api_payload(self) -> dict:
@@ -48,7 +49,7 @@ class TTSAudioCache:
         """Initialize the TTS audio cache."""
         self._ttl_seconds = ttl_seconds
         self._max_entries = max_entries
-        self._entries: Dict[str, TTSAudioEntry] = {}
+        self._entries: dict[str, TTSAudioEntry] = {}
 
     def _cleanup(self) -> None:
         """Cleanup the TTS audio cache based on both TTL and max size. If the cache is full, evict the oldest entries."""
@@ -66,7 +67,7 @@ class TTSAudioCache:
         for k in oldest_keys:
             self._entries.pop(k, None)
 
-    def get(self, audio_id: str) -> Optional[TTSAudioEntry]:
+    def get(self, audio_id: str) -> TTSAudioEntry | None:
         """Get an entry from the TTS audio cache after cleaning up the cache."""
         self._cleanup()
         return self._entries.get(audio_id)

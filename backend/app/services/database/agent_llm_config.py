@@ -1,7 +1,6 @@
 """Agent-LLM configuration database repository."""
 
 from datetime import UTC, datetime
-from typing import Dict, List, Optional
 
 from fastapi import HTTPException
 from sqlalchemy.engine import Engine
@@ -24,13 +23,13 @@ class AgentLlmConfigRepository:
         """Get the database engine from private attribute."""
         return self._engine
 
-    async def get_all_configs(self) -> List[AgentLlmConfig]:
+    async def get_all_configs(self) -> list[AgentLlmConfig]:
         """Get all agent-to-LLM configurations."""
         with Session(self.engine) as session:
             statement = select(AgentLlmConfig).order_by(AgentLlmConfig.agent_type)
             return list(session.exec(statement).all())
 
-    async def get_config(self, agent_type: AgentType | str) -> Optional[AgentLlmConfig]:
+    async def get_config(self, agent_type: AgentType | str) -> AgentLlmConfig | None:
         """Get the LLM configuration for a specific agent type."""
         if isinstance(agent_type, str):
             agent_type = AgentType(agent_type)
@@ -38,9 +37,9 @@ class AgentLlmConfigRepository:
             statement = select(AgentLlmConfig).where(AgentLlmConfig.agent_type == agent_type)
             return session.exec(statement).first()
 
-    async def get_model_name_for_agent(self, agent_type: AgentType | str) -> Optional[str]:
+    async def get_model_name_for_agent(self, agent_type: AgentType | str) -> str | None:
         """Get the LLM model name for a specific agent type.
-        
+
         Returns None if no configuration exists.
         """
         if isinstance(agent_type, str):
@@ -53,12 +52,11 @@ class AgentLlmConfigRepository:
             )
             return session.exec(statement).first()
 
-    async def get_all_model_names(self) -> Dict[str, str]:
+    async def get_all_model_names(self) -> dict[str, str]:
         """Get a mapping of agent_type -> model_name for all configured agents."""
         with Session(self.engine) as session:
-            statement = (
-                select(AgentLlmConfig.agent_type, LlmModel.name)
-                .join(LlmModel, AgentLlmConfig.llm_model_id == LlmModel.id)
+            statement = select(AgentLlmConfig.agent_type, LlmModel.name).join(
+                LlmModel, AgentLlmConfig.llm_model_id == LlmModel.id
             )
             results = session.exec(statement).all()
             return {row[0].value: row[1] for row in results}

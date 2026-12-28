@@ -1,7 +1,24 @@
-import { inject,  Injectable, signal, effect } from '@angular/core';
-import { Message, SummaryFeedbackResponse, FeedbackStatus, FeedbackResponse } from '../models/chat-graph.model';
+import { inject, Injectable, signal, effect } from '@angular/core';
+import {
+  Message,
+  SummaryFeedbackResponse,
+  FeedbackStatus,
+  FeedbackResponse,
+} from '../models/chat-graph.model';
 import { HttpClient } from '@angular/common/http';
-import { EMPTY, Observable, catchError, filter, finalize, map, of, switchMap, take, tap, timer } from 'rxjs';
+import {
+  EMPTY,
+  Observable,
+  catchError,
+  filter,
+  finalize,
+  map,
+  of,
+  switchMap,
+  take,
+  tap,
+  timer,
+} from 'rxjs';
 import { ChatRequest, ChatResponse } from '../models/chat-graph.model';
 import { environment } from '../../../environments/environment';
 
@@ -18,14 +35,14 @@ export class ChatGraphService {
   private httpClient = inject(HttpClient);
   private readonly GRAPH_MESSAGES_KEY = 'chat_graph_messages';
   private readonly INLINE_FEEDBACK_KEY = 'chat_inline_feedback';
-  
+
   private graphMessages = signal<Message[]>(this.loadGraphMessagesFromStorage());
   private ttsStatusById = signal<Map<string, TtsStatus>>(new Map());
 
-  private interruptionContent = signal<string>('')
-  private interruptionType = signal<string>('')
-  private summaryFeedback = signal<SummaryFeedbackResponse | string>('')
-  // TODO: make this not an array? 
+  private interruptionContent = signal<string>('');
+  private interruptionType = signal<string>('');
+  private summaryFeedback = signal<SummaryFeedbackResponse | string>('');
+  // TODO: make this not an array?
   private inlineFeedback = signal<string[]>(this.loadInlineFeedbackFromStorage());
   private feedbackStatus = signal<FeedbackStatus | null>(null);
   private studentResponses = signal<ChatResponse['student_responses']>([]);
@@ -82,11 +99,9 @@ export class ChatGraphService {
 
   private patchMessageAudioBase64(audioId: string, audioBase64: string) {
     const messages = this.graphMessages();
-    const updated = messages.map(m => (
-      m.audio_id === audioId
-        ? { ...m, audio_base64: audioBase64 }
-        : m
-    ));
+    const updated = messages.map((m) =>
+      m.audio_id === audioId ? { ...m, audio_base64: audioBase64 } : m,
+    );
     this.graphMessages.set(updated);
   }
 
@@ -105,8 +120,10 @@ export class ChatGraphService {
   ensureTtsAudio(audioId: string): Observable<string> {
     if (!audioId) return EMPTY;
 
-    const existing = this.graphMessages().find(m => m.audio_id === audioId && !!m.audio_base64)?.audio_base64;
-    // Uses of in RxJS to emit an observable value that emits the existing audio base64 (if present) 
+    const existing = this.graphMessages().find(
+      (m) => m.audio_id === audioId && !!m.audio_base64,
+    )?.audio_base64;
+    // Uses of in RxJS to emit an observable value that emits the existing audio base64 (if present)
     if (existing) return of(existing);
 
     // Poll until ready (short, bounded) so audio becomes available quickly without blocking chat.
@@ -121,8 +138,8 @@ export class ChatGraphService {
     return timer(0, 750).pipe(
       take(20),
       switchMap(() => this.getTtsAudio(audioId)),
-      filter(r => r.status === 'ready' && !!r.audio_base64),
-      map(r => r.audio_base64!),
+      filter((r) => r.status === 'ready' && !!r.audio_base64),
+      map((r) => r.audio_base64!),
       take(1),
       tap((audioBase64) => {
         hasAudio = true;
@@ -142,7 +159,9 @@ export class ChatGraphService {
   }
 
   private getFeedback(feedbackId: string): Observable<FeedbackResponse> {
-    return this.httpClient.get<FeedbackResponse>(`${environment.baseUrl}/api/v1/chatbot/feedback/${feedbackId}`);
+    return this.httpClient.get<FeedbackResponse>(
+      `${environment.baseUrl}/api/v1/chatbot/feedback/${feedbackId}`,
+    );
   }
 
   /** Poll for async inline feedback and update the signal when ready. */
@@ -150,7 +169,7 @@ export class ChatGraphService {
     if (!feedbackId) return EMPTY;
 
     console.log('Starting feedback polling for:', feedbackId);
-    
+
     // Poll until ready
     this.feedbackStatus.set('pending');
     let hasFeedback = false;
@@ -164,9 +183,9 @@ export class ChatGraphService {
         console.log(`Feedback poll #${pollCount} for ${feedbackId}`);
         return this.getFeedback(feedbackId);
       }),
-      tap(r => console.log('Feedback poll response:', r)),
-      filter(r => r.status === 'ready' && r.feedback.length > 0),
-      map(r => r.feedback),
+      tap((r) => console.log('Feedback poll response:', r)),
+      filter((r) => r.status === 'ready' && r.feedback.length > 0),
+      map((r) => r.feedback),
       take(1),
       tap((feedback) => {
         console.log('Feedback ready, setting:', feedback);
@@ -194,17 +213,20 @@ export class ChatGraphService {
     localStorage.removeItem(this.INLINE_FEEDBACK_KEY);
   }
 
-  sendGraphRequest (chatRequest: ChatRequest, initialGraphRequest: boolean): Observable<ChatResponse> {
+  sendGraphRequest(
+    chatRequest: ChatRequest,
+    initialGraphRequest: boolean,
+  ): Observable<ChatResponse> {
     // If this is the initial graph request, we need to add the human message to the graph messages
-    // otherwise we will build a new resumption message 
+    // otherwise we will build a new resumption message
     // For audio messages, we'll add a placeholder that gets updated when transcription returns
     const isAudioMessage = !!chatRequest.audio_base64;
-    
+
     if (!initialGraphRequest) {
       const humanMessage: Message = {
         role: 'user',
-        content: chatRequest.resumption_text || (isAudioMessage ? 'Transcribing...' : '')
-      }
+        content: chatRequest.resumption_text || (isAudioMessage ? 'Transcribing...' : ''),
+      };
       this.graphMessages.set([...this.graphMessages(), humanMessage]);
     } else {
       this.graphMessages.set([...this.graphMessages(), ...chatRequest.messages]);
@@ -215,75 +237,84 @@ export class ChatGraphService {
     this.inlineFeedback.set([]);
     this.feedbackStatus.set('pending');
 
-    return this.httpClient.post<ChatResponse>(`${environment.baseUrl}/api/v1/chatbot/chat`, chatRequest).
-    pipe(
-      tap((response: ChatResponse) => {
-        console.log('Response: ', response);
-        console.log('inline_feedback:', response.inline_feedback, 'length:', response.inline_feedback?.length);
-        console.log('feedback_request_id:', response.feedback_request_id);
-        
-        // Inline feedback is now async - set from response if available, or poll
-        if (response.inline_feedback && response.inline_feedback.length > 0) {
-          console.log('Branch: inline_feedback has content');
-          this.inlineFeedback.set(response.inline_feedback);
-          this.feedbackStatus.set('ready');
-        } else if (response.feedback_request_id) {
-          console.log('Branch: starting async feedback polling');
-          // Clear previous feedback and start async polling for new feedback
-          this.inlineFeedback.set([]);
-          this.feedbackStatus.set('pending');
-          this.ensureInlineFeedback(response.feedback_request_id).subscribe();
-        } else {
-          console.log('Branch: no feedback handling (no inline_feedback and no feedback_request_id)');
-        }
-        this.summaryFeedback.set(response.summary_feedback);
-        this.studentResponses.set(response.student_responses);
-        this.transcribedText.set(response.transcribed_text || '');
-        
-        // If this was an audio message, update the user message with the transcribed text
-        if (isAudioMessage && response.transcribed_text) {
-          const messages = this.graphMessages();
-          // Find the last user message and update its content
-          const lastUserIndex = messages.map(m => m.role).lastIndexOf('user');
-          if (lastUserIndex !== -1) {
-            const updatedMessages = [...messages];
-            updatedMessages[lastUserIndex] = {
-              ...updatedMessages[lastUserIndex],
-              content: response.transcribed_text
-            };
-            this.graphMessages.set(updatedMessages);
-          }
-        }
-        
-        if (response.interrupt_task && response.student_responses?.length > 0) {
-          // Always use the last (most recent) student response since student_responses is cumulative
-          const studentResponse = response.student_responses[response.student_responses.length - 1];
-          const responseMessage: Message = {
-            role: 'assistant',
-            content: response.interrupt_value,
-            student_name: studentResponse.student_details.name,
-            audio_base64: studentResponse.audio_base64 || undefined,
-            audio_id: studentResponse.audio_id || undefined,
-          }
-          this.interruptionContent.set(response.interrupt_value);
-          this.interruptionType.set(response.interrupt_value_type);
-          this.graphMessages.set([...this.graphMessages(), responseMessage]);
+    return this.httpClient
+      .post<ChatResponse>(`${environment.baseUrl}/api/v1/chatbot/chat`, chatRequest)
+      .pipe(
+        tap((response: ChatResponse) => {
+          console.log('Response: ', response);
+          console.log(
+            'inline_feedback:',
+            response.inline_feedback,
+            'length:',
+            response.inline_feedback?.length,
+          );
+          console.log('feedback_request_id:', response.feedback_request_id);
 
-          // Start background prefetch so audio becomes available ASAP (lazy, but prewarmed).
-          if (responseMessage.audio_id && !responseMessage.audio_base64) {
-            this.ensureTtsAudio(responseMessage.audio_id).subscribe();
+          // Inline feedback is now async - set from response if available, or poll
+          if (response.inline_feedback && response.inline_feedback.length > 0) {
+            console.log('Branch: inline_feedback has content');
+            this.inlineFeedback.set(response.inline_feedback);
+            this.feedbackStatus.set('ready');
+          } else if (response.feedback_request_id) {
+            console.log('Branch: starting async feedback polling');
+            // Clear previous feedback and start async polling for new feedback
+            this.inlineFeedback.set([]);
+            this.feedbackStatus.set('pending');
+            this.ensureInlineFeedback(response.feedback_request_id).subscribe();
+          } else {
+            console.log(
+              'Branch: no feedback handling (no inline_feedback and no feedback_request_id)',
+            );
           }
-        } else if (response.interrupt_task) {
-          // Handle case where there's an interrupt but no student responses
-          const responseMessage: Message = {
-            role: 'assistant',
-            content: response.interrupt_value,
+          this.summaryFeedback.set(response.summary_feedback);
+          this.studentResponses.set(response.student_responses);
+          this.transcribedText.set(response.transcribed_text || '');
+
+          // If this was an audio message, update the user message with the transcribed text
+          if (isAudioMessage && response.transcribed_text) {
+            const messages = this.graphMessages();
+            // Find the last user message and update its content
+            const lastUserIndex = messages.map((m) => m.role).lastIndexOf('user');
+            if (lastUserIndex !== -1) {
+              const updatedMessages = [...messages];
+              updatedMessages[lastUserIndex] = {
+                ...updatedMessages[lastUserIndex],
+                content: response.transcribed_text,
+              };
+              this.graphMessages.set(updatedMessages);
+            }
           }
-          this.interruptionContent.set(response.interrupt_value);
-          this.interruptionType.set(response.interrupt_value_type);
-          this.graphMessages.set([...this.graphMessages(), responseMessage]);
-        }
-      })
-    );
+
+          if (response.interrupt_task && response.student_responses?.length > 0) {
+            // Always use the last (most recent) student response since student_responses is cumulative
+            const studentResponse =
+              response.student_responses[response.student_responses.length - 1];
+            const responseMessage: Message = {
+              role: 'assistant',
+              content: response.interrupt_value,
+              student_name: studentResponse.student_details.name,
+              audio_base64: studentResponse.audio_base64 || undefined,
+              audio_id: studentResponse.audio_id || undefined,
+            };
+            this.interruptionContent.set(response.interrupt_value);
+            this.interruptionType.set(response.interrupt_value_type);
+            this.graphMessages.set([...this.graphMessages(), responseMessage]);
+
+            // Start background prefetch so audio becomes available ASAP (lazy, but prewarmed).
+            if (responseMessage.audio_id && !responseMessage.audio_base64) {
+              this.ensureTtsAudio(responseMessage.audio_id).subscribe();
+            }
+          } else if (response.interrupt_task) {
+            // Handle case where there's an interrupt but no student responses
+            const responseMessage: Message = {
+              role: 'assistant',
+              content: response.interrupt_value,
+            };
+            this.interruptionContent.set(response.interrupt_value);
+            this.interruptionType.set(response.interrupt_value_type);
+            this.graphMessages.set([...this.graphMessages(), responseMessage]);
+          }
+        }),
+      );
   }
 }

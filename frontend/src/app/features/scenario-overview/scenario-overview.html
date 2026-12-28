@@ -6,7 +6,7 @@
           <h2 class="scenario-title">{{ scenario()!.name }}</h2>
           <!-- Note: Difficulty badge would need to be added to scenario model if needed -->
         </div>
-        
+
         <div class="scenario-metadata">
           <div class="metadata-item">
             <mat-icon class="metadata-icon">people</mat-icon>
@@ -60,11 +60,7 @@
             @for (agent of agents(); track agent.id) {
               <div class="student-profile">
                 @if (getAvatarUrl(agent)) {
-                  <img 
-                    [src]="getAvatarUrl(agent)" 
-                    [alt]="agent.name" 
-                    class="student-avatar"
-                  />
+                  <img [src]="getAvatarUrl(agent)" [alt]="agent.name" class="student-avatar" />
                 } @else {
                   <div class="student-avatar-placeholder">
                     <mat-icon>person</mat-icon>
@@ -73,7 +69,9 @@
                 <div class="student-info">
                   <p class="student-name">{{ agent.name }}</p>
                   @if (agent.agent_personality?.personality_description) {
-                    <p class="student-description">{{ agent.agent_personality?.personality_description }}</p>
+                    <p class="student-description">
+                      {{ agent.agent_personality?.personality_description }}
+                    </p>
                   }
                 </div>
               </div>
@@ -84,8 +82,8 @@
 
       <!-- Begin Button -->
       <div class="begin-simulation-button-container">
-        <button 
-          mat-raised-button 
+        <button
+          mat-raised-button
           color="primary"
           class="begin-simulation-button"
           (click)="onBeginSimulation()"

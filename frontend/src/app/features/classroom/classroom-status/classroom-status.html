@@ -17,13 +17,10 @@
   } @else {
     <div class="students-grid">
       @for (status of studentStatuses(); track status.agent.id; let i = $index) {
-        <div 
-          class="student-card" 
-          [class]="getColorClass(status.agent.display_text_color)"
-        >
+        <div class="student-card" [class]="getColorClass(status.agent.display_text_color)">
           @if (getAvatarUrl(status.agent)) {
-            <img 
-              [src]="getAvatarUrl(status.agent)" 
+            <img
+              [src]="getAvatarUrl(status.agent)"
               [alt]="status.agent.name"
               class="student-avatar-img"
             />
@@ -38,7 +35,9 @@
           <div class="student-info">
             <div class="student-name">{{ status.agent.name }}</div>
             @if (status.agent.agent_personality?.personality_description) {
-              <div class="student-personality">{{ status.agent.agent_personality?.personality_description }}</div>
+              <div class="student-personality">
+                {{ status.agent.agent_personality?.personality_description }}
+              </div>
             }
           </div>
         </div>
@@ -46,4 +45,3 @@
     </div>
   }
 </div>
-

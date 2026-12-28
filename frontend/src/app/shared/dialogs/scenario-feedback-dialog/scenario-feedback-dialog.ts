@@ -11,13 +11,7 @@ import { downloadFeedbackAsPdf } from '../../../core/utils/pdf-download.util';
 
 @Component({
   selector: 'app-scenario-feedback-dialog',
-  imports: [
-    CommonModule,
-    MatDialogModule,
-    MatButtonModule,
-    MatIconModule,
-    ScenarioFeedback,
-  ],
+  imports: [CommonModule, MatDialogModule, MatButtonModule, MatIconModule, ScenarioFeedback],
   templateUrl: './scenario-feedback-dialog.html',
   styleUrl: './scenario-feedback-dialog.css',
 })

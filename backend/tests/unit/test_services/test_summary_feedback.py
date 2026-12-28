@@ -49,24 +49,14 @@ class TestGenerateSummaryFeedback:
     ):
         """Test successful summary feedback generation."""
         with (
-            patch(
-                "app.services.summary_feedback.database_service"
-            ) as mock_db,
-            patch(
-                "app.services.summary_feedback.create_chat_llm"
-            ) as mock_factory,
+            patch("app.services.summary_feedback.database_service") as mock_db,
+            patch("app.services.summary_feedback.create_chat_llm") as mock_factory,
         ):
-            mock_db.feedback.get_feedback_by_type = AsyncMock(
-                return_value=mock_feedback_config
-            )
-            mock_db.agent_llm_config.get_model_name_for_agent = AsyncMock(
-                return_value=None
-            )
+            mock_db.feedback.get_feedback_by_type = AsyncMock(return_value=mock_feedback_config)
+            mock_db.agent_llm_config.get_model_name_for_agent = AsyncMock(return_value=None)
 
             mock_chain = AsyncMock()
-            mock_chain.ainvoke = AsyncMock(
-                return_value={"parsed": mock_summary_response, "raw": ""}
-            )
+            mock_chain.ainvoke = AsyncMock(return_value={"parsed": mock_summary_response, "raw": ""})
             mock_llm_instance = MagicMock()
             mock_llm_instance.with_structured_output.return_value = mock_chain
             mock_factory.return_value = mock_llm_instance
@@ -88,29 +78,17 @@ class TestGenerateSummaryFeedback:
             assert isinstance(result, str)
             assert "No summary feedback configured" in result
 
-    async def test_generate_summary_feedback_llm_parse_failure(
-        self, mock_feedback_config, sample_conversation
-    ):
+    async def test_generate_summary_feedback_llm_parse_failure(self, mock_feedback_config, sample_conversation):
         """Test fallback when LLM returns unparseable response."""
         with (
-            patch(
-                "app.services.summary_feedback.database_service"
-            ) as mock_db,
-            patch(
-                "app.services.summary_feedback.create_chat_llm"
-            ) as mock_factory,
+            patch("app.services.summary_feedback.database_service") as mock_db,
+            patch("app.services.summary_feedback.create_chat_llm") as mock_factory,
         ):
-            mock_db.feedback.get_feedback_by_type = AsyncMock(
-                return_value=mock_feedback_config
-            )
-            mock_db.agent_llm_config.get_model_name_for_agent = AsyncMock(
-                return_value=None
-            )
+            mock_db.feedback.get_feedback_by_type = AsyncMock(return_value=mock_feedback_config)
+            mock_db.agent_llm_config.get_model_name_for_agent = AsyncMock(return_value=None)
 
             mock_chain = AsyncMock()
-            mock_chain.ainvoke = AsyncMock(
-                return_value={"parsed": None, "raw": "invalid output"}
-            )
+            mock_chain.ainvoke = AsyncMock(return_value={"parsed": None, "raw": "invalid output"})
             mock_llm_instance = MagicMock()
             mock_llm_instance.with_structured_output.return_value = mock_chain
             mock_factory.return_value = mock_llm_instance
@@ -120,9 +98,7 @@ class TestGenerateSummaryFeedback:
             assert isinstance(result, str)
             assert "Could not generate summary feedback" in result
 
-    async def test_generate_summary_feedback_filters_empty_messages(
-        self, mock_feedback_config, mock_summary_response
-    ):
+    async def test_generate_summary_feedback_filters_empty_messages(self, mock_feedback_config, mock_summary_response):
         """Test that messages with empty text are filtered out."""
         conversation_with_empty = [
             {"role": "user", "text": "Hello"},
@@ -132,24 +108,14 @@ class TestGenerateSummaryFeedback:
         ]
 
         with (
-            patch(
-                "app.services.summary_feedback.database_service"
-            ) as mock_db,
-            patch(
-                "app.services.summary_feedback.create_chat_llm"
-            ) as mock_factory,
+            patch("app.services.summary_feedback.database_service") as mock_db,
+            patch("app.services.summary_feedback.create_chat_llm") as mock_factory,
         ):
-            mock_db.feedback.get_feedback_by_type = AsyncMock(
-                return_value=mock_feedback_config
-            )
-            mock_db.agent_llm_config.get_model_name_for_agent = AsyncMock(
-                return_value=None
-            )
+            mock_db.feedback.get_feedback_by_type = AsyncMock(return_value=mock_feedback_config)
+            mock_db.agent_llm_config.get_model_name_for_agent = AsyncMock(return_value=None)
 
             mock_chain = AsyncMock()
-            mock_chain.ainvoke = AsyncMock(
-                return_value={"parsed": mock_summary_response, "raw": ""}
-            )
+            mock_chain.ainvoke = AsyncMock(return_value={"parsed": mock_summary_response, "raw": ""})
             mock_llm_instance = MagicMock()
             mock_llm_instance.with_structured_output.return_value = mock_chain
             mock_factory.return_value = mock_llm_instance
@@ -169,17 +135,11 @@ class TestGenerateSummaryFeedback:
             patch("app.services.summary_feedback.database_service") as mock_db,
             patch("app.services.summary_feedback.create_chat_llm") as mock_factory,
         ):
-            mock_db.feedback.get_feedback_by_type = AsyncMock(
-                return_value=mock_feedback_config
-            )
-            mock_db.agent_llm_config.get_model_name_for_agent = AsyncMock(
-                return_value="gemini-4-carbon"
-            )
+            mock_db.feedback.get_feedback_by_type = AsyncMock(return_value=mock_feedback_config)
+            mock_db.agent_llm_config.get_model_name_for_agent = AsyncMock(return_value="gemini-4-carbon")
 
             mock_chain = AsyncMock()
-            mock_chain.ainvoke = AsyncMock(
-                return_value={"parsed": mock_summary_response, "raw": ""}
-            )
+            mock_chain.ainvoke = AsyncMock(return_value={"parsed": mock_summary_response, "raw": ""})
             mock_llm_instance = MagicMock()
             mock_llm_instance.with_structured_output.return_value = mock_chain
             mock_factory.return_value = mock_llm_instance
@@ -187,9 +147,7 @@ class TestGenerateSummaryFeedback:
             await generate_summary_feedback(1, sample_conversation)
 
             mock_factory.assert_called_once_with("gemini-4-carbon")
-            mock_db.agent_llm_config.get_model_name_for_agent.assert_called_once_with(
-                "summary_feedback"
-            )
+            mock_db.agent_llm_config.get_model_name_for_agent.assert_called_once_with("summary_feedback")
 
     async def test_generate_summary_feedback_falls_back_on_db_error(
         self, mock_feedback_config, sample_conversation, mock_summary_response
@@ -202,17 +160,11 @@ class TestGenerateSummaryFeedback:
         ):
             mock_settings.LLM_MODEL = "gemini-4-hydrogen"
 
-            mock_db.feedback.get_feedback_by_type = AsyncMock(
-                return_value=mock_feedback_config
-            )
-            mock_db.agent_llm_config.get_model_name_for_agent = AsyncMock(
-                side_effect=Exception("DB error")
-            )
+            mock_db.feedback.get_feedback_by_type = AsyncMock(return_value=mock_feedback_config)
+            mock_db.agent_llm_config.get_model_name_for_agent = AsyncMock(side_effect=Exception("DB error"))
 
             mock_chain = AsyncMock()
-            mock_chain.ainvoke = AsyncMock(
-                return_value={"parsed": mock_summary_response, "raw": ""}
-            )
+            mock_chain.ainvoke = AsyncMock(return_value={"parsed": mock_summary_response, "raw": ""})
             mock_llm_instance = MagicMock()
             mock_llm_instance.with_structured_output.return_value = mock_chain
             mock_factory.return_value = mock_llm_instance

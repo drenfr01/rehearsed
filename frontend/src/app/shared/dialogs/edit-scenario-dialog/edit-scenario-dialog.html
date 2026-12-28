@@ -7,7 +7,7 @@
   <form [formGroup]="editForm" class="dialog-form">
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Name</mat-label>
-      <input matInput formControlName="name" placeholder="Scenario Name">
+      <input matInput formControlName="name" placeholder="Scenario Name" />
       @if (editForm.get('name')?.hasError('required')) {
         <mat-error>Name is required</mat-error>
       }
@@ -18,9 +18,9 @@
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Description</mat-label>
-      <textarea 
-        matInput 
-        formControlName="description" 
+      <textarea
+        matInput
+        formControlName="description"
         rows="3"
         placeholder="Brief description of the scenario"
       ></textarea>
@@ -34,9 +34,9 @@
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Overview</mat-label>
-      <textarea 
-        matInput 
-        formControlName="overview" 
+      <textarea
+        matInput
+        formControlName="overview"
         rows="4"
         placeholder="Detailed overview of the scenario"
       ></textarea>
@@ -50,9 +50,9 @@
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>System Instructions</mat-label>
-      <textarea 
-        matInput 
-        formControlName="system_instructions" 
+      <textarea
+        matInput
+        formControlName="system_instructions"
         rows="5"
         placeholder="System-level instructions for the scenario"
       ></textarea>
@@ -66,9 +66,9 @@
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Initial Prompt</mat-label>
-      <textarea 
-        matInput 
-        formControlName="initial_prompt" 
+      <textarea
+        matInput
+        formControlName="initial_prompt"
         rows="3"
         placeholder="Initial prompt to start the scenario"
       ></textarea>
@@ -82,9 +82,9 @@
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Teaching Objectives</mat-label>
-      <textarea 
-        matInput 
-        formControlName="teaching_objectives" 
+      <textarea
+        matInput
+        formControlName="teaching_objectives"
         rows="3"
         placeholder="Teaching objectives for the scenario"
       ></textarea>
@@ -100,14 +100,8 @@
 
 <mat-dialog-actions align="end">
   <button mat-button (click)="onCancel()">Cancel</button>
-  <button 
-    mat-raised-button 
-    color="primary" 
-    (click)="onSave()"
-    [disabled]="!editForm.valid"
-  >
+  <button mat-raised-button color="primary" (click)="onSave()" [disabled]="!editForm.valid">
     <mat-icon>save</mat-icon>
     Save Changes
   </button>
 </mat-dialog-actions>
-

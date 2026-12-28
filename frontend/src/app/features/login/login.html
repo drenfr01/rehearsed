@@ -10,7 +10,12 @@
         <div class="auth-field-group">
           <mat-form-field appearance="outline" class="full-width">
             <mat-label>Email</mat-label>
-            <input matInput type="email" formControlName="email" placeholder="teacher@example.com" />
+            <input
+              matInput
+              type="email"
+              formControlName="email"
+              placeholder="teacher@example.com"
+            />
             @if (form.get('email')?.hasError('required') && form.get('email')?.touched) {
               <mat-error>Email is required</mat-error>
             }

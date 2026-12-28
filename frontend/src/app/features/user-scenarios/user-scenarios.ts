@@ -14,7 +14,11 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
 import { UserContentService } from '../../core/services/user-content.service';
 import { Scenario, ScenarioCreate } from '../../core/models/scenario.model';
-import { EditScenarioDialog, EditScenarioDialogData, EditScenarioDialogResult } from '../../shared/dialogs/edit-scenario-dialog/edit-scenario-dialog';
+import {
+  EditScenarioDialog,
+  EditScenarioDialogData,
+  EditScenarioDialogResult,
+} from '../../shared/dialogs/edit-scenario-dialog/edit-scenario-dialog';
 
 @Component({
   selector: 'app-user-scenarios',
@@ -93,7 +97,7 @@ export class UserScenarios implements OnInit {
       const scenarioData: ScenarioCreate = this.createScenarioForm.value;
       const subscription = this.userContentService.createScenario(scenarioData).subscribe({
         next: (scenario) => {
-          this.scenarios.update(scenarios => [...scenarios, scenario]);
+          this.scenarios.update((scenarios) => [...scenarios, scenario]);
           this.snackBar.open('Scenario created successfully', 'Close', { duration: 3000 });
           this.createScenarioForm.reset();
           this.showCreateForm.set(false);
@@ -126,8 +130,8 @@ export class UserScenarios implements OnInit {
   private saveEdit(scenarioId: number, data: EditScenarioDialogResult) {
     const subscription = this.userContentService.updateScenario(scenarioId, data).subscribe({
       next: (updatedScenario) => {
-        this.scenarios.update(scenarios => 
-          scenarios.map(s => s.id === scenarioId ? updatedScenario : s)
+        this.scenarios.update((scenarios) =>
+          scenarios.map((s) => (s.id === scenarioId ? updatedScenario : s)),
         );
         this.snackBar.open('Scenario updated successfully', 'Close', { duration: 3000 });
       },
@@ -144,7 +148,7 @@ export class UserScenarios implements OnInit {
     if (confirm(`Are you sure you want to delete scenario "${name}"?`)) {
       const subscription = this.userContentService.deleteScenario(scenarioId).subscribe({
         next: () => {
-          this.scenarios.update(scenarios => scenarios.filter(s => s.id !== scenarioId));
+          this.scenarios.update((scenarios) => scenarios.filter((s) => s.id !== scenarioId));
           this.snackBar.open('Scenario deleted successfully', 'Close', { duration: 3000 });
         },
         error: (error) => {
@@ -162,4 +166,3 @@ export class UserScenarios implements OnInit {
     return new Date(dateString).toLocaleString();
   }
 }
-

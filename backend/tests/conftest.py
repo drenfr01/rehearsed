@@ -6,10 +6,7 @@ import os
 os.environ["APP_ENV"] = "test"
 
 import uuid
-from typing import (
-    AsyncGenerator,
-    Generator,
-)
+from collections.abc import AsyncGenerator, Generator
 from unittest.mock import (
     AsyncMock,
     MagicMock,
@@ -21,7 +18,6 @@ from httpx import (
     ASGITransport,
     AsyncClient,
 )
-from sqlalchemy import text
 from sqlmodel import (
     Session,
     SQLModel,
@@ -29,10 +25,6 @@ from sqlmodel import (
     select,
 )
 
-from app.core.config import (
-    Environment,
-    settings,
-)
 from app.main import app
 from app.models.agent import Agent, AgentPersonality, AgentVoice
 from app.models.agent_llm_config import AgentLlmConfig
@@ -42,22 +34,20 @@ from app.models.llm_model import LlmModel
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
 from app.models.user import User
-from app.services.database import DatabaseService
 
-
-from langfuse import Langfuse
 
 @pytest.fixture(autouse=True)
 def disable_langfuse_tracing(monkeypatch):
     # Set the environment variable to false
     monkeypatch.setenv("LANGFUSE_TRACING_ENABLED", "false")
 
+
 def unique_email(prefix: str = "test") -> str:
     """Generate a unique email address for testing.
-    
+
     Args:
         prefix: Email prefix (default: "test")
-        
+
     Returns:
         str: Unique email address in format {prefix}-{uuid}@example.com
     """
@@ -79,33 +69,55 @@ def test_engine():
 
     # Create all tables
     SQLModel.metadata.create_all(engine)
-    
+
     # Clean up any existing data at the start of the test session
     with Session(engine) as session:
-        for model in [AgentLlmConfig, LlmModel, ChatSession, Agent, AgentVoice, AgentPersonality, Avatar, Feedback, Scenario, User]:
+        for model in [
+            AgentLlmConfig,
+            LlmModel,
+            ChatSession,
+            Agent,
+            AgentVoice,
+            AgentPersonality,
+            Avatar,
+            Feedback,
+            Scenario,
+            User,
+        ]:
             statement = select(model)
             records = session.exec(statement).all()
             for record in records:
                 session.delete(record)
         session.commit()
-    
+
     yield engine
-    
+
     # Clean up all data at the end of the test session
     with Session(engine) as session:
-        for model in [AgentLlmConfig, LlmModel, ChatSession, Agent, AgentVoice, AgentPersonality, Avatar, Feedback, Scenario, User]:
+        for model in [
+            AgentLlmConfig,
+            LlmModel,
+            ChatSession,
+            Agent,
+            AgentVoice,
+            AgentPersonality,
+            Avatar,
+            Feedback,
+            Scenario,
+            User,
+        ]:
             statement = select(model)
             records = session.exec(statement).all()
             for record in records:
                 session.delete(record)
         session.commit()
-    
+
     SQLModel.metadata.drop_all(engine)
     engine.dispose()
 
 
 @pytest.fixture
-def db_session(test_engine) -> Generator[Session, None, None]:
+def db_session(test_engine) -> Generator[Session]:
     """Create a database session for testing."""
     with Session(test_engine) as session:
         yield session
@@ -113,12 +125,13 @@ def db_session(test_engine) -> Generator[Session, None, None]:
 
 
 @pytest.fixture
-async def async_client(test_engine) -> AsyncGenerator[AsyncClient, None]:
+async def async_client(test_engine) -> AsyncGenerator[AsyncClient]:
     """Create an async HTTP client for testing FastAPI endpoints."""
     # Configure database service to use test engine
     from app.services.database import database_service
+
     database_service.engine = test_engine
-    
+
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield client
 
@@ -186,8 +199,9 @@ def auth_token(test_chat_session: ChatSession) -> str:
 @pytest.fixture
 def admin_token(test_admin_user: User, db_session: Session) -> str:
     """Create a JWT token for a test admin user using session ID."""
-    from app.utils.auth import create_access_token
     import uuid
+
+    from app.utils.auth import create_access_token
 
     admin_session = ChatSession(id=str(uuid.uuid4()), user_id=test_admin_user.id, name="Admin Session")
     db_session.add(admin_session)
@@ -243,38 +257,38 @@ def mock_google_cloud_speech():
 def mock_langgraph_agent():
     """Mock LangGraphAgent instance methods."""
     from app.schemas.chat import ChatResponse, Message
-    
+
     mock_agent = AsyncMock()
     mock_agent.llm = MagicMock()
     mock_agent.llm.model_name = "test-model"
     mock_agent.llm.model = "test-model"
-    
+
     # Mock get_response to return a ChatResponse
-    mock_agent.get_response = AsyncMock(return_value=ChatResponse(
-        messages=[Message(role="assistant", content="Test response")]
-    ))
-    
+    mock_agent.get_response = AsyncMock(
+        return_value=ChatResponse(messages=[Message(role="assistant", content="Test response")])
+    )
+
     # Mock get_resumption_response
-    mock_agent.get_resumption_response = AsyncMock(return_value=ChatResponse(
-        messages=[Message(role="assistant", content="Test resumption response")]
-    ))
-    
+    mock_agent.get_resumption_response = AsyncMock(
+        return_value=ChatResponse(messages=[Message(role="assistant", content="Test resumption response")])
+    )
+
     # Mock get_stream_response as an async generator
     async def mock_stream():
         yield "Test "
         yield "stream "
         yield "response"
+
     mock_agent.get_stream_response = mock_stream
-    
+
     # Mock get_chat_history
-    mock_agent.get_chat_history = AsyncMock(return_value=[
-        Message(role="user", content="Test message"),
-        Message(role="assistant", content="Test response")
-    ])
-    
+    mock_agent.get_chat_history = AsyncMock(
+        return_value=[Message(role="user", content="Test message"), Message(role="assistant", content="Test response")]
+    )
+
     # Mock clear_chat_history
     mock_agent.clear_chat_history = AsyncMock(return_value=None)
-    
+
     with patch("app.api.v1.chatbot.agent", mock_agent):
         yield mock_agent
 
@@ -284,7 +298,7 @@ def mock_speech_to_text_service():
     """Mock SpeechToTextService instance and transcribe_audio method."""
     mock_service = AsyncMock()
     mock_service.transcribe_audio = AsyncMock(return_value="transcribed text")
-    
+
     with patch("app.api.v1.chatbot.speech_to_text_service", mock_service):
         yield mock_service
 
@@ -295,7 +309,7 @@ def mock_text_to_speech_service():
     mock_service = MagicMock()
     mock_service.synthesize = MagicMock(return_value=b"fake audio bytes")
     mock_service.synthesize_async = AsyncMock(return_value=b"fake audio bytes")
-    
+
     with patch("app.api.v1.deps.text_to_speech_service", mock_service):
         with patch("app.api.v1.deps.get_text_to_speech_service", return_value=mock_service):
             yield mock_service
@@ -362,6 +376,7 @@ def test_chat_session(db_session: Session, test_user: User) -> ChatSession:
     db_session.commit()
     db_session.refresh(session)
     return session
+
 
 @pytest.fixture(autouse=True)
 def reset_settings():

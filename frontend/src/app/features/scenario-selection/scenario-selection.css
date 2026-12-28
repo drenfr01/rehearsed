@@ -52,7 +52,9 @@
   min-width: calc(50% - 0.75rem);
   padding: 0 !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-  transition: box-shadow 0.3s ease, transform 0.2s ease;
+  transition:
+    box-shadow 0.3s ease,
+    transform 0.2s ease;
   border-radius: 8px;
 }
 
@@ -134,12 +136,12 @@
   border-radius: 4px;
 }
 
-.view-details-button[color="primary"] {
+.view-details-button[color='primary'] {
   background-color: var(--mat-sys-primary, #6200ee);
   color: var(--mat-sys-on-primary, #fff);
 }
 
-.view-details-button[color="primary"]:hover:not([disabled]) {
+.view-details-button[color='primary']:hover:not([disabled]) {
   background-color: var(--mat-sys-primary-container, #7c3aed);
 }
 

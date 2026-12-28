@@ -3,7 +3,14 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { User, UserCreate } from '../models/user.model';
-import { Agent, AgentCreate, AgentPersonality, AgentPersonalityCreate, AgentVoice, Avatar } from '../models/agent.model';
+import {
+  Agent,
+  AgentCreate,
+  AgentPersonality,
+  AgentPersonalityCreate,
+  AgentVoice,
+  Avatar,
+} from '../models/agent.model';
 import { Scenario, ScenarioCreate } from '../models/scenario.model';
 import { Feedback, FeedbackCreate, FeedbackUpdate } from '../models/feedback.model';
 
@@ -92,28 +99,41 @@ export class AdminService {
    * Get a specific agent personality by ID
    */
   getAgentPersonality(personalityId: number): Observable<AgentPersonality> {
-    return this.httpClient.get<AgentPersonality>(`${this.baseUrl}/agent-personalities/${personalityId}`);
+    return this.httpClient.get<AgentPersonality>(
+      `${this.baseUrl}/agent-personalities/${personalityId}`,
+    );
   }
 
   /**
    * Create a new agent personality
    */
   createAgentPersonality(personalityData: AgentPersonalityCreate): Observable<AgentPersonality> {
-    return this.httpClient.post<AgentPersonality>(`${this.baseUrl}/agent-personalities`, personalityData);
+    return this.httpClient.post<AgentPersonality>(
+      `${this.baseUrl}/agent-personalities`,
+      personalityData,
+    );
   }
 
   /**
    * Update an agent personality
    */
-  updateAgentPersonality(personalityId: number, personalityData: Partial<AgentPersonalityCreate>): Observable<AgentPersonality> {
-    return this.httpClient.put<AgentPersonality>(`${this.baseUrl}/agent-personalities/${personalityId}`, personalityData);
+  updateAgentPersonality(
+    personalityId: number,
+    personalityData: Partial<AgentPersonalityCreate>,
+  ): Observable<AgentPersonality> {
+    return this.httpClient.put<AgentPersonality>(
+      `${this.baseUrl}/agent-personalities/${personalityId}`,
+      personalityData,
+    );
   }
 
   /**
    * Delete an agent personality
    */
   deleteAgentPersonality(personalityId: number): Observable<{ message: string }> {
-    return this.httpClient.delete<{ message: string }>(`${this.baseUrl}/agent-personalities/${personalityId}`);
+    return this.httpClient.delete<{ message: string }>(
+      `${this.baseUrl}/agent-personalities/${personalityId}`,
+    );
   }
 
   // ========== AgentVoice Methods ==========
@@ -122,7 +142,9 @@ export class AdminService {
    * Get all available agent voices
    */
   getAgentVoices(): Observable<AgentVoice[]> {
-    return this.httpClient.get<AgentVoice[]>(`${environment.baseUrl}/api/v1/user-content/agent-voices`);
+    return this.httpClient.get<AgentVoice[]>(
+      `${environment.baseUrl}/api/v1/user-content/agent-voices`,
+    );
   }
 
   // ========== Avatar Methods ==========
@@ -242,4 +264,3 @@ export class AdminService {
     return this.httpClient.delete<{ message: string }>(`${this.baseUrl}/feedback/${feedbackId}`);
   }
 }
-

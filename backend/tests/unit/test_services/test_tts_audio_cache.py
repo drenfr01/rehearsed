@@ -2,7 +2,7 @@
 
 import base64
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -143,16 +143,12 @@ class TestGenerateTTSAndStore:
                 text="Hello world",
                 voice_name="Aoede",
             )
-            mock_cache.put_ready.assert_called_once_with(
-                "audio-1", "sess-1", b"generated audio bytes"
-            )
+            mock_cache.put_ready.assert_called_once_with("audio-1", "sess-1", b"generated audio bytes")
 
     async def test_generation_failure_stores_error(self):
         """Test that TTS failure stores error in cache."""
         mock_tts = AsyncMock()
-        mock_tts.synthesize_async = AsyncMock(
-            side_effect=Exception("TTS synthesis failed")
-        )
+        mock_tts.synthesize_async = AsyncMock(side_effect=Exception("TTS synthesis failed"))
 
         with patch("app.services.tts_audio_cache.tts_audio_cache") as mock_cache:
             await generate_tts_and_store(

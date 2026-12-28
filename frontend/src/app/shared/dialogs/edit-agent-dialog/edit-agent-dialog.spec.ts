@@ -10,14 +10,34 @@ describe('EditAgentDialog', () => {
 
   const mockData: EditAgentDialogData = {
     agent: {
-      id: 'a1', name: 'Alice', scenario_id: 1, agent_personality_id: 2,
-      voice: 'Kore', display_text_color: 'teal', objective: 'teach',
-      instructions: 'inst', constraints: 'con', context: 'ctx',
+      id: 'a1',
+      name: 'Alice',
+      scenario_id: 1,
+      agent_personality_id: 2,
+      voice: 'Kore',
+      display_text_color: 'teal',
+      objective: 'teach',
+      instructions: 'inst',
+      constraints: 'con',
+      context: 'ctx',
     },
-    scenarios: [{ id: 1, name: 'S1', description: 'd', overview: 'o', system_instructions: 'si', initial_prompt: 'ip', teaching_objectives: 'to' }],
+    scenarios: [
+      {
+        id: 1,
+        name: 'S1',
+        description: 'd',
+        overview: 'o',
+        system_instructions: 'si',
+        initial_prompt: 'ip',
+        teaching_objectives: 'to',
+      },
+    ],
     personalities: [{ id: 2, name: 'Curious', personality_description: 'desc' }],
     voices: [{ id: 1, voice_name: 'Kore' }],
-    avatars: [{ id: 1, name: 'Ash', file_path: 'Ash.jpg' }, { id: 2, name: 'Sage', file_path: 'Sage.jpg' }],
+    avatars: [
+      { id: 1, name: 'Ash', file_path: 'Ash.jpg' },
+      { id: 2, name: 'Sage', file_path: 'Sage.jpg' },
+    ],
   };
 
   beforeEach(async () => {

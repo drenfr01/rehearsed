@@ -40,7 +40,10 @@ export class EditPersonalityDialog {
   constructor() {
     this.editForm = this.fb.group({
       name: [this.data.personality.name, [Validators.required, Validators.minLength(2)]],
-      personality_description: [this.data.personality.personality_description, [Validators.required, Validators.minLength(10)]],
+      personality_description: [
+        this.data.personality.personality_description,
+        [Validators.required, Validators.minLength(10)],
+      ],
     });
   }
 
@@ -55,4 +58,3 @@ export class EditPersonalityDialog {
     }
   }
 }
-

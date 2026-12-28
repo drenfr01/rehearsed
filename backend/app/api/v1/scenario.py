@@ -4,8 +4,6 @@ This module provides endpoints for scenario interactions, including getting
 all scenarios available to a user (global + user-local).
 """
 
-from typing import List, Optional
-
 from fastapi import (
     APIRouter,
     Depends,
@@ -25,10 +23,7 @@ from app.models.scenario import Scenario
 from app.models.user import User
 from app.schemas.agent import AgentPersonalityResponse, AgentResponse
 from app.schemas.scenario import (
-    AddScenarioRequest,
-    AddScenarioResponse,
     ScenarioRequest,
-    ScenarioResponse,
     ScenarioWithOwnerResponse,
 )
 from app.services.database.base import DatabaseService
@@ -40,9 +35,9 @@ security = HTTPBearer(auto_error=False)  # auto_error=False allows unauthenticat
 
 
 async def get_optional_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
     database_service: DatabaseService = Depends(get_database_service),
-) -> Optional[User]:
+) -> User | None:
     """Get the current user from the token if provided, otherwise return None.
 
     Args:
@@ -54,7 +49,7 @@ async def get_optional_user(
     """
     if credentials is None:
         return None
-    
+
     try:
         token = sanitize_string(credentials.credentials)
         result = verify_token_any_type(token)
@@ -81,15 +76,15 @@ async def get_optional_user(
         return None
 
 
-@router.get("/get-all", response_model=List[ScenarioWithOwnerResponse])
+@router.get("/get-all", response_model=list[ScenarioWithOwnerResponse])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["get_all_scenarios"][0])
 async def get_all_scenarios(
     request: Request,
-    user: Optional[User] = Depends(get_optional_user),
+    user: User | None = Depends(get_optional_user),
     database_service: DatabaseService = Depends(get_database_service),
-) -> List[ScenarioWithOwnerResponse]:
+) -> list[ScenarioWithOwnerResponse]:
     """Return a list of all scenarios available to the user.
-    
+
     If user is authenticated, returns global scenarios + user's local scenarios.
     If user is not authenticated, returns only global scenarios.
 
@@ -116,7 +111,7 @@ async def get_all_scenarios(
         else:
             # Return only global scenarios
             scenarios = await database_service.scenarios.get_all_scenarios()
-        
+
         return [
             ScenarioWithOwnerResponse(
                 id=s.id,
@@ -132,7 +127,7 @@ async def get_all_scenarios(
             )
             for s in scenarios
         ]
-        
+
     except Exception as e:
         logger.error("get_all_scenarios_request_failed", error=str(e), exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -164,10 +159,11 @@ async def get_scenario_by_id(
         )
 
         return await database_service.scenarios.get_scenario(scenario_id)
-        
+
     except Exception as e:
         logger.error("get_scenario_by_id_request_failed", error=str(e), exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.post("/set-current-by-id", response_model=Scenario)
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["set_scenario_by_id"][0])
@@ -195,20 +191,20 @@ async def set_current_scenario_by_id(
         )
 
         return database_service.scenarios.set_scenario(scenario_request.scenario_id)
-        
+
     except Exception as e:
         logger.error("set_current_scenario_by_id_request_failed", error=str(e), exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/{scenario_id}/agents", response_model=List[AgentResponse])
+@router.get("/{scenario_id}/agents", response_model=list[AgentResponse])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS.get("get_scenario_agents", ["30 per minute"])[0])
 async def get_scenario_agents(
     request: Request,
     scenario_id: int,
-    user: Optional[User] = Depends(get_optional_user),
+    user: User | None = Depends(get_optional_user),
     database_service: DatabaseService = Depends(get_database_service),
-) -> List[AgentResponse]:
+) -> list[AgentResponse]:
     """Get all agents for a specific scenario.
 
     Args:
@@ -241,7 +237,7 @@ async def get_scenario_agents(
                 raise HTTPException(status_code=403, detail="Access denied to this scenario")
 
         agents = await database_service.agents.get_agents_by_scenario(scenario_id)
-        
+
         return [
             AgentResponse(
                 id=a.id,
@@ -255,7 +251,9 @@ async def get_scenario_agents(
                     created_at=a.agent_personality.created_at,
                     owner_id=a.agent_personality.owner_id,
                     is_global=a.agent_personality.owner_id is None,
-                ) if a.agent_personality else None,
+                )
+                if a.agent_personality
+                else None,
                 voice=a.voice.voice_name if a.voice else "",
                 display_text_color=a.display_text_color,
                 avatar_gcs_uri=a.avatar_gcs_uri or "",
@@ -269,11 +267,9 @@ async def get_scenario_agents(
             )
             for a in agents
         ]
-        
+
     except HTTPException:
         raise
     except Exception as e:
         logger.error("get_scenario_agents_failed", scenario_id=scenario_id, error=str(e), exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
-
-

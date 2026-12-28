@@ -5,17 +5,9 @@ for the application. It includes environment detection, .env file loading, and
 configuration value parsing.
 """
 
-import json
 import os
 from enum import Enum
 from pathlib import Path
-from typing import (
-    Any,
-    Dict,
-    List,
-    Optional,
-    Union,
-)
 
 from dotenv import load_dotenv
 
@@ -245,8 +237,7 @@ class Settings:
         if self.ENVIRONMENT != Environment.TEST:
             if not self.JWT_SECRET_KEY or len(self.JWT_SECRET_KEY) < 32:
                 raise ValueError(
-                    "JWT_SECRET_KEY must be set to a value of at least "
-                    "32 characters in non-test environments"
+                    "JWT_SECRET_KEY must be set to a value of at least 32 characters in non-test environments"
                 )
 
     def apply_environment_settings(self):

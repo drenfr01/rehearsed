@@ -1,7 +1,5 @@
 """Scenario database repository."""
 
-from typing import List, Optional
-
 from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlalchemy.engine import Engine
@@ -13,22 +11,22 @@ from app.models.scenario import Scenario
 
 class ScenarioRepository:
     """Repository for Scenario model database operations."""
-    
+
     def __init__(self, engine: Engine):
         """Initialize scenario repository with database engine.
-        
+
         Args:
             engine: The SQLModel Engine instance
         """
         self._engine = engine
         # TODO: potentially move this to a separate service
         self.current_scenario: Scenario | None = None
-    
+
     @property
     def engine(self) -> Engine:
         """Get the database engine."""
         return self._engine
-    
+
     def get_current_scenario(self) -> Scenario:
         """Return the scenario data for the currently set scenario.
 
@@ -97,7 +95,7 @@ class ScenarioRepository:
             logger.info("scenario_created", scenario_id=scenario.id, name=name)
             return scenario
 
-    async def get_scenario(self, scenario_id: int) -> Optional[Scenario]:
+    async def get_scenario(self, scenario_id: int) -> Scenario | None:
         """Get a scenario by ID.
 
         Args:
@@ -113,12 +111,12 @@ class ScenarioRepository:
     async def update_scenario(
         self,
         scenario_id: int,
-        name: Optional[str] = None,
-        description: Optional[str] = None,
-        overview: Optional[str] = None,
-        system_instructions: Optional[str] = None,
-        initial_prompt: Optional[str] = None,
-        teaching_objectives: Optional[str] = None,
+        name: str | None = None,
+        description: str | None = None,
+        overview: str | None = None,
+        system_instructions: str | None = None,
+        initial_prompt: str | None = None,
+        teaching_objectives: str | None = None,
     ) -> Scenario:
         """Update a scenario's attributes.
 
@@ -180,7 +178,7 @@ class ScenarioRepository:
             logger.info("scenario_deleted", scenario_id=scenario_id)
             return True
 
-    async def get_scenarios_for_user(self, user_id: int) -> List[Scenario]:
+    async def get_scenarios_for_user(self, user_id: int) -> list[Scenario]:
         """Get all scenarios available to a user (global + user's local).
 
         Args:
@@ -190,13 +188,15 @@ class ScenarioRepository:
             List[Scenario]: List of global scenarios and user's local scenarios
         """
         with Session(self.engine) as session:
-            statement = select(Scenario).where(
-                or_(Scenario.owner_id.is_(None), Scenario.owner_id == user_id)
-            ).order_by(Scenario.created_at)
+            statement = (
+                select(Scenario)
+                .where(or_(Scenario.owner_id.is_(None), Scenario.owner_id == user_id))
+                .order_by(Scenario.created_at)
+            )
             scenarios = session.exec(statement).all()
             return list(scenarios)
 
-    async def get_user_local_scenarios(self, user_id: int) -> List[Scenario]:
+    async def get_user_local_scenarios(self, user_id: int) -> list[Scenario]:
         """Get only user's local scenarios (not global).
 
         Args:
@@ -206,13 +206,13 @@ class ScenarioRepository:
             List[Scenario]: List of user's local scenarios only
         """
         with Session(self.engine) as session:
-            statement = select(Scenario).where(
-                Scenario.owner_id == user_id
-            ).order_by(Scenario.created_at)
+            statement = select(Scenario).where(Scenario.owner_id == user_id).order_by(Scenario.created_at)
             scenarios = session.exec(statement).all()
             return list(scenarios)
 
-    async def copy_scenario_to_user(self, scenario_id: int, user_id: int, copy_agents: bool = True, copy_feedback: bool = True) -> Scenario:
+    async def copy_scenario_to_user(
+        self, scenario_id: int, user_id: int, copy_agents: bool = True, copy_feedback: bool = True
+    ) -> Scenario:
         """Copy a global scenario to a user's local scenarios.
 
         Args:
@@ -245,19 +245,18 @@ class ScenarioRepository:
             session.commit()
             session.refresh(new_scenario)
 
-            logger.info("scenario_copied_to_user", 
-                       original_id=scenario_id, 
-                       new_id=new_scenario.id, 
-                       user_id=user_id)
+            logger.info("scenario_copied_to_user", original_id=scenario_id, new_id=new_scenario.id, user_id=user_id)
 
             # Optionally copy agents as well
             if copy_agents:
                 from app.models.agent import Agent
+
                 agents_statement = select(Agent).where(Agent.scenario_id == scenario_id)
                 original_agents = session.exec(agents_statement).all()
-                
+
                 for agent in original_agents:
                     import uuid
+
                     new_agent = Agent(
                         id=str(uuid.uuid4()),
                         name=agent.name,
@@ -272,18 +271,19 @@ class ScenarioRepository:
                         owner_id=user_id,
                     )
                     session.add(new_agent)
-                
+
                 session.commit()
-                logger.info("agents_copied_with_scenario", 
-                           scenario_id=new_scenario.id, 
-                           agent_count=len(original_agents))
+                logger.info(
+                    "agents_copied_with_scenario", scenario_id=new_scenario.id, agent_count=len(original_agents)
+                )
 
             # Optionally copy feedback as well
             if copy_feedback:
                 from app.models.feedback import Feedback
+
                 feedback_statement = select(Feedback).where(Feedback.scenario_id == scenario_id)
                 original_feedbacks = session.exec(feedback_statement).all()
-                
+
                 for feedback in original_feedbacks:
                     new_feedback = Feedback(
                         feedback_type=feedback.feedback_type,
@@ -296,11 +296,13 @@ class ScenarioRepository:
                         owner_id=user_id,
                     )
                     session.add(new_feedback)
-                
+
                 session.commit()
-                logger.info("feedback_copied_with_scenario", 
-                           scenario_id=new_scenario.id, 
-                           feedback_count=len(original_feedbacks))
+                logger.info(
+                    "feedback_copied_with_scenario",
+                    scenario_id=new_scenario.id,
+                    feedback_count=len(original_feedbacks),
+                )
 
             return new_scenario
 
@@ -348,12 +350,12 @@ class ScenarioRepository:
         self,
         scenario_id: int,
         user_id: int,
-        name: Optional[str] = None,
-        description: Optional[str] = None,
-        overview: Optional[str] = None,
-        system_instructions: Optional[str] = None,
-        initial_prompt: Optional[str] = None,
-        teaching_objectives: Optional[str] = None,
+        name: str | None = None,
+        description: str | None = None,
+        overview: str | None = None,
+        system_instructions: str | None = None,
+        initial_prompt: str | None = None,
+        teaching_objectives: str | None = None,
     ) -> Scenario:
         """Update a user's local scenario (with ownership check).
 

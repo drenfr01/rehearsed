@@ -10,9 +10,13 @@ describe('EditScenarioDialog', () => {
 
   const mockData: EditScenarioDialogData = {
     scenario: {
-      id: 1, name: 'Test Scenario', description: 'A test scenario description',
-      overview: 'Scenario overview text', system_instructions: 'System instructions here',
-      initial_prompt: 'Hello class', teaching_objectives: 'Learn testing',
+      id: 1,
+      name: 'Test Scenario',
+      description: 'A test scenario description',
+      overview: 'Scenario overview text',
+      system_instructions: 'System instructions here',
+      initial_prompt: 'Hello class',
+      teaching_objectives: 'Learn testing',
     },
   };
 
@@ -54,7 +58,9 @@ describe('EditScenarioDialog', () => {
   describe('onSave', () => {
     it('should close dialog with form value when valid', () => {
       component.onSave();
-      expect(dialogRefSpy.close).toHaveBeenCalledWith(jasmine.objectContaining({ name: 'Test Scenario' }));
+      expect(dialogRefSpy.close).toHaveBeenCalledWith(
+        jasmine.objectContaining({ name: 'Test Scenario' }),
+      );
     });
 
     it('should not close when form is invalid', () => {

@@ -1,4 +1,14 @@
-import { Component, DestroyRef, inject, signal, OnInit, OnDestroy, ElementRef, ViewChild, effect } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  inject,
+  signal,
+  OnInit,
+  OnDestroy,
+  ElementRef,
+  ViewChild,
+  effect,
+} from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
 import { GeminiLiveService, TranscriptEntry } from '../../core/services/gemini-live.service';
@@ -88,7 +98,7 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     if (!this.scenarioId || !this.agentId) return;
     const sub = this.scenarioService.getAgentsByScenario(this.scenarioId).subscribe({
       next: (agents) => {
-        const found = agents.find(a => a.id === this.agentId);
+        const found = agents.find((a) => a.id === this.agentId);
         if (found) this.agent.set(found);
       },
     });

@@ -1,7 +1,8 @@
 """Unit tests for authentication utilities."""
 
-import pytest
 from datetime import timedelta
+
+import pytest
 from jose import jwt
 
 from app.core.config import settings
@@ -10,16 +11,13 @@ from app.utils.auth import create_access_token, verify_token, verify_token_any_t
 
 @pytest.mark.unit
 class TestCreateAccessToken:
-
     def test_default_expiry(self):
         token = create_access_token("test-123", token_type="session")
         assert token.access_token is not None
         assert token.expires_at is not None
 
     def test_custom_expiry(self):
-        token = create_access_token(
-            "test-123", token_type="user", expires_delta=timedelta(hours=1)
-        )
+        token = create_access_token("test-123", token_type="user", expires_delta=timedelta(hours=1))
         assert token.access_token is not None
 
     def test_payload_contains_subject_and_type(self):
@@ -61,7 +59,6 @@ class TestCreateAccessToken:
 
 @pytest.mark.unit
 class TestVerifyToken:
-
     def test_valid_token_correct_type(self):
         token = create_access_token("sess-789", token_type="session")
         assert verify_token(token.access_token, expected_type="session") == "sess-789"
@@ -93,7 +90,6 @@ class TestVerifyToken:
 
 @pytest.mark.unit
 class TestVerifyTokenAnyType:
-
     def test_returns_subject_and_type_for_user(self):
         token = create_access_token("42", token_type="user")
         result = verify_token_any_type(token.access_token)
@@ -117,9 +113,7 @@ class TestVerifyTokenAnyType:
         from jose import jwt as jose_jwt
 
         payload = {"sub": "42", "type": "admin", "exp": 9999999999}
-        forged = jose_jwt.encode(
-            payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
-        )
+        forged = jose_jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
         assert verify_token_any_type(forged) is None
 
     def test_missing_type_returns_none(self):
@@ -127,9 +121,7 @@ class TestVerifyTokenAnyType:
         from jose import jwt as jose_jwt
 
         payload = {"sub": "42", "exp": 9999999999}
-        forged = jose_jwt.encode(
-            payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
-        )
+        forged = jose_jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
         assert verify_token_any_type(forged) is None
 
     def test_invalid_format_raises(self):

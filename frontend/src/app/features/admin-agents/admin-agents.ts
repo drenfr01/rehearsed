@@ -14,9 +14,19 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
 import { AdminService } from '../../core/services/admin.service';
-import { Agent, AgentCreate, AgentPersonality, AgentVoice, Avatar } from '../../core/models/agent.model';
+import {
+  Agent,
+  AgentCreate,
+  AgentPersonality,
+  AgentVoice,
+  Avatar,
+} from '../../core/models/agent.model';
 import { Scenario } from '../../core/models/scenario.model';
-import { EditAgentDialog, EditAgentDialogData, EditAgentDialogResult } from '../../shared/dialogs/edit-agent-dialog/edit-agent-dialog';
+import {
+  EditAgentDialog,
+  EditAgentDialogData,
+  EditAgentDialogResult,
+} from '../../shared/dialogs/edit-agent-dialog/edit-agent-dialog';
 
 @Component({
   selector: 'app-admin-agents',
@@ -51,7 +61,15 @@ export class AdminAgents implements OnInit {
   personalities = signal<AgentPersonality[]>([]);
   voices = signal<AgentVoice[]>([]);
   avatars = signal<Avatar[]>([]);
-  displayedColumns: string[] = ['id', 'name', 'scenario', 'personality', 'voice', 'created_at', 'actions'];
+  displayedColumns: string[] = [
+    'id',
+    'name',
+    'scenario',
+    'personality',
+    'voice',
+    'created_at',
+    'actions',
+  ];
   isLoading = signal(false);
   showCreateForm = signal(false);
 
@@ -79,7 +97,7 @@ export class AdminAgents implements OnInit {
 
   loadData() {
     this.isLoading.set(true);
-    
+
     // Load all necessary data
     const agentsSubscription = this.adminService.getAllAgents().subscribe({
       next: (agents) => {
@@ -167,7 +185,7 @@ export class AdminAgents implements OnInit {
       const agentData: AgentCreate = this.createAgentForm.value;
       const subscription = this.adminService.createAgent(agentData).subscribe({
         next: (agent) => {
-          this.agents.update(agents => [...agents, agent]);
+          this.agents.update((agents) => [...agents, agent]);
           this.snackBar.open('Agent created successfully', 'Close', { duration: 3000 });
           this.createAgentForm.reset();
           this.showCreateForm.set(false);
@@ -206,9 +224,7 @@ export class AdminAgents implements OnInit {
   private saveEdit(agentId: string, data: EditAgentDialogResult) {
     const subscription = this.adminService.updateAgent(agentId, data).subscribe({
       next: (updatedAgent) => {
-        this.agents.update(agents => 
-          agents.map(a => a.id === agentId ? updatedAgent : a)
-        );
+        this.agents.update((agents) => agents.map((a) => (a.id === agentId ? updatedAgent : a)));
         this.snackBar.open('Agent updated successfully', 'Close', { duration: 3000 });
       },
       error: (error) => {
@@ -224,7 +240,7 @@ export class AdminAgents implements OnInit {
     if (confirm(`Are you sure you want to delete agent "${name}"?`)) {
       const subscription = this.adminService.deleteAgent(agentId).subscribe({
         next: () => {
-          this.agents.update(agents => agents.filter(a => a.id !== agentId));
+          this.agents.update((agents) => agents.filter((a) => a.id !== agentId));
           this.snackBar.open('Agent deleted successfully', 'Close', { duration: 3000 });
         },
         error: (error) => {
@@ -238,12 +254,12 @@ export class AdminAgents implements OnInit {
   }
 
   getScenarioName(scenarioId: number): string {
-    const scenario = this.scenarios().find(s => s.id === scenarioId);
+    const scenario = this.scenarios().find((s) => s.id === scenarioId);
     return scenario?.name || 'Unknown';
   }
 
   getPersonalityName(personalityId: number): string {
-    const personality = this.personalities().find(p => p.id === personalityId);
+    const personality = this.personalities().find((p) => p.id === personalityId);
     return personality?.name || 'Unknown';
   }
 

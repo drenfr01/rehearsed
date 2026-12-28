@@ -12,11 +12,7 @@ describe('ScenarioOverview', () => {
     localStorage.clear();
     await TestBed.configureTestingModule({
       imports: [ScenarioOverview],
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
 
     fixture = TestBed.createComponent(ScenarioOverview);

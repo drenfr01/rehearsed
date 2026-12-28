@@ -2,7 +2,9 @@
   <mat-card class="header-card">
     <mat-card-header>
       <mat-card-title>My Content</mat-card-title>
-      <mat-card-subtitle>Manage your custom scenarios, agents, personalities, and feedback</mat-card-subtitle>
+      <mat-card-subtitle
+        >Manage your custom scenarios, agents, personalities, and feedback</mat-card-subtitle
+      >
     </mat-card-header>
     <mat-card-content>
       <div class="content-nav">
@@ -36,12 +38,7 @@
       <mat-card-subtitle>Manage your custom agent personalities</mat-card-subtitle>
     </mat-card-header>
     <mat-card-content>
-      <button 
-        mat-raised-button 
-        color="primary" 
-        (click)="toggleCreateForm()"
-        class="create-button"
-      >
+      <button mat-raised-button color="primary" (click)="toggleCreateForm()" class="create-button">
         <mat-icon>{{ showCreateForm() ? 'close' : 'add' }}</mat-icon>
         {{ showCreateForm() ? 'Cancel' : 'Create New Personality' }}
       </button>
@@ -49,28 +46,32 @@
       @if (showCreateForm()) {
         <mat-card class="create-form-card">
           <mat-card-content>
-            <form [formGroup]="createPersonalityForm" (ngSubmit)="createPersonality()" class="create-form">
+            <form
+              [formGroup]="createPersonalityForm"
+              (ngSubmit)="createPersonality()"
+              class="create-form"
+            >
               <h3>Create New Personality</h3>
-              
+
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Name</mat-label>
-                <input matInput formControlName="name" placeholder="Personality Name">
+                <input matInput formControlName="name" placeholder="Personality Name" />
               </mat-form-field>
 
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Personality Description</mat-label>
-                <textarea 
-                  matInput 
-                  formControlName="personality_description" 
+                <textarea
+                  matInput
+                  formControlName="personality_description"
                   rows="4"
                   placeholder="Describe the personality traits..."
                 ></textarea>
               </mat-form-field>
 
               <div class="form-actions">
-                <button 
-                  mat-raised-button 
-                  color="primary" 
+                <button
+                  mat-raised-button
+                  color="primary"
                   type="submit"
                   [disabled]="!createPersonalityForm.valid"
                 >
@@ -120,17 +121,27 @@
             <ng-container matColumnDef="actions">
               <th mat-header-cell *matHeaderCellDef>Actions</th>
               <td mat-cell *matCellDef="let p">
-                <button mat-icon-button color="primary" (click)="openEditDialog(p)" matTooltip="Edit">
+                <button
+                  mat-icon-button
+                  color="primary"
+                  (click)="openEditDialog(p)"
+                  matTooltip="Edit"
+                >
                   <mat-icon>edit</mat-icon>
                 </button>
-                <button mat-icon-button color="warn" (click)="deletePersonality(p.id, p.name)" matTooltip="Delete">
+                <button
+                  mat-icon-button
+                  color="warn"
+                  (click)="deletePersonality(p.id, p.name)"
+                  matTooltip="Delete"
+                >
                   <mat-icon>delete</mat-icon>
                 </button>
               </td>
             </ng-container>
 
             <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
-            <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
+            <tr mat-row *matRowDef="let row; columns: displayedColumns"></tr>
           </table>
 
           @if (personalities().length === 0) {
@@ -144,4 +155,3 @@
     </mat-card-content>
   </mat-card>
 </div>
-

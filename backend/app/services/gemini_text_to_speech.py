@@ -27,7 +27,6 @@ class GeminiTextToSpeech:
             self._async_client = texttospeech.TextToSpeechAsyncClient()
         return self._async_client
 
-
     async def synthesize_async(
         self,
         prompt: str,
@@ -36,7 +35,7 @@ class GeminiTextToSpeech:
         model_name: str | None = None,
     ) -> bytes:
         """Asynchronously synthesize speech from the input text and return bytes.
-        
+
         Args:
             prompt: Styling instructions on how to synthesize the content in the text field.
             text: The text to synthesize.
@@ -62,4 +61,3 @@ class GeminiTextToSpeech:
             input=synthesis_input, voice=voice, audio_config=audio_config
         )
         return response.audio_content
-            

@@ -1,7 +1,6 @@
 """Base database service with connection pool management and model registry."""
 
 import os
-from typing import Optional
 
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -22,17 +21,17 @@ from app.services.database.user import UserRepository
 
 class DatabaseService:
     """Database service with connection pool management and model registry.
-    
+
     This class manages:
     - Lazy loading of the database engine for easier testing
     - Connection pool configuration
     - Repository instances for each model
     """
-    
+
     def __init__(self):
         """Initialize database service with repositories."""
-        self._engine: Optional[Engine] = None
-        
+        self._engine: Engine | None = None
+
         # Attach repositories as instance variables
         self._users = None
         self._sessions = None
@@ -42,12 +41,24 @@ class DatabaseService:
         self._feedback = None
         self._llm_models = None
         self._agent_llm_config = None
-        
-        logger.info("database_service_initialized", repositories=["users", "sessions", "scenarios", "agents", "avatars", "feedback", "llm_models", "agent_llm_config"])
-    
+
+        logger.info(
+            "database_service_initialized",
+            repositories=[
+                "users",
+                "sessions",
+                "scenarios",
+                "agents",
+                "avatars",
+                "feedback",
+                "llm_models",
+                "agent_llm_config",
+            ],
+        )
+
     def _get_connection_url(self) -> str:
         """Get the database connection URL based on environment.
-        
+
         Returns:
             Connection URL string
         """
@@ -55,7 +66,7 @@ class DatabaseService:
         test_db_url = os.getenv("TEST_DATABASE_URL")
         if test_db_url:
             return test_db_url
-        
+
         if settings.ENVIRONMENT == Environment.PRODUCTION:
             return (
                 f"postgresql+psycopg2://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
@@ -66,19 +77,19 @@ class DatabaseService:
                 f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
                 f"@{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
             )
-    
+
     def _initialize_engine(self) -> None:
         """Initialize the database engine if it hasn't been initialized yet."""
         if self._engine is not None:
             return
-        
+
         try:
             connection_url = self._get_connection_url()
-            
+
             # Use different pool settings for SQLite vs PostgreSQL
             test_db_url = os.getenv("TEST_DATABASE_URL", "")
             is_sqlite = "sqlite" in connection_url or (test_db_url and test_db_url.startswith("sqlite"))
-            
+
             pool_size = settings.POSTGRES_POOL_SIZE
             max_overflow = settings.POSTGRES_MAX_OVERFLOW
 
@@ -99,12 +110,12 @@ class DatabaseService:
                     pool_timeout=30,  # Connection timeout (seconds)
                     pool_recycle=1800,  # Recycle connections after 30 minutes
                 )
-            
+
             # Create tables for all registered models
             SQLModel.metadata.create_all(self._engine)
-            
+
             self._init_repositories(self._engine)
-            
+
             logger.info(
                 "database_engine_initialized",
                 environment=settings.ENVIRONMENT.value,
@@ -129,57 +140,57 @@ class DatabaseService:
     @property
     def engine(self) -> Engine:
         """Get or create the database engine (lazy loading).
-        
+
         Returns:
             SQLModel Engine instance
         """
         self._initialize_engine()
         return self._engine
-    
+
     @engine.setter
-    def engine(self, engine: Optional[Engine]) -> None:
+    def engine(self, engine: Engine | None) -> None:
         """Set the database engine and update all repositories (useful for testing).
-        
+
         Args:
             engine: The engine to use, or None to reset to lazy loading
         """
         self._engine = engine
-        
+
         # Update all repositories with the new engine
         if engine:
             self._init_repositories(engine)
-    
+
     def reset_engine(self) -> None:
         """Reset the engine to None, forcing recreation on next access."""
         if self._engine is not None:
             self._engine.dispose()
         self._engine = None
-    
+
     @property
     def users(self):
         """Get the users repository."""
         return self._users
-    
+
     @property
     def sessions(self):
         """Get the sessions repository."""
         return self._sessions
-    
+
     @property
     def scenarios(self):
         """Get the scenarios repository."""
         return self._scenarios
-    
+
     @property
     def agents(self):
         """Get the agents repository."""
         return self._agents
-    
+
     @property
     def avatars(self):
         """Get the avatars repository."""
         return self._avatars
-    
+
     @property
     def feedback(self):
         """Get the feedback repository."""
@@ -194,7 +205,7 @@ class DatabaseService:
     def agent_llm_config(self):
         """Get the agent LLM config repository."""
         return self._agent_llm_config
-    
+
     def get_session_maker(self):
         """Get a session maker for creating database sessions.
 
@@ -202,8 +213,9 @@ class DatabaseService:
             Session: A SQLModel session maker
         """
         from sqlmodel import Session
+
         return Session(self.engine)
-    
+
     async def health_check(self) -> bool:
         """Check database connection health.
 
@@ -212,6 +224,7 @@ class DatabaseService:
         """
         try:
             from sqlmodel import Session, select
+
             with Session(self.engine) as session:
                 # Execute a simple query to check connection
                 session.exec(select(1)).first()

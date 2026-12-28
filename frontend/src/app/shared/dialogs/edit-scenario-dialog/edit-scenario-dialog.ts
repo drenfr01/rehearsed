@@ -44,11 +44,23 @@ export class EditScenarioDialog {
   constructor() {
     this.editForm = this.fb.group({
       name: [this.data.scenario.name, [Validators.required, Validators.minLength(2)]],
-      description: [this.data.scenario.description, [Validators.required, Validators.minLength(10)]],
+      description: [
+        this.data.scenario.description,
+        [Validators.required, Validators.minLength(10)],
+      ],
       overview: [this.data.scenario.overview, [Validators.required, Validators.minLength(10)]],
-      system_instructions: [this.data.scenario.system_instructions, [Validators.required, Validators.minLength(10)]],
-      initial_prompt: [this.data.scenario.initial_prompt, [Validators.required, Validators.minLength(5)]],
-      teaching_objectives: [this.data.scenario.teaching_objectives || '', [Validators.required, Validators.minLength(5)]],
+      system_instructions: [
+        this.data.scenario.system_instructions,
+        [Validators.required, Validators.minLength(10)],
+      ],
+      initial_prompt: [
+        this.data.scenario.initial_prompt,
+        [Validators.required, Validators.minLength(5)],
+      ],
+      teaching_objectives: [
+        this.data.scenario.teaching_objectives || '',
+        [Validators.required, Validators.minLength(5)],
+      ],
     });
   }
 
@@ -63,4 +75,3 @@ export class EditScenarioDialog {
     }
   }
 }
-

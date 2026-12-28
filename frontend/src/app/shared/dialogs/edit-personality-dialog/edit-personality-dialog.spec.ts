@@ -10,7 +10,9 @@ describe('EditPersonalityDialog', () => {
 
   const mockData: EditPersonalityDialogData = {
     personality: {
-      id: 1, name: 'Curious', personality_description: 'Always asking questions',
+      id: 1,
+      name: 'Curious',
+      personality_description: 'Always asking questions',
     },
   };
 

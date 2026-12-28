@@ -33,7 +33,9 @@ describe('UserPersonalities', () => {
 
   function flushInit() {
     fixture.detectChanges();
-    httpTesting.expectOne(`${environment.baseUrl}/api/v1/user-content/agent-personalities`).flush([]);
+    httpTesting
+      .expectOne(`${environment.baseUrl}/api/v1/user-content/agent-personalities`)
+      .flush([]);
   }
 
   it('should create', () => {
@@ -44,7 +46,9 @@ describe('UserPersonalities', () => {
   it('should load personalities on init', () => {
     const mockData = [{ id: 1, name: 'Curious', personality_description: 'desc' }];
     fixture.detectChanges();
-    httpTesting.expectOne(`${environment.baseUrl}/api/v1/user-content/agent-personalities`).flush(mockData);
+    httpTesting
+      .expectOne(`${environment.baseUrl}/api/v1/user-content/agent-personalities`)
+      .flush(mockData);
     expect(component.personalities().length).toBe(1);
     expect(component.isLoading()).toBeFalse();
   });

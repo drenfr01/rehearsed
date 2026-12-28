@@ -83,24 +83,24 @@ describe('OneOnOneFeedbackDialog', () => {
   describe('template', () => {
     it('should render the Download Session button', () => {
       const buttons = fixture.nativeElement.querySelectorAll('button.action-button');
-      const downloadButton = Array.from(buttons).find(
-        (btn: any) => btn.textContent?.includes('Download Session'),
+      const downloadButton = Array.from(buttons).find((btn: any) =>
+        btn.textContent?.includes('Download Session'),
       );
       expect(downloadButton).toBeTruthy();
     });
 
     it('should render the New Session button', () => {
       const buttons = fixture.nativeElement.querySelectorAll('button.action-button');
-      const newSessionButton = Array.from(buttons).find(
-        (btn: any) => btn.textContent?.includes('New Session'),
+      const newSessionButton = Array.from(buttons).find((btn: any) =>
+        btn.textContent?.includes('New Session'),
       );
       expect(newSessionButton).toBeTruthy();
     });
 
     it('should render the Return to Home Page button', () => {
       const buttons = fixture.nativeElement.querySelectorAll('button.action-button');
-      const homeButton = Array.from(buttons).find(
-        (btn: any) => btn.textContent?.includes('Return to Home Page'),
+      const homeButton = Array.from(buttons).find((btn: any) =>
+        btn.textContent?.includes('Return to Home Page'),
       );
       expect(homeButton).toBeTruthy();
     });

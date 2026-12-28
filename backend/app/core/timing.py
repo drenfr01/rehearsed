@@ -7,48 +7,47 @@ for identifying performance bottlenecks.
 import threading
 import time
 from contextlib import asynccontextmanager, contextmanager
-from typing import Dict, Optional
 
 from app.core.logging import logger
 
 
 class TimingContext:
     """Collects timing measurements for a request or operation.
-    
+
     Usage:
         timing = TimingContext(request_id="abc123")
-        
+
         with timing.measure("operation_name"):
             # code to measure
-            
+
         timing.log_summary()
     """
-    
+
     def __init__(self, request_id: str, prefix: str = ""):
         """Initialize timing context.
-        
+
         Args:
             request_id: Unique identifier for correlating measurements.
             prefix: Optional prefix for operation names.
         """
         self.request_id = request_id
         self.prefix = prefix
-        self.timings: Dict[str, float] = {}
+        self.timings: dict[str, float] = {}
         self._start_time = time.perf_counter()
-    
+
     def _get_operation_name(self, operation: str) -> str:
         """Get full operation name with optional prefix."""
         if self.prefix:
             return f"{self.prefix}.{operation}"
         return operation
-    
+
     @contextmanager
     def measure(self, operation: str):
         """Context manager to measure operation duration.
-        
+
         Args:
             operation: Name of the operation being measured.
-            
+
         Yields:
             None
         """
@@ -65,14 +64,14 @@ class TimingContext:
                 operation=full_name,
                 duration_ms=round(duration * 1000, 2),
             )
-    
+
     @asynccontextmanager
     async def measure_async(self, operation: str):
         """Async context manager to measure operation duration.
-        
+
         Args:
             operation: Name of the operation being measured.
-            
+
         Yields:
             None
         """
@@ -89,10 +88,10 @@ class TimingContext:
                 operation=full_name,
                 duration_ms=round(duration * 1000, 2),
             )
-    
+
     def record(self, operation: str, duration: float):
         """Manually record a timing measurement.
-        
+
         Args:
             operation: Name of the operation.
             duration: Duration in seconds.
@@ -105,17 +104,15 @@ class TimingContext:
             operation=full_name,
             duration_ms=round(duration * 1000, 2),
         )
-    
+
     def log_summary(self):
         """Log summary of all collected timings."""
         total_elapsed = time.perf_counter() - self._start_time
         measured_total = sum(self.timings.values())
-        
+
         # Sort by duration descending for easier analysis
-        sorted_timings = dict(
-            sorted(self.timings.items(), key=lambda x: x[1], reverse=True)
-        )
-        
+        sorted_timings = dict(sorted(self.timings.items(), key=lambda x: x[1], reverse=True))
+
         logger.info(
             "timing_summary",
             request_id=self.request_id,
@@ -123,13 +120,13 @@ class TimingContext:
             measured_total_ms=round(measured_total * 1000, 2),
             breakdown_ms={k: round(v * 1000, 2) for k, v in sorted_timings.items()},
         )
-    
-    def get_duration(self, operation: str) -> Optional[float]:
+
+    def get_duration(self, operation: str) -> float | None:
         """Get the recorded duration for an operation.
-        
+
         Args:
             operation: Name of the operation.
-            
+
         Returns:
             Duration in seconds, or None if not recorded.
         """
@@ -143,12 +140,12 @@ class TimingContext:
 _timing_context_local = threading.local()
 
 
-def get_current_timing() -> Optional[TimingContext]:
+def get_current_timing() -> TimingContext | None:
     """Get the current timing context for this thread."""
     return getattr(_timing_context_local, "timing", None)
 
 
-def set_current_timing(timing: Optional[TimingContext]):
+def set_current_timing(timing: TimingContext | None):
     """Set the current timing context for this thread."""
     _timing_context_local.timing = timing
 
@@ -156,11 +153,11 @@ def set_current_timing(timing: Optional[TimingContext]):
 @contextmanager
 def timing_scope(request_id: str, prefix: str = ""):
     """Context manager to establish a timing scope.
-    
+
     Args:
         request_id: Unique identifier for correlating measurements.
         prefix: Optional prefix for operation names.
-        
+
     Yields:
         TimingContext: The timing context for this scope.
     """
@@ -176,12 +173,13 @@ def timing_scope(request_id: str, prefix: str = ""):
 
 def measure_operation(operation: str):
     """Decorator to measure function execution time.
-    
+
     Uses the current thread's timing context if available.
-    
+
     Args:
         operation: Name of the operation being measured.
     """
+
     def decorator(func):
         async def async_wrapper(*args, **kwargs):
             timing = get_current_timing()
@@ -190,7 +188,7 @@ def measure_operation(operation: str):
                     return await func(*args, **kwargs)
             else:
                 return await func(*args, **kwargs)
-        
+
         def sync_wrapper(*args, **kwargs):
             timing = get_current_timing()
             if timing:
@@ -198,10 +196,11 @@ def measure_operation(operation: str):
                     return func(*args, **kwargs)
             else:
                 return func(*args, **kwargs)
-        
+
         import asyncio
+
         if asyncio.iscoroutinefunction(func):
             return async_wrapper
         return sync_wrapper
-    
+
     return decorator

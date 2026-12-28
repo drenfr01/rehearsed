@@ -1,6 +1,5 @@
 """Unit tests for Gemini Live service."""
 
-import base64
 import struct
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -262,9 +261,7 @@ class TestGeminiLiveSession:
             system_instruction="Test",
         )
         session._context_manager = AsyncMock()
-        session._context_manager.__aexit__ = AsyncMock(
-            side_effect=Exception("Close error")
-        )
+        session._context_manager.__aexit__ = AsyncMock(side_effect=Exception("Close error"))
 
         await session.close()
 

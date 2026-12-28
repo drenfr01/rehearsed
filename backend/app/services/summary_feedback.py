@@ -3,9 +3,8 @@
 Used by both the langgraph classroom flow and one-on-one Gemini Live sessions.
 """
 
-from typing import Union
-
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
 from app.core.config import settings
 from app.core.llm import create_chat_llm
 from app.core.logging import logger
@@ -18,7 +17,7 @@ async def generate_summary_feedback(
     scenario_id: int,
     conversation_messages: list[dict],
     llm=None,
-) -> Union[SummaryFeedbackResponse, str]:
+) -> SummaryFeedbackResponse | str:
     """Generate summary feedback for a conversation.
 
     Args:
@@ -31,9 +30,7 @@ async def generate_summary_feedback(
     Returns:
         A SummaryFeedbackResponse on success, or a fallback string on failure.
     """
-    feedback = await database_service.feedback.get_feedback_by_type(
-        "summary", scenario_id
-    )
+    feedback = await database_service.feedback.get_feedback_by_type("summary", scenario_id)
 
     if feedback is None:
         logger.warning("summary_feedback_not_found", scenario_id=scenario_id)
@@ -60,15 +57,11 @@ async def generate_summary_feedback(
     if llm is None:
         model_name = settings.LLM_MODEL
         try:
-            resolved = await database_service.agent_llm_config.get_model_name_for_agent(
-                "summary_feedback"
-            )
+            resolved = await database_service.agent_llm_config.get_model_name_for_agent("summary_feedback")
             if resolved:
                 model_name = resolved
         except Exception as e:
-            logger.warning(
-                "summary_feedback_model_resolution_failed", error=str(e)
-            )
+            logger.warning("summary_feedback_model_resolution_failed", error=str(e))
         llm = create_chat_llm(model_name)
 
     response = await llm.with_structured_output(

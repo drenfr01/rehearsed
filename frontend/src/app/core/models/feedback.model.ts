@@ -45,4 +45,3 @@ export interface FeedbackUpdate {
   context?: string;
   output_format?: string;
 }
-

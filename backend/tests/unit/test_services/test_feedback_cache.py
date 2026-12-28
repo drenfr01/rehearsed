@@ -4,12 +4,11 @@ import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage
 
 from app.services.feedback_cache import (
     FeedbackCache,
     FeedbackEntry,
-    feedback_cache,
     generate_feedback_and_store,
 )
 
@@ -223,9 +222,7 @@ class TestGenerateFeedbackAndStore:
 
         mock_llm = MagicMock()
         mock_chain = AsyncMock()
-        mock_chain.ainvoke = AsyncMock(
-            return_value={"parsed": mock_parsed, "raw": ""}
-        )
+        mock_chain.ainvoke = AsyncMock(return_value={"parsed": mock_parsed, "raw": ""})
         mock_llm.with_structured_output.return_value = mock_chain
 
         with (
@@ -233,9 +230,7 @@ class TestGenerateFeedbackAndStore:
             patch("app.services.database.database_service") as mock_db,
         ):
             mock_cache.get.return_value = entry
-            mock_db.feedback.get_feedback_by_type = AsyncMock(
-                return_value=feedback_config
-            )
+            mock_db.feedback.get_feedback_by_type = AsyncMock(return_value=feedback_config)
 
             await generate_feedback_and_store("fb-1", mock_llm)
 
@@ -264,9 +259,7 @@ class TestGenerateFeedbackAndStore:
 
         mock_llm = MagicMock()
         mock_chain = AsyncMock()
-        mock_chain.ainvoke = AsyncMock(
-            return_value={"parsed": None, "raw": "bad output"}
-        )
+        mock_chain.ainvoke = AsyncMock(return_value={"parsed": None, "raw": "bad output"})
         mock_llm.with_structured_output.return_value = mock_chain
 
         with (
@@ -274,9 +267,7 @@ class TestGenerateFeedbackAndStore:
             patch("app.services.database.database_service") as mock_db,
         ):
             mock_cache.get.return_value = entry
-            mock_db.feedback.get_feedback_by_type = AsyncMock(
-                return_value=feedback_config
-            )
+            mock_db.feedback.get_feedback_by_type = AsyncMock(return_value=feedback_config)
 
             await generate_feedback_and_store("fb-1", mock_llm)
 
@@ -311,9 +302,7 @@ class TestGenerateFeedbackAndStore:
             patch("app.services.database.database_service") as mock_db,
         ):
             mock_cache.get.return_value = entry
-            mock_db.feedback.get_feedback_by_type = AsyncMock(
-                return_value=feedback_config
-            )
+            mock_db.feedback.get_feedback_by_type = AsyncMock(return_value=feedback_config)
 
             await generate_feedback_and_store("fb-1", mock_llm)
 
@@ -344,9 +333,7 @@ class TestGenerateFeedbackAndStore:
 
         mock_llm = MagicMock()
         mock_chain = AsyncMock()
-        mock_chain.ainvoke = AsyncMock(
-            return_value={"parsed": mock_parsed, "raw": ""}
-        )
+        mock_chain.ainvoke = AsyncMock(return_value={"parsed": mock_parsed, "raw": ""})
         mock_llm.with_structured_output.return_value = mock_chain
 
         with (
@@ -354,9 +341,7 @@ class TestGenerateFeedbackAndStore:
             patch("app.services.database.database_service") as mock_db,
         ):
             mock_cache.get.return_value = entry
-            mock_db.feedback.get_feedback_by_type = AsyncMock(
-                return_value=feedback_config
-            )
+            mock_db.feedback.get_feedback_by_type = AsyncMock(return_value=feedback_config)
 
             await generate_feedback_and_store("fb-1", mock_llm)
 

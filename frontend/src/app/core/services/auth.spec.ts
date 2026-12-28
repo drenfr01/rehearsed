@@ -21,11 +21,7 @@ describe('AuthService', () => {
   beforeEach(() => {
     localStorage.clear();
     TestBed.configureTestingModule({
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     service = TestBed.inject(AuthService);
     httpTesting = TestBed.inject(HttpTestingController);
@@ -183,11 +179,7 @@ describe('AuthService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
+        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
       });
       const freshService = TestBed.inject(AuthService);
 
@@ -202,11 +194,7 @@ describe('AuthService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
+        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
       });
       const freshService = TestBed.inject(AuthService);
 
@@ -221,11 +209,7 @@ describe('AuthService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
+        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
       });
       const freshService = TestBed.inject(AuthService);
 

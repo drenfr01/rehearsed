@@ -4,8 +4,6 @@ This module provides endpoints for users to manage their own local content.
 Users can create, update, delete their local content and copy global content to their local.
 """
 
-from typing import List
-
 from fastapi import (
     APIRouter,
     Depends,
@@ -140,7 +138,8 @@ async def get_current_user_from_session(
 
 # ========== AgentVoice Endpoints ==========
 
-@router.get("/agent-voices", response_model=List[AgentVoiceResponse], tags=["agents"])
+
+@router.get("/agent-voices", response_model=list[AgentVoiceResponse], tags=["agents"])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS.get("get_all_agent_voices", ["10 per minute"])[0])
 async def get_agent_voices(
     request: Request,
@@ -171,7 +170,8 @@ async def get_agent_voices(
 
 # ========== Scenario Endpoints ==========
 
-@router.get("/scenarios", response_model=List[ScenarioAdminResponse])
+
+@router.get("/scenarios", response_model=list[ScenarioAdminResponse])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS.get("get_all_scenarios", ["10 per minute"])[0])
 async def list_my_scenarios(
     request: Request,
@@ -370,7 +370,7 @@ async def copy_scenario_to_local(
     """
     try:
         new_scenario = await database_service.scenarios.copy_scenario_to_user(scenario_id, user.id, copy_agents=True)
-        
+
         logger.info("user_copied_scenario", user_id=user.id, original_id=scenario_id, new_id=new_scenario.id)
 
         return ScenarioAdminResponse(
@@ -391,7 +391,8 @@ async def copy_scenario_to_local(
 
 # ========== Agent Personality Endpoints ==========
 
-@router.get("/agent-personalities", response_model=List[AgentPersonalityResponse])
+
+@router.get("/agent-personalities", response_model=list[AgentPersonalityResponse])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS.get("get_all_agent_personalities", ["10 per minute"])[0])
 async def list_my_agent_personalities(
     request: Request,
@@ -494,7 +495,11 @@ async def update_agent_personality(
     """
     try:
         name = sanitize_string(personality_data.name) if personality_data.name else None
-        description = sanitize_string(personality_data.personality_description) if personality_data.personality_description else None
+        description = (
+            sanitize_string(personality_data.personality_description)
+            if personality_data.personality_description
+            else None
+        )
 
         updated_personality = await database_service.agents.update_user_agent_personality(
             personality_id=personality_id,
@@ -572,8 +577,10 @@ async def copy_agent_personality_to_local(
     """
     try:
         new_personality = await database_service.agents.copy_agent_personality_to_user(personality_id, user.id)
-        
-        logger.info("user_copied_agent_personality", user_id=user.id, original_id=personality_id, new_id=new_personality.id)
+
+        logger.info(
+            "user_copied_agent_personality", user_id=user.id, original_id=personality_id, new_id=new_personality.id
+        )
 
         return AgentPersonalityResponse(
             id=new_personality.id,
@@ -590,7 +597,8 @@ async def copy_agent_personality_to_local(
 
 # ========== Agent Endpoints ==========
 
-@router.get("/agents", response_model=List[AgentResponse])
+
+@router.get("/agents", response_model=list[AgentResponse])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS.get("get_all_agents", ["10 per minute"])[0])
 async def list_my_agents(
     request: Request,
@@ -852,7 +860,7 @@ async def delete_agent(
 
         if scenario_id:
             await langgraph_agent.invalidate_graph(scenario_id)
-        
+
         logger.info("user_deleted_agent", user_id=user.id, agent_id=agent_id)
         return DeleteAgentResponse(message="Agent deleted successfully")
     except HTTPException:
@@ -892,7 +900,7 @@ async def copy_agent_to_local(
             raise HTTPException(status_code=403, detail="You don't have access to the target scenario")
 
         new_agent = await database_service.agents.copy_agent_to_user(agent_id, user.id, target_scenario_id)
-        
+
         await langgraph_agent.invalidate_graph(target_scenario_id)
         logger.info("user_copied_agent", user_id=user.id, original_id=agent_id, new_id=new_agent.id)
 
@@ -919,7 +927,8 @@ async def copy_agent_to_local(
 
 # ========== Feedback Endpoints ==========
 
-@router.get("/feedback", response_model=List[FeedbackResponse])
+
+@router.get("/feedback", response_model=list[FeedbackResponse])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS.get("get_all_feedback", ["10 per minute"])[0])
 async def list_my_feedback(
     request: Request,
@@ -988,7 +997,9 @@ async def create_feedback(
             output_format=feedback_data.output_format or "",
         )
 
-        logger.info("user_created_feedback", user_id=user.id, feedback_id=feedback.id, scenario_id=feedback.scenario_id)
+        logger.info(
+            "user_created_feedback", user_id=user.id, feedback_id=feedback.id, scenario_id=feedback.scenario_id
+        )
 
         return FeedbackResponse(
             id=feedback.id,
@@ -1119,7 +1130,7 @@ async def copy_feedback_to_local(
     """
     try:
         new_feedback = await database_service.feedback.copy_feedback_to_user(feedback_id, user.id)
-        
+
         logger.info("user_copied_feedback", user_id=user.id, original_id=feedback_id, new_id=new_feedback.id)
 
         return FeedbackResponse(
@@ -1138,4 +1149,3 @@ async def copy_feedback_to_local(
     except Exception as e:
         logger.error("copy_feedback_failed", feedback_id=feedback_id, error=str(e), exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to copy feedback")
-

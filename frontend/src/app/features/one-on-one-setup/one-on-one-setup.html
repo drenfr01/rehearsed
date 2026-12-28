@@ -54,11 +54,7 @@
                 (click)="onAgentSelect(agent)"
               >
                 @if (getAvatarUrl(agent)) {
-                  <img
-                    [src]="getAvatarUrl(agent)"
-                    [alt]="agent.name"
-                    class="agent-avatar"
-                  />
+                  <img [src]="getAvatarUrl(agent)" [alt]="agent.name" class="agent-avatar" />
                 } @else {
                   <div class="agent-avatar-placeholder">
                     <mat-icon>person</mat-icon>

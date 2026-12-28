@@ -112,12 +112,14 @@ class TestSeedLlmData:
             carbon = LlmModel(name="gemini-4-carbon")
             session.add_all([old_pro, old_flash, carbon])
             session.flush()
-            session.add_all([
-                AgentLlmConfig(agent_type=AgentType.STUDENT_AGENT, llm_model_id=old_flash.id),
-                AgentLlmConfig(agent_type=AgentType.STUDENT_CHOICE_AGENT, llm_model_id=old_flash.id),
-                AgentLlmConfig(agent_type=AgentType.INLINE_FEEDBACK, llm_model_id=old_pro.id),
-                AgentLlmConfig(agent_type=AgentType.SUMMARY_FEEDBACK, llm_model_id=carbon.id),
-            ])
+            session.add_all(
+                [
+                    AgentLlmConfig(agent_type=AgentType.STUDENT_AGENT, llm_model_id=old_flash.id),
+                    AgentLlmConfig(agent_type=AgentType.STUDENT_CHOICE_AGENT, llm_model_id=old_flash.id),
+                    AgentLlmConfig(agent_type=AgentType.INLINE_FEEDBACK, llm_model_id=old_pro.id),
+                    AgentLlmConfig(agent_type=AgentType.SUMMARY_FEEDBACK, llm_model_id=carbon.id),
+                ]
+            )
             session.commit()
 
         with patch("app.seed_data.llm_seed_data.database_service") as mock_db:

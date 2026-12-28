@@ -191,35 +191,35 @@
   background: rgba(186, 104, 200, 0.15);
 }
 .student-light-purple .student-icon {
-  color: #BA68C8;
+  color: #ba68c8;
 }
 
 .student-dark-purple .student-avatar-placeholder {
   background: rgba(103, 58, 183, 0.15);
 }
 .student-dark-purple .student-icon {
-  color: #673AB7;
+  color: #673ab7;
 }
 
 .student-mustard .student-avatar-placeholder {
   background: rgba(205, 164, 52, 0.15);
 }
 .student-mustard .student-icon {
-  color: #CDA434;
+  color: #cda434;
 }
 
 .student-light-blue .student-avatar-placeholder {
   background: rgba(3, 169, 244, 0.15);
 }
 .student-light-blue .student-icon {
-  color: #03A9F4;
+  color: #03a9f4;
 }
 
 .student-coral .student-avatar-placeholder {
   background: rgba(255, 127, 80, 0.15);
 }
 .student-coral .student-icon {
-  color: #FF7F50;
+  color: #ff7f50;
 }
 
 /* Responsive */
@@ -227,13 +227,13 @@
   .students-grid {
     gap: 0.75rem;
   }
-  
+
   .student-avatar-img,
   .student-avatar-placeholder {
     width: 64px;
     height: 64px;
   }
-  
+
   .student-icon {
     font-size: 32px;
     width: 32px;
@@ -245,17 +245,16 @@
   .students-grid {
     gap: 0.5rem;
   }
-  
+
   .student-avatar-img,
   .student-avatar-placeholder {
     width: 56px;
     height: 56px;
   }
-  
+
   .student-icon {
     font-size: 28px;
     width: 28px;
     height: 28px;
   }
 }
-

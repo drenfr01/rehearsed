@@ -39,9 +39,7 @@ def seed_llm_data():
         active_model_ids = {models_by_name[name].id for name in LLM_MODEL_NAMES}
 
         # Ensure each agent type points to an active model (remapping obsolete models to defaults)
-        existing_configs = {
-            c.agent_type: c for c in session.exec(select(AgentLlmConfig)).all()
-        }
+        existing_configs = {c.agent_type: c for c in session.exec(select(AgentLlmConfig)).all()}
         for agent_type, default_model_name in DEFAULT_AGENT_LLM_MAP.items():
             default_model_id = models_by_name[default_model_name].id
             config = existing_configs.get(agent_type)

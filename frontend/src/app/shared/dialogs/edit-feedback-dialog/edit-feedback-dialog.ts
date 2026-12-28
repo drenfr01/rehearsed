@@ -43,9 +43,18 @@ export class EditFeedbackDialog {
     this.editForm = this.fb.group({
       feedback_type: [this.data.feedback.feedback_type, [Validators.required]],
       scenario_id: [this.data.feedback.scenario_id, [Validators.required]],
-      objective: [this.data.feedback.objective || '', [Validators.required, Validators.minLength(1)]],
-      instructions: [this.data.feedback.instructions || '', [Validators.required, Validators.minLength(1)]],
-      constraints: [this.data.feedback.constraints || '', [Validators.required, Validators.minLength(1)]],
+      objective: [
+        this.data.feedback.objective || '',
+        [Validators.required, Validators.minLength(1)],
+      ],
+      instructions: [
+        this.data.feedback.instructions || '',
+        [Validators.required, Validators.minLength(1)],
+      ],
+      constraints: [
+        this.data.feedback.constraints || '',
+        [Validators.required, Validators.minLength(1)],
+      ],
       context: [this.data.feedback.context || '', [Validators.required, Validators.minLength(1)]],
       output_format: [this.data.feedback.output_format || ''],
     });
@@ -66,4 +75,3 @@ export class EditFeedbackDialog {
     return type === 'inline' ? 'Inline Feedback' : 'Summary Feedback';
   }
 }
-

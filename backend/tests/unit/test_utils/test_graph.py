@@ -1,7 +1,5 @@
 """Unit tests for graph utilities."""
 
-from unittest.mock import MagicMock
-
 import pytest
 
 from app.schemas.chat import Message

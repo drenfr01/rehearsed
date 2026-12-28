@@ -112,7 +112,7 @@ export class AdminAppConfig implements OnInit {
         description: AGENT_LABELS[t].description,
         icon: AGENT_LABELS[t].icon,
         selectedModelId: configMap.get(t)?.llm_model_id ?? null,
-      }))
+      })),
     );
   }
 
@@ -123,11 +123,9 @@ export class AdminAppConfig implements OnInit {
       .subscribe({
         next: (updated) => {
           row.selectedModelId = updated.llm_model_id;
-          this.snackBar.open(
-            `${row.label} model updated to ${updated.llm_model_name}`,
-            'Close',
-            { duration: 3000 }
-          );
+          this.snackBar.open(`${row.label} model updated to ${updated.llm_model_name}`, 'Close', {
+            duration: 3000,
+          });
           this.savingAgentType.set(null);
         },
         error: (error) => {

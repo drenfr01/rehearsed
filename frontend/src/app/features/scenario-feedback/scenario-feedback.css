@@ -66,7 +66,9 @@ mat-card-content {
   border-radius: 12px;
   background-color: white;
   border: 1px solid var(--mat-sys-outline-variant);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
   margin-bottom: 1.5rem;
 }
 
@@ -87,9 +89,7 @@ mat-card-content {
   padding: 0.5rem 0 0.75rem 0;
   border-bottom: 2px solid var(--mat-sys-outline-variant);
   color: var(--mat-sys-primary);
-  background: linear-gradient(135deg, 
-    var(--mat-sys-primary) 0%, 
-    var(--mat-sys-tertiary) 100%);
+  background: linear-gradient(135deg, var(--mat-sys-primary) 0%, var(--mat-sys-tertiary) 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -130,7 +130,8 @@ mat-card-content {
 }
 
 @keyframes float {
-  0%, 100% {
+  0%,
+  100% {
     transform: translateY(0);
   }
   50% {
@@ -288,15 +289,15 @@ mat-card-content {
   .scenario-feedback-card {
     border-radius: 12px !important;
   }
-  
+
   mat-card-header {
     padding: 1.5rem 1.5rem 0.75rem;
   }
-  
+
   mat-card-title {
     font-size: 1.5rem;
   }
-  
+
   mat-card-content {
     padding: 0.75rem 1.5rem 1.5rem;
   }
@@ -317,4 +318,3 @@ mat-card-content {
     font-size: 1.25rem;
   }
 }
-

@@ -8,7 +8,6 @@ voice conversations with AI agents.
 import asyncio
 import base64
 import json
-from typing import Union
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from langfuse import get_client, observe, propagate_attributes
@@ -16,10 +15,10 @@ from pydantic import BaseModel, Field
 
 from app.api.v1.auth import get_current_session
 from app.api.v1.deps import get_database_service
+from app.core.config import settings
 from app.core.logging import logger
 from app.schemas.graph import SummaryFeedbackResponse
 from app.services.database.base import DatabaseService
-from app.core.config import settings
 from app.services.gemini_live import (
     GeminiLiveSession,
     build_one_on_one_system_prompt,
@@ -33,19 +32,22 @@ router = APIRouter()
 
 class TranscriptMessage(BaseModel):
     """Message model for Gemini Live conversation transcript."""
+
     role: str = Field(..., description="'user' or 'agent'")
     text: str
 
 
 class SummaryFeedbackRequest(BaseModel):
     """Request model for summary feedback endpoint."""
+
     scenario_id: int
     transcript: list[TranscriptMessage]
 
 
 class SummaryFeedbackApiResponse(BaseModel):
     """Response model for summary feedback endpoint."""
-    summary_feedback: Union[SummaryFeedbackResponse, str]
+
+    summary_feedback: SummaryFeedbackResponse | str
 
 
 @router.post("/summary-feedback", response_model=SummaryFeedbackApiResponse)
@@ -60,9 +62,7 @@ async def get_summary_feedback(
     return SummaryFeedbackApiResponse(summary_feedback=result)
 
 
-async def _authenticate_websocket(
-    websocket: WebSocket, db: DatabaseService
-) -> tuple[str, int] | None:
+async def _authenticate_websocket(websocket: WebSocket, db: DatabaseService) -> tuple[str, int] | None:
     """Validate session token from WebSocket query params.
 
     Returns (session_id, user_id) on success, or None on failure.
@@ -124,18 +124,14 @@ async def _handle_gemini_session(
                     agent_id = msg.get("agent_id")
 
                     if not scenario_id or not agent_id:
-                        await websocket.send_json(
-                            {"type": "error", "message": "scenario_id and agent_id required"}
-                        )
+                        await websocket.send_json({"type": "error", "message": "scenario_id and agent_id required"})
                         continue
 
                     scenario = await db.scenarios.get_scenario(scenario_id)
                     agent = await db.agents.get_agent(agent_id)
 
                     if not scenario or not agent:
-                        await websocket.send_json(
-                            {"type": "error", "message": "Scenario or agent not found"}
-                        )
+                        await websocket.send_json({"type": "error", "message": "Scenario or agent not found"})
                         continue
 
                     langfuse.update_current_trace(
@@ -227,10 +223,12 @@ async def _handle_gemini_session(
                     if not initial_prompt:
                         initial_prompt = "Hi, I'm the teacher. Please introduce yourself briefly."
 
-                    await websocket.send_json({
-                        "type": "setup_complete",
-                        "initial_prompt": initial_prompt,
-                    })
+                    await websocket.send_json(
+                        {
+                            "type": "setup_complete",
+                            "initial_prompt": initial_prompt,
+                        }
+                    )
 
                     await gemini_session.send_text(initial_prompt)
 

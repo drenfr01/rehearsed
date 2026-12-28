@@ -24,12 +24,14 @@ if TYPE_CHECKING:
 
 class FeedbackType(str, Enum):
     """Enumeration of feedback types."""
+
     INLINE = "inline"
     SUMMARY = "summary"
 
 
 class Feedback(BaseModel, table=True):
     """Database model for feedback configurations."""
+
     id: int = Field(default=None, primary_key=True, unique=True)
 
     feedback_type: FeedbackType = Field(..., description="Whether the feedback is inline or summary feedback")
@@ -45,8 +47,10 @@ class Feedback(BaseModel, table=True):
     context: str = Field(..., description="The context for the feedback")
     output_format: str = Field(default="", description="The output format for the feedback")
 
-    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC), description="The timestamp of when the feedback was created")
-    
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC), description="The timestamp of when the feedback was created"
+    )
+
     # Owner ID: NULL means global (admin-created), user_id means user-local
-    owner_id: Optional[int] = Field(default=None, foreign_key="user.id", index=True)
+    owner_id: int | None = Field(default=None, foreign_key="user.id", index=True)
     owner: Optional["User"] = Relationship()

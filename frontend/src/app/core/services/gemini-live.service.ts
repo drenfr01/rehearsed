@@ -54,11 +54,13 @@ export class GeminiLiveService {
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
-        this.ws!.send(JSON.stringify({
-          type: 'setup',
-          scenario_id: scenarioId,
-          agent_id: agentId,
-        }));
+        this.ws!.send(
+          JSON.stringify({
+            type: 'setup',
+            scenario_id: scenarioId,
+            agent_id: agentId,
+          }),
+        );
       };
 
       this.ws.onmessage = (event) => {
@@ -122,10 +124,7 @@ export class GeminiLiveService {
     const entries = this.transcript();
     const last = entries[entries.length - 1];
     if (last && last.role === 'user') {
-      this.transcript.set([
-        ...entries.slice(0, -1),
-        { ...last, text },
-      ]);
+      this.transcript.set([...entries.slice(0, -1), { ...last, text }]);
     } else {
       this.appendTranscript('user', text);
     }
@@ -138,20 +137,14 @@ export class GeminiLiveService {
     const entries = this.transcript();
     const last = entries[entries.length - 1];
     if (last && last.role === 'agent') {
-      this.transcript.set([
-        ...entries.slice(0, -1),
-        { ...last, text },
-      ]);
+      this.transcript.set([...entries.slice(0, -1), { ...last, text }]);
     } else {
       this.appendTranscript('agent', text);
     }
   }
 
   private appendTranscript(role: 'user' | 'agent', text: string) {
-    this.transcript.set([
-      ...this.transcript(),
-      { role, text, timestamp: new Date() },
-    ]);
+    this.transcript.set([...this.transcript(), { role, text, timestamp: new Date() }]);
   }
 
   async startRecording(): Promise<void> {
@@ -168,13 +161,13 @@ export class GeminiLiveService {
 
       this.audioContext = new AudioContext({ sampleRate: this.NATIVE_SAMPLE_RATE });
       const nativeSampleRate = this.audioContext.sampleRate;
-      console.log(`[GeminiLive] AudioContext sample rate: ${nativeSampleRate}, target: ${this.SAMPLE_RATE_INPUT}`);
+      console.log(
+        `[GeminiLive] AudioContext sample rate: ${nativeSampleRate}, target: ${this.SAMPLE_RATE_INPUT}`,
+      );
 
       this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
 
-      await this.audioContext.audioWorklet.addModule(
-        this.createAudioWorkletUrl()
-      );
+      await this.audioContext.audioWorklet.addModule(this.createAudioWorkletUrl());
 
       this.audioWorkletNode = new AudioWorkletNode(this.audioContext, 'pcm-processor', {
         processorOptions: {
@@ -216,7 +209,7 @@ export class GeminiLiveService {
       this.audioContext = null;
     }
     if (this.mediaStream) {
-      this.mediaStream.getTracks().forEach(t => t.stop());
+      this.mediaStream.getTracks().forEach((t) => t.stop());
       this.mediaStream = null;
     }
     this.isRecording.set(false);
@@ -251,8 +244,8 @@ export class GeminiLiveService {
   async generateSummaryFeedback(scenarioId: number): Promise<SummaryFeedbackResponse | string> {
     const token = localStorage.getItem('token');
     const transcriptMessages = this.transcript()
-      .filter(e => e.text.trim())
-      .map(e => ({ role: e.role, text: e.text }));
+      .filter((e) => e.text.trim())
+      .map((e) => ({ role: e.role, text: e.text }));
 
     const res = await fetch(`${environment.baseUrl}/api/v1/gemini-live/summary-feedback`, {
       method: 'POST',
@@ -275,7 +268,7 @@ export class GeminiLiveService {
   }
 
   private enqueueAudioPlayback(base64Pcm: string) {
-    const bytes = Uint8Array.from(atob(base64Pcm), c => c.charCodeAt(0));
+    const bytes = Uint8Array.from(atob(base64Pcm), (c) => c.charCodeAt(0));
     const int16 = new Int16Array(bytes.buffer);
     const float32 = new Float32Array(int16.length);
     for (let i = 0; i < int16.length; i++) {

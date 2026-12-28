@@ -1,13 +1,10 @@
 """Integration tests for chatbot API endpoints."""
 
 import base64
-import json
 from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
-
-from app.schemas.chat import ChatResponse, Message
 
 
 @pytest.mark.integration
@@ -26,15 +23,14 @@ class TestChat:
         """Test successful chat request."""
         # Set the current scenario
         from app.services.database import database_service
+
         database_service.scenarios.set_scenario(test_scenario.id)
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
             headers=authenticated_headers,
             json={
-                "messages": [
-                    {"role": "user", "content": "Hello, this is a test message"}
-                ],
+                "messages": [{"role": "user", "content": "Hello, this is a test message"}],
                 "is_resumption": False,
             },
         )
@@ -56,6 +52,7 @@ class TestChat:
         """Test chat request with audio transcription."""
         # Set the current scenario
         from app.services.database import database_service
+
         database_service.scenarios.set_scenario(test_scenario.id)
 
         # Create fake audio bytes and encode to base64
@@ -63,9 +60,7 @@ class TestChat:
         audio_base64 = base64.b64encode(fake_audio).decode("utf-8")
 
         # Mock the transcribe_audio to return transcribed text
-        mock_speech_to_text_service.transcribe_audio = AsyncMock(
-            return_value="transcribed text from audio"
-        )
+        mock_speech_to_text_service.transcribe_audio = AsyncMock(return_value="transcribed text from audio")
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -92,6 +87,7 @@ class TestChat:
         """Test chat resumption request."""
         # Set the current scenario
         from app.services.database import database_service
+
         database_service.scenarios.set_scenario(test_scenario.id)
 
         response = await async_client.post(
@@ -120,6 +116,7 @@ class TestChat:
         """Test chat request with invalid audio encoding."""
         # Set the current scenario
         from app.services.database import database_service
+
         database_service.scenarios.set_scenario(test_scenario.id)
 
         response = await async_client.post(
@@ -146,6 +143,7 @@ class TestChat:
         """Test chat request with audio that returns empty transcription."""
         # Set the current scenario
         from app.services.database import database_service
+
         database_service.scenarios.set_scenario(test_scenario.id)
 
         # Create fake audio bytes and encode to base64
@@ -153,9 +151,7 @@ class TestChat:
         audio_base64 = base64.b64encode(fake_audio).decode("utf-8")
 
         # Mock the transcribe_audio to return None (empty transcription)
-        mock_speech_to_text_service.transcribe_audio = AsyncMock(
-            return_value=None
-        )
+        mock_speech_to_text_service.transcribe_audio = AsyncMock(return_value=None)
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -179,6 +175,7 @@ class TestChat:
         """Test chat request without authentication."""
         # Set the current scenario
         from app.services.database import database_service
+
         database_service.scenarios.set_scenario(test_scenario.id)
 
         response = await async_client.post(
@@ -207,6 +204,7 @@ class TestChatStream:
         """Test successful streaming chat request."""
         # Set the current scenario
         from app.services.database import database_service
+
         database_service.scenarios.set_scenario(test_scenario.id)
 
         response = await async_client.post(
@@ -237,6 +235,7 @@ class TestChatStream:
         """Test streaming chat request without authentication."""
         # Set the current scenario
         from app.services.database import database_service
+
         database_service.scenarios.set_scenario(test_scenario.id)
 
         response = await async_client.post(
@@ -264,8 +263,9 @@ class TestGetMessages:
         """Test successful get messages request."""
         # Set the current scenario
         from app.services.database import database_service
+
         database_service.scenarios.set_scenario(test_scenario.id)
-        
+
         response = await async_client.get(
             "/api/v1/chatbot/messages",
             headers=authenticated_headers,

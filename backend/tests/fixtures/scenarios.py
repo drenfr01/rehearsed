@@ -1,7 +1,5 @@
 """Scenario fixture factories for testing."""
 
-from typing import Optional
-
 from sqlmodel import Session
 
 from app.models.scenario import Scenario
@@ -15,7 +13,7 @@ def create_test_scenario(
     system_instructions: str = "Test system instructions",
     initial_prompt: str = "Test initial prompt",
     teaching_objectives: str = "Test teaching objectives",
-    owner_id: Optional[int] = None,
+    owner_id: int | None = None,
 ) -> Scenario:
     """Create a test scenario with specified attributes.
 

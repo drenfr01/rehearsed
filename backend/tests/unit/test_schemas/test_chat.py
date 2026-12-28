@@ -70,9 +70,7 @@ class TestChatRequest:
     """Test ChatRequest schema."""
 
     def test_basic_request(self):
-        req = ChatRequest(
-            messages=[Message(role="user", content="Hello")]
-        )
+        req = ChatRequest(messages=[Message(role="user", content="Hello")])
         assert len(req.messages) == 1
         assert req.is_resumption is False
         assert req.resumption_text == ""
@@ -128,9 +126,7 @@ class TestChatResponse:
         assert resp.interrupt == []
 
     def test_with_messages(self):
-        resp = ChatResponse(
-            messages=[Message(role="assistant", content="Hello!")]
-        )
+        resp = ChatResponse(messages=[Message(role="assistant", content="Hello!")])
         assert len(resp.messages) == 1
         assert resp.messages[0].content == "Hello!"
 

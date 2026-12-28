@@ -1,7 +1,6 @@
 """User fixture factories for testing."""
 
 import uuid
-from typing import Optional
 
 from sqlmodel import Session
 
@@ -16,7 +15,7 @@ def unique_email(prefix: str = "test") -> str:
 
 def create_test_user(
     session: Session,
-    email: Optional[str] = None,
+    email: str | None = None,
     password: str = "testpassword123",
     is_approved: bool = True,
     is_admin: bool = False,

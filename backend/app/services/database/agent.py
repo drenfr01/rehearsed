@@ -1,7 +1,5 @@
 """Agent database repository."""
 
-from typing import List, Optional
-
 from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlalchemy.engine import Engine
@@ -14,23 +12,23 @@ from app.models.agent import Agent, AgentPersonality, AgentVoice
 
 class AgentRepository:
     """Repository for Agent, AgentVoice, and AgentPersonality model database operations."""
-    
+
     def __init__(self, engine: Engine):
         """Initialize agent repository with database engine.
-        
+
         Args:
             engine: The SQLModel Engine instance
         """
         self._engine = engine
-    
+
     @property
     def engine(self) -> Engine:
         """Get the database engine."""
         return self._engine
-    
+
     # ========== AgentVoice Methods ==========
 
-    async def get_all_agent_voices(self) -> List[AgentVoice]:
+    async def get_all_agent_voices(self) -> list[AgentVoice]:
         """Get all agent voices in the system.
 
         Returns:
@@ -41,7 +39,7 @@ class AgentRepository:
             voices = session.exec(statement).all()
             return voices
 
-    async def get_agent_voice_by_name(self, voice_name: str) -> Optional[AgentVoice]:
+    async def get_agent_voice_by_name(self, voice_name: str) -> AgentVoice | None:
         """Get an agent voice by name.
 
         Args:
@@ -56,14 +54,14 @@ class AgentRepository:
             return voice
 
     # ========== Agent Methods ==========
-    
+
     async def create_agent(
         self,
         agent_id: str,
         name: str,
         scenario_id: int,
         agent_personality_id: int,
-        voice_id: Optional[int] = None,
+        voice_id: int | None = None,
         display_text_color: str = "",
         avatar_gcs_uri: str = "",
         objective: str = "",
@@ -111,7 +109,7 @@ class AgentRepository:
             logger.info("agent_created", agent_id=agent_id, name=name)
             return agent
 
-    async def get_agent(self, agent_id: str) -> Optional[Agent]:
+    async def get_agent(self, agent_id: str) -> Agent | None:
         """Get an agent by ID.
 
         Args:
@@ -121,28 +119,30 @@ class AgentRepository:
             Optional[Agent]: The agent if found, None otherwise
         """
         with Session(self.engine) as session:
-            statement = select(Agent).where(Agent.id == agent_id).options(
-                selectinload(Agent.agent_personality),
-                selectinload(Agent.voice)
+            statement = (
+                select(Agent)
+                .where(Agent.id == agent_id)
+                .options(selectinload(Agent.agent_personality), selectinload(Agent.voice))
             )
             agent = session.exec(statement).first()
             return agent
 
-    async def get_all_agents(self) -> List[Agent]:
+    async def get_all_agents(self) -> list[Agent]:
         """Get all agents in the system.
 
         Returns:
             List[Agent]: List of all agents
         """
         with Session(self.engine) as session:
-            statement = select(Agent).options(
-                selectinload(Agent.agent_personality),
-                selectinload(Agent.voice)
-            ).order_by(Agent.created_at)
+            statement = (
+                select(Agent)
+                .options(selectinload(Agent.agent_personality), selectinload(Agent.voice))
+                .order_by(Agent.created_at)
+            )
             agents = session.exec(statement).all()
             return agents
 
-    async def get_agents_by_scenario(self, scenario_id: int) -> List[Agent]:
+    async def get_agents_by_scenario(self, scenario_id: int) -> list[Agent]:
         """Get all agents for a specific scenario.
 
         Args:
@@ -152,26 +152,28 @@ class AgentRepository:
             List[Agent]: List of agents for the scenario
         """
         with Session(self.engine) as session:
-            statement = select(Agent).where(Agent.scenario_id == scenario_id).options(
-                selectinload(Agent.agent_personality),
-                selectinload(Agent.voice)
-            ).order_by(Agent.created_at)
+            statement = (
+                select(Agent)
+                .where(Agent.scenario_id == scenario_id)
+                .options(selectinload(Agent.agent_personality), selectinload(Agent.voice))
+                .order_by(Agent.created_at)
+            )
             agents = session.exec(statement).all()
             return agents
 
     async def update_agent(
         self,
         agent_id: str,
-        name: Optional[str] = None,
-        voice_id: Optional[int] = None,
-        display_text_color: Optional[str] = None,
-        avatar_gcs_uri: Optional[str] = None,
-        objective: Optional[str] = None,
-        instructions: Optional[str] = None,
-        constraints: Optional[str] = None,
-        context: Optional[str] = None,
-        scenario_id: Optional[int] = None,
-        agent_personality_id: Optional[int] = None,
+        name: str | None = None,
+        voice_id: int | None = None,
+        display_text_color: str | None = None,
+        avatar_gcs_uri: str | None = None,
+        objective: str | None = None,
+        instructions: str | None = None,
+        constraints: str | None = None,
+        context: str | None = None,
+        scenario_id: int | None = None,
+        agent_personality_id: int | None = None,
         clear_voice: bool = False,
     ) -> Agent:
         """Update an agent's attributes.
@@ -251,7 +253,7 @@ class AgentRepository:
             logger.info("agent_deleted", agent_id=agent_id)
             return True
 
-    async def get_agents_for_user(self, user_id: int) -> List[Agent]:
+    async def get_agents_for_user(self, user_id: int) -> list[Agent]:
         """Get all agents available to a user (global + user's local).
 
         Args:
@@ -261,16 +263,16 @@ class AgentRepository:
             List[Agent]: List of global agents and user's local agents
         """
         with Session(self.engine) as session:
-            statement = select(Agent).where(
-                or_(Agent.owner_id.is_(None), Agent.owner_id == user_id)
-            ).options(
-                selectinload(Agent.agent_personality),
-                selectinload(Agent.voice)
-            ).order_by(Agent.created_at)
+            statement = (
+                select(Agent)
+                .where(or_(Agent.owner_id.is_(None), Agent.owner_id == user_id))
+                .options(selectinload(Agent.agent_personality), selectinload(Agent.voice))
+                .order_by(Agent.created_at)
+            )
             agents = session.exec(statement).all()
             return list(agents)
 
-    async def get_user_local_agents(self, user_id: int) -> List[Agent]:
+    async def get_user_local_agents(self, user_id: int) -> list[Agent]:
         """Get only user's local agents (not global).
 
         Args:
@@ -280,12 +282,12 @@ class AgentRepository:
             List[Agent]: List of user's local agents only
         """
         with Session(self.engine) as session:
-            statement = select(Agent).where(
-                Agent.owner_id == user_id
-            ).options(
-                selectinload(Agent.agent_personality),
-                selectinload(Agent.voice)
-            ).order_by(Agent.created_at)
+            statement = (
+                select(Agent)
+                .where(Agent.owner_id == user_id)
+                .options(selectinload(Agent.agent_personality), selectinload(Agent.voice))
+                .order_by(Agent.created_at)
+            )
             agents = session.exec(statement).all()
             return list(agents)
 
@@ -309,6 +311,7 @@ class AgentRepository:
                 raise HTTPException(status_code=404, detail="Agent not found")
 
             import uuid
+
             new_agent = Agent(
                 id=str(uuid.uuid4()),
                 name=f"{original.name} (Copy)",
@@ -326,10 +329,7 @@ class AgentRepository:
             session.commit()
             session.refresh(new_agent)
 
-            logger.info("agent_copied_to_user", 
-                       original_id=agent_id, 
-                       new_id=new_agent.id, 
-                       user_id=user_id)
+            logger.info("agent_copied_to_user", original_id=agent_id, new_id=new_agent.id, user_id=user_id)
             return new_agent
 
     async def create_user_agent(
@@ -339,7 +339,7 @@ class AgentRepository:
         name: str,
         scenario_id: int,
         agent_personality_id: int,
-        voice_id: Optional[int] = None,
+        voice_id: int | None = None,
         display_text_color: str = "",
         avatar_gcs_uri: str = "",
         objective: str = "",
@@ -391,16 +391,16 @@ class AgentRepository:
         self,
         agent_id: str,
         user_id: int,
-        name: Optional[str] = None,
-        voice_id: Optional[int] = None,
-        display_text_color: Optional[str] = None,
-        avatar_gcs_uri: Optional[str] = None,
-        objective: Optional[str] = None,
-        instructions: Optional[str] = None,
-        constraints: Optional[str] = None,
-        context: Optional[str] = None,
-        scenario_id: Optional[int] = None,
-        agent_personality_id: Optional[int] = None,
+        name: str | None = None,
+        voice_id: int | None = None,
+        display_text_color: str | None = None,
+        avatar_gcs_uri: str | None = None,
+        objective: str | None = None,
+        instructions: str | None = None,
+        constraints: str | None = None,
+        context: str | None = None,
+        scenario_id: int | None = None,
+        agent_personality_id: int | None = None,
         clear_voice: bool = False,
     ) -> Agent:
         """Update a user's local agent (with ownership check).
@@ -459,9 +459,10 @@ class AgentRepository:
             session.add(agent)
             session.commit()
             # Re-query with eager loading to avoid lazy load issues after session closes
-            statement = select(Agent).where(Agent.id == agent_id).options(
-                selectinload(Agent.voice),
-                selectinload(Agent.agent_personality)
+            statement = (
+                select(Agent)
+                .where(Agent.id == agent_id)
+                .options(selectinload(Agent.voice), selectinload(Agent.agent_personality))
             )
             updated_agent = session.exec(statement).first()
             logger.info("user_agent_updated", agent_id=agent_id, user_id=user_id)
@@ -519,7 +520,7 @@ class AgentRepository:
             logger.info("agent_personality_created", personality_id=agent_personality.id, name=name)
             return agent_personality
 
-    async def get_agent_personality(self, personality_id: int) -> Optional[AgentPersonality]:
+    async def get_agent_personality(self, personality_id: int) -> AgentPersonality | None:
         """Get an agent personality by ID.
 
         Args:
@@ -532,7 +533,7 @@ class AgentRepository:
             agent_personality = session.get(AgentPersonality, personality_id)
             return agent_personality
 
-    async def get_all_agent_personalities(self) -> List[AgentPersonality]:
+    async def get_all_agent_personalities(self) -> list[AgentPersonality]:
         """Get all agent personalities in the system.
 
         Returns:
@@ -546,8 +547,8 @@ class AgentRepository:
     async def update_agent_personality(
         self,
         personality_id: int,
-        name: Optional[str] = None,
-        personality_description: Optional[str] = None,
+        name: str | None = None,
+        personality_description: str | None = None,
     ) -> AgentPersonality:
         """Update an agent personality's attributes.
 
@@ -597,7 +598,7 @@ class AgentRepository:
             logger.info("agent_personality_deleted", personality_id=personality_id)
             return True
 
-    async def get_agent_personalities_for_user(self, user_id: int) -> List[AgentPersonality]:
+    async def get_agent_personalities_for_user(self, user_id: int) -> list[AgentPersonality]:
         """Get all agent personalities available to a user (global + user's local).
 
         Args:
@@ -607,13 +608,15 @@ class AgentRepository:
             List[AgentPersonality]: List of global and user's local agent personalities
         """
         with Session(self.engine) as session:
-            statement = select(AgentPersonality).where(
-                or_(AgentPersonality.owner_id.is_(None), AgentPersonality.owner_id == user_id)
-            ).order_by(AgentPersonality.created_at)
+            statement = (
+                select(AgentPersonality)
+                .where(or_(AgentPersonality.owner_id.is_(None), AgentPersonality.owner_id == user_id))
+                .order_by(AgentPersonality.created_at)
+            )
             personalities = session.exec(statement).all()
             return list(personalities)
 
-    async def get_user_local_agent_personalities(self, user_id: int) -> List[AgentPersonality]:
+    async def get_user_local_agent_personalities(self, user_id: int) -> list[AgentPersonality]:
         """Get only user's local agent personalities (not global).
 
         Args:
@@ -623,9 +626,11 @@ class AgentRepository:
             List[AgentPersonality]: List of user's local agent personalities only
         """
         with Session(self.engine) as session:
-            statement = select(AgentPersonality).where(
-                AgentPersonality.owner_id == user_id
-            ).order_by(AgentPersonality.created_at)
+            statement = (
+                select(AgentPersonality)
+                .where(AgentPersonality.owner_id == user_id)
+                .order_by(AgentPersonality.created_at)
+            )
             personalities = session.exec(statement).all()
             return list(personalities)
 
@@ -656,10 +661,12 @@ class AgentRepository:
             session.commit()
             session.refresh(new_personality)
 
-            logger.info("agent_personality_copied_to_user", 
-                       original_id=personality_id, 
-                       new_id=new_personality.id, 
-                       user_id=user_id)
+            logger.info(
+                "agent_personality_copied_to_user",
+                original_id=personality_id,
+                new_id=new_personality.id,
+                user_id=user_id,
+            )
             return new_personality
 
     async def create_user_agent_personality(
@@ -694,8 +701,8 @@ class AgentRepository:
         self,
         personality_id: int,
         user_id: int,
-        name: Optional[str] = None,
-        personality_description: Optional[str] = None,
+        name: str | None = None,
+        personality_description: str | None = None,
     ) -> AgentPersonality:
         """Update a user's local agent personality (with ownership check).
 

@@ -14,14 +14,15 @@ import {
   HttpRequest,
   provideHttpClient,
   withInterceptors,
+  withXhr,
 } from '@angular/common/http';
 import { Observable, tap } from 'rxjs';
 import { AuthService } from './core/services/auth.service';
 
 export function bearerTokenInterceptor(
-  request: HttpRequest<any>,
+  request: HttpRequest<unknown>,
   next: HttpHandlerFn,
-): Observable<HttpEvent<any>> {
+): Observable<HttpEvent<unknown>> {
   const isSessionCreation =
     request.url.includes('/api/v1/auth/session') && request.method === 'POST';
   const token = isSessionCreation
@@ -37,9 +38,9 @@ export function bearerTokenInterceptor(
 }
 
 export function unauthorizedInterceptor(
-  request: HttpRequest<any>,
+  request: HttpRequest<unknown>,
   next: HttpHandlerFn,
-): Observable<HttpEvent<any>> {
+): Observable<HttpEvent<unknown>> {
   const authService = inject(AuthService);
   const isLoginRequest = request.url.includes('/api/v1/auth/login');
 
@@ -59,6 +60,9 @@ export const appConfig: ApplicationConfig = {
     provideBrowserGlobalErrorListeners(),
     provideZoneChangeDetection({ eventCoalescing: true }),
     provideRouter(routes),
-    provideHttpClient(withInterceptors([bearerTokenInterceptor, unauthorizedInterceptor])),
+    provideHttpClient(
+      withXhr(),
+      withInterceptors([bearerTokenInterceptor, unauthorizedInterceptor]),
+    ),
   ],
 };

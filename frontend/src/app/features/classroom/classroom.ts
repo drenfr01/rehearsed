@@ -3,10 +3,9 @@ import {
   DestroyRef,
   inject,
   signal,
-  ElementRef,
-  ViewChild,
   OnInit,
   NgZone,
+  ChangeDetectionStrategy,
 } from '@angular/core';
 import { Router } from '@angular/router';
 import { ChatGraphService } from '../../core/services/chat-graph.service';
@@ -25,7 +24,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ClassroomStatus } from './classroom-status/classroom-status';
-import { ScenarioFeedbackDialog } from '../../shared/dialogs/scenario-feedback-dialog/scenario-feedback-dialog';
+import { ScenarioFeedbackDialog } from './scenario-feedback-dialog/scenario-feedback-dialog';
 import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
 
 @Component({
@@ -43,6 +42,7 @@ import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
     ClassroomStatus,
   ],
   templateUrl: './classroom.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './classroom.css',
 })
 export class Classroom implements OnInit {

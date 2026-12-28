@@ -1,5 +1,12 @@
-import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  Component,
+  DestroyRef,
+  inject,
+  OnInit,
+  signal,
+  ChangeDetectionStrategy,
+} from '@angular/core';
+
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
@@ -28,7 +35,6 @@ import { forkJoin } from 'rxjs';
 @Component({
   selector: 'app-user-feedback',
   imports: [
-    CommonModule,
     RouterModule,
     ReactiveFormsModule,
     MatTableModule,
@@ -45,6 +51,7 @@ import { forkJoin } from 'rxjs';
     LoadingSpinner,
   ],
   templateUrl: './user-feedback.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './user-feedback.css',
 })
 export class UserFeedback implements OnInit {

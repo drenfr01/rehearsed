@@ -6,12 +6,13 @@ import {
   OnInit,
   OnDestroy,
   ElementRef,
-  ViewChild,
   effect,
+  ChangeDetectionStrategy,
+  viewChild,
 } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
-import { GeminiLiveService, TranscriptEntry } from '../../core/services/gemini-live.service';
+import { GeminiLiveService } from '../../core/services/gemini-live.service';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { SummaryFeedbackResponse } from '../../core/models/chat-graph.model';
 import { Agent } from '../../core/models/agent.model';
@@ -25,7 +26,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { CommonModule } from '@angular/common';
+
 import { FormsModule } from '@angular/forms';
 
 @Component({
@@ -38,14 +39,14 @@ import { FormsModule } from '@angular/forms';
     MatInputModule,
     MatTooltipModule,
     MatProgressSpinnerModule,
-    CommonModule,
     FormsModule,
   ],
   templateUrl: './one-on-one-conversation.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './one-on-one-conversation.css',
 })
 export class OneOnOneConversation implements OnInit, OnDestroy {
-  @ViewChild('transcriptContainer') transcriptContainer!: ElementRef;
+  readonly transcriptContainer = viewChild.required<ElementRef>('transcriptContainer');
 
   private route = inject(ActivatedRoute);
   private router = inject(Router);
@@ -183,7 +184,7 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
 
   private scrollToBottom() {
     setTimeout(() => {
-      const el = this.transcriptContainer?.nativeElement;
+      const el = this.transcriptContainer()?.nativeElement;
       if (el) el.scrollTop = el.scrollHeight;
     }, 50);
   }

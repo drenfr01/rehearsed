@@ -1,18 +1,19 @@
-import { Component, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
+
 import { MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { Router } from '@angular/router';
-import { ScenarioFeedback } from '../../../features/scenario-feedback/scenario-feedback';
+import { ScenarioFeedback } from '../../scenario-feedback/scenario-feedback';
 import { ChatGraphService } from '../../../core/services/chat-graph.service';
 import { SummaryFeedbackResponse } from '../../../core/models/chat-graph.model';
 import { downloadFeedbackAsPdf } from '../../../core/utils/pdf-download.util';
 
 @Component({
   selector: 'app-scenario-feedback-dialog',
-  imports: [CommonModule, MatDialogModule, MatButtonModule, MatIconModule, ScenarioFeedback],
+  imports: [MatDialogModule, MatButtonModule, MatIconModule, ScenarioFeedback],
   templateUrl: './scenario-feedback-dialog.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './scenario-feedback-dialog.css',
 })
 export class ScenarioFeedbackDialog {

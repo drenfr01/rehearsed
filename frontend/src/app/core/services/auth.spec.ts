@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { Router } from '@angular/router';
@@ -21,7 +21,7 @@ describe('AuthService', () => {
   beforeEach(() => {
     localStorage.clear();
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])],
     });
     service = TestBed.inject(AuthService);
     httpTesting = TestBed.inject(HttpTestingController);
@@ -227,7 +227,7 @@ describe('AuthService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+        providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])],
       });
       const freshService = TestBed.inject(AuthService);
 
@@ -242,7 +242,7 @@ describe('AuthService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+        providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])],
       });
       const freshService = TestBed.inject(AuthService);
 
@@ -257,7 +257,7 @@ describe('AuthService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+        providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])],
       });
       const freshService = TestBed.inject(AuthService);
 

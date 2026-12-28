@@ -1,4 +1,12 @@
-import { Component, DestroyRef, inject, signal, computed, OnInit } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  inject,
+  signal,
+  computed,
+  OnInit,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import { Router } from '@angular/router';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { Scenario } from '../../core/models/scenario.model';
@@ -9,7 +17,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSelectModule } from '@angular/material/select';
 import { MatFormFieldModule } from '@angular/material/form-field';
-import { CommonModule } from '@angular/common';
+
 import { FormsModule } from '@angular/forms';
 
 @Component({
@@ -20,10 +28,10 @@ import { FormsModule } from '@angular/forms';
     MatIconModule,
     MatSelectModule,
     MatFormFieldModule,
-    CommonModule,
     FormsModule,
   ],
   templateUrl: './one-on-one-setup.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './one-on-one-setup.css',
 })
 export class OneOnOneSetup implements OnInit {

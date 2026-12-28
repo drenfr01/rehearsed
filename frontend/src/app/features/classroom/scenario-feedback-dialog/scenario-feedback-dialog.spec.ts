@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter, Router } from '@angular/router';
 import { MatDialogRef } from '@angular/material/dialog';
@@ -21,7 +21,7 @@ describe('ScenarioFeedbackDialog', () => {
     await TestBed.configureTestingModule({
       imports: [ScenarioFeedbackDialog],
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         provideRouter([]),
         { provide: MatDialogRef, useValue: dialogRefSpy },
@@ -76,7 +76,7 @@ describe('ScenarioFeedbackDialog', () => {
       mockPdf.splitTextToSize.and.callFake((t: string) => [t]);
       spyOn(pdfDeps, 'createPdf').and.returnValue(Promise.resolve(mockPdf));
 
-      (component as any).feedbackData = 'Some feedback text';
+      (component as unknown as { feedbackData: string }).feedbackData = 'Some feedback text';
       await component.onDownloadSession();
       expect(mockPdf.save).toHaveBeenCalledWith('session-feedback.pdf');
     });
@@ -85,7 +85,7 @@ describe('ScenarioFeedbackDialog', () => {
   describe('template', () => {
     it('should render the Download Session button', () => {
       const buttons = fixture.nativeElement.querySelectorAll('button.action-button');
-      const downloadButton = Array.from(buttons).find((btn: any) =>
+      const downloadButton = Array.from(buttons as NodeListOf<Element>).find((btn) =>
         btn.textContent?.includes('Download Session'),
       );
       expect(downloadButton).toBeTruthy();
@@ -93,7 +93,7 @@ describe('ScenarioFeedbackDialog', () => {
 
     it('should render the New Session button', () => {
       const buttons = fixture.nativeElement.querySelectorAll('button.action-button');
-      const newSessionButton = Array.from(buttons).find((btn: any) =>
+      const newSessionButton = Array.from(buttons as NodeListOf<Element>).find((btn) =>
         btn.textContent?.includes('New Session'),
       );
       expect(newSessionButton).toBeTruthy();
@@ -101,7 +101,7 @@ describe('ScenarioFeedbackDialog', () => {
 
     it('should render the Return to Home Page button', () => {
       const buttons = fixture.nativeElement.querySelectorAll('button.action-button');
-      const homeButton = Array.from(buttons).find((btn: any) =>
+      const homeButton = Array.from(buttons as NodeListOf<Element>).find((btn) =>
         btn.textContent?.includes('Return to Home Page'),
       );
       expect(homeButton).toBeTruthy();

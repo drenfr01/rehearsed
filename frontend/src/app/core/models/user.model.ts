@@ -10,8 +10,3 @@ export interface UserCreate {
   email: string;
   password: string;
 }
-
-export interface UserUpdate {
-  email?: string;
-  is_admin?: boolean;
-}

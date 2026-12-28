@@ -1,5 +1,12 @@
-import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  Component,
+  DestroyRef,
+  inject,
+  OnInit,
+  signal,
+  ChangeDetectionStrategy,
+} from '@angular/core';
+
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
@@ -15,7 +22,13 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
 import { UserContentService } from '../../core/services/user-content.service';
 import { ScenarioService } from '../../core/services/scenario.service';
-import { Agent, AgentCreate, AgentPersonality, AgentVoice } from '../../core/models/agent.model';
+import {
+  AGENT_DISPLAY_COLORS,
+  Agent,
+  AgentCreate,
+  AgentPersonality,
+  AgentVoice,
+} from '../../core/models/agent.model';
 import { Scenario } from '../../core/models/scenario.model';
 import {
   EditAgentDialog,
@@ -24,19 +37,11 @@ import {
 } from '../../shared/dialogs/edit-agent-dialog/edit-agent-dialog';
 import { forkJoin } from 'rxjs';
 
-export const AGENT_DISPLAY_COLORS = [
-  { value: 'teal', label: 'Teal' },
-  { value: 'light purple', label: 'Light Purple' },
-  { value: 'dark purple', label: 'Dark Purple' },
-  { value: 'mustard', label: 'Mustard' },
-  { value: 'light blue', label: 'Light Blue' },
-  { value: 'coral', label: 'Coral' },
-];
+export { AGENT_DISPLAY_COLORS };
 
 @Component({
   selector: 'app-user-agents',
   imports: [
-    CommonModule,
     RouterModule,
     ReactiveFormsModule,
     MatTableModule,
@@ -52,6 +57,7 @@ export const AGENT_DISPLAY_COLORS = [
     LoadingSpinner,
   ],
   templateUrl: './user-agents.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './user-agents.css',
 })
 export class UserAgents implements OnInit {

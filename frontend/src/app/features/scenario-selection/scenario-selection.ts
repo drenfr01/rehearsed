@@ -1,4 +1,11 @@
-import { Component, DestroyRef, inject, signal, computed } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  inject,
+  signal,
+  computed,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import { FormControl, FormGroup, Validators, ReactiveFormsModule } from '@angular/forms';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { UserContentService } from '../../core/services/user-content.service';
@@ -11,7 +18,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { CommonModule } from '@angular/common';
+
 import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
 import { Router } from '@angular/router';
 
@@ -27,10 +34,10 @@ import { Router } from '@angular/router';
     MatIconModule,
     MatTooltipModule,
     MatSnackBarModule,
-    CommonModule,
     LoadingSpinner,
   ],
   templateUrl: './scenario-selection.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './scenario-selection.css',
 })
 export class ScenarioSelection {
@@ -85,7 +92,7 @@ export class ScenarioSelection {
   copyToMyScenarios(scenario: Scenario) {
     this.isCopying.set(true);
     const subscription = this.userContentService.copyGlobalScenario(scenario.id).subscribe({
-      next: (newScenario) => {
+      next: () => {
         this.snackBar.open(`Copied "${scenario.name}" to My Scenarios`, 'Close', {
           duration: 3000,
         });

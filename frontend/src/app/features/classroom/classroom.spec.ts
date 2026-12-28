@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideAnimations } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
@@ -97,7 +97,7 @@ describe('Classroom', () => {
     await TestBed.configureTestingModule({
       imports: [Classroom],
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         provideHttpClientTesting(),
         provideAnimations(),
         provideRouter([]),
@@ -288,6 +288,9 @@ describe('Classroom', () => {
       start: () => void;
       stop: () => void;
     } | null = null;
+    const capture = (recorder: typeof capturedRecorder) => {
+      capturedRecorder = recorder;
+    };
     const origMediaDevices = navigator.mediaDevices;
     const origMediaRecorder = window.MediaRecorder;
 
@@ -297,7 +300,7 @@ describe('Classroom', () => {
       ondataavailable: ((e: { data: Blob }) => void) | null = null;
       onstop: (() => Promise<void>) | null = null;
       constructor() {
-        capturedRecorder = this;
+        capture(this);
       }
       start() {
         this.state = 'recording';

@@ -1,5 +1,12 @@
-import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  Component,
+  DestroyRef,
+  inject,
+  OnInit,
+  signal,
+  ChangeDetectionStrategy,
+} from '@angular/core';
+
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
@@ -23,7 +30,6 @@ import {
 @Component({
   selector: 'app-admin-agent-personalities',
   imports: [
-    CommonModule,
     RouterModule,
     ReactiveFormsModule,
     MatTableModule,
@@ -38,6 +44,7 @@ import {
     LoadingSpinner,
   ],
   templateUrl: './admin-agent-personalities.html',
+  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './admin-agent-personalities.css',
 })
 export class AdminAgentPersonalities implements OnInit {

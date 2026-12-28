@@ -313,20 +313,28 @@ describe('GeminiLiveService', () => {
           }),
         },
       });
+      const addModuleSpy = jasmine.createSpy('addModule').and.resolveTo();
+      let capturedProcessorName = '';
       (MockAudioContext.prototype as unknown as Record<string, unknown>)['sampleRate'] = 48000;
       (MockAudioContext.prototype as unknown as Record<string, unknown>)[
         'createMediaStreamSource'
       ] = () => mockSource;
       (MockAudioContext.prototype as unknown as Record<string, unknown>)['audioWorklet'] = {
-        addModule: () => Promise.resolve(),
+        addModule: addModuleSpy,
       };
-      (window as unknown as { AudioWorkletNode: unknown }).AudioWorkletNode = function () {
+      (window as unknown as { AudioWorkletNode: unknown }).AudioWorkletNode = function (
+        _ctx: AudioContext,
+        name: string,
+      ) {
+        capturedProcessorName = name;
         return mockWorkletNode;
       };
 
       try {
         await service.startRecording();
         expect(service.isRecording()).toBeTrue();
+        expect(addModuleSpy).toHaveBeenCalledOnceWith('/worklets/pcm-processor.js');
+        expect(capturedProcessorName).toBe('pcm-processor');
 
         workletOnMessage!({ data: new Float32Array([0, 0.5, -0.5, 1, -1]) } as MessageEvent);
         const audioFrame = JSON.parse(ws.sent[ws.sent.length - 1]);

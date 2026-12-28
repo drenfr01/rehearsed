@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpClient, provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { bearerTokenInterceptor, unauthorizedInterceptor } from './app.config';
@@ -17,7 +17,10 @@ describe('HTTP interceptors (app.config)', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        provideHttpClient(withInterceptors([bearerTokenInterceptor, unauthorizedInterceptor])),
+        provideHttpClient(
+          withXhr(),
+          withInterceptors([bearerTokenInterceptor, unauthorizedInterceptor]),
+        ),
         provideHttpClientTesting(),
         { provide: AuthService, useValue: authServiceSpy },
       ],

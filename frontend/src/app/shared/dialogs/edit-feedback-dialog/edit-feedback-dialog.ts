@@ -1,5 +1,5 @@
-import { Component, inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
+
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
@@ -15,12 +15,11 @@ export interface EditFeedbackDialogData {
   scenarios: Scenario[];
 }
 
-export interface EditFeedbackDialogResult extends FeedbackUpdate {}
+export type EditFeedbackDialogResult = FeedbackUpdate;
 
 @Component({
   selector: 'app-edit-feedback-dialog',
   imports: [
-    CommonModule,
     ReactiveFormsModule,
     MatDialogModule,
     MatButtonModule,
@@ -29,6 +28,7 @@ export interface EditFeedbackDialogResult extends FeedbackUpdate {}
     MatIconModule,
     MatSelectModule,
   ],
+  changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './edit-feedback-dialog.html',
 })
 export class EditFeedbackDialog {

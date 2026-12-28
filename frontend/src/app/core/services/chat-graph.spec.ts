@@ -1,4 +1,4 @@
-import { fakeAsync, TestBed, tick } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { ChatGraphService } from './chat-graph.service';
@@ -323,69 +323,74 @@ describe('ChatGraphService', () => {
       expect(console.warn).toHaveBeenCalled();
     });
 
-    it('should evict oldest audio cache entries past the bound', fakeAsync(() => {
-      const makeResp = (idx: number): ChatResponse => ({
-        messages: [],
-        interrupt_task: 'student_response',
-        interrupt_value: `Msg ${idx}`,
-        interrupt_value_type: 'text',
-        student_responses: [
-          {
-            student_response: `Msg ${idx}`,
-            student_details: {
-              id: 'a1',
-              name: 'Alice',
-              objective: '',
-              instructions: '',
-              constraints: '',
-            },
-            student_personality: { id: '1', name: 'Curious', personality_description: '' },
-            audio_id: `aud-${idx}`,
-            audio_base64: `b64-${idx}`,
-          },
-        ],
-        inline_feedback: ['ok'],
-        feedback_request_id: '',
-        summary_feedback: '',
-        summary: '',
-        answering_student: 0,
-        appropriate_response: true,
-        appropriate_explanation: '',
-        learning_goals_achieved: false,
-        transcribed_text: '',
-        interrupt: [],
-      });
-
-      for (let i = 0; i < 21; i++) {
-        service
-          .sendGraphRequest(
+    it('should evict oldest audio cache entries past the bound', () => {
+      jasmine.clock().install();
+      try {
+        const makeResp = (idx: number): ChatResponse => ({
+          messages: [],
+          interrupt_task: 'student_response',
+          interrupt_value: `Msg ${idx}`,
+          interrupt_value_type: 'text',
+          student_responses: [
             {
-              messages: [{ role: 'user', content: `Q${i}` }],
-              is_resumption: false,
-              resumption_text: '',
-              resumption_approved: false,
+              student_response: `Msg ${idx}`,
+              student_details: {
+                id: 'a1',
+                name: 'Alice',
+                objective: '',
+                instructions: '',
+                constraints: '',
+              },
+              student_personality: { id: '1', name: 'Curious', personality_description: '' },
+              audio_id: `aud-${idx}`,
+              audio_base64: `b64-${idx}`,
             },
-            true,
-          )
-          .subscribe();
-        httpTesting.expectOne(`${environment.baseUrl}/api/v1/chatbot/chat`).flush(makeResp(i));
+          ],
+          inline_feedback: ['ok'],
+          feedback_request_id: '',
+          summary_feedback: '',
+          summary: '',
+          answering_student: 0,
+          appropriate_response: true,
+          appropriate_explanation: '',
+          learning_goals_achieved: false,
+          transcribed_text: '',
+          interrupt: [],
+        });
+
+        for (let i = 0; i < 21; i++) {
+          service
+            .sendGraphRequest(
+              {
+                messages: [{ role: 'user', content: `Q${i}` }],
+                is_resumption: false,
+                resumption_text: '',
+                resumption_approved: false,
+              },
+              true,
+            )
+            .subscribe();
+          httpTesting.expectOne(`${environment.baseUrl}/api/v1/chatbot/chat`).flush(makeResp(i));
+        }
+
+        // Most recent entry is still cached (no HTTP call)
+        let latestAudio = '';
+        service.ensureTtsAudio('aud-20').subscribe((val) => (latestAudio = val));
+        expect(latestAudio).toBe('b64-20');
+
+        // Oldest entry (aud-0) was evicted from cache and message audio_base64 cleared
+        const evictedMsg = service.loadedGraphMessages().find((m) => m.audio_id === 'aud-0');
+        expect(evictedMsg?.audio_base64).toBeUndefined();
+        service.ensureTtsAudio('aud-0').subscribe();
+        jasmine.clock().tick(0);
+        const refetch = httpTesting.expectOne(`${environment.baseUrl}/api/v1/tts/aud-0`);
+        refetch.flush({ status: 'ready', audio_base64: 'refetched-0' });
+        expect(
+          service.loadedGraphMessages().find((m) => m.audio_id === 'aud-0')?.audio_base64,
+        ).toBe('refetched-0');
+      } finally {
+        jasmine.clock().uninstall();
       }
-
-      // Most recent entry is still cached (no HTTP call)
-      let latestAudio = '';
-      service.ensureTtsAudio('aud-20').subscribe((val) => (latestAudio = val));
-      expect(latestAudio).toBe('b64-20');
-
-      // Oldest entry (aud-0) was evicted from cache and message audio_base64 cleared
-      const evictedMsg = service.loadedGraphMessages().find((m) => m.audio_id === 'aud-0');
-      expect(evictedMsg?.audio_base64).toBeUndefined();
-      service.ensureTtsAudio('aud-0').subscribe();
-      tick(0);
-      const refetch = httpTesting.expectOne(`${environment.baseUrl}/api/v1/tts/aud-0`);
-      refetch.flush({ status: 'ready', audio_base64: 'refetched-0' });
-      expect(service.loadedGraphMessages().find((m) => m.audio_id === 'aud-0')?.audio_base64).toBe(
-        'refetched-0',
-      );
-    }));
+    });
   });
 });

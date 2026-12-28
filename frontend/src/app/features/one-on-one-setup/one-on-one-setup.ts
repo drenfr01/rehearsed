@@ -1,12 +1,4 @@
-import {
-  Component,
-  DestroyRef,
-  inject,
-  signal,
-  computed,
-  OnInit,
-  ChangeDetectionStrategy,
-} from '@angular/core';
+import { Component, DestroyRef, inject, signal, computed, OnInit } from '@angular/core';
 import { Router } from '@angular/router';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { Scenario } from '../../core/models/scenario.model';
@@ -31,7 +23,6 @@ import { FormsModule } from '@angular/forms';
     FormsModule,
   ],
   templateUrl: './one-on-one-setup.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './one-on-one-setup.css',
 })
 export class OneOnOneSetup implements OnInit {

@@ -1,12 +1,16 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideAnimations } from '@angular/platform-browser/animations';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
-import { EditFeedbackDialog, EditFeedbackDialogData } from './edit-feedback-dialog';
+import {
+  EditFeedbackDialog,
+  EditFeedbackDialogData,
+  EditFeedbackDialogResult,
+} from './edit-feedback-dialog';
 
 describe('EditFeedbackDialog', () => {
   let component: EditFeedbackDialog;
   let fixture: ComponentFixture<EditFeedbackDialog>;
-  let dialogRefSpy: jasmine.SpyObj<MatDialogRef<EditFeedbackDialog>>;
+  let dialogRefSpy: jasmine.SpyObj<MatDialogRef<EditFeedbackDialog, EditFeedbackDialogResult>>;
 
   const mockData: EditFeedbackDialogData = {
     feedback: {
@@ -55,9 +59,9 @@ describe('EditFeedbackDialog', () => {
   });
 
   it('should initialize form with feedback data', () => {
-    expect(component.editForm.value.feedback_type).toBe('inline');
-    expect(component.editForm.value.objective).toBe('obj');
-    expect(component.editForm.value.scenario_id).toBe(1);
+    expect(component.editForm.feedback_type().value()).toBe('inline');
+    expect(component.editForm.objective().value()).toBe('obj');
+    expect(component.editForm.scenario_id().value()).toBe(1);
   });
 
   it('should have feedback types', () => {
@@ -79,7 +83,7 @@ describe('EditFeedbackDialog', () => {
   });
 
   describe('onSave', () => {
-    it('should close dialog with form value when valid', () => {
+    it('should close dialog with model value when valid', () => {
       component.onSave();
       expect(dialogRefSpy.close).toHaveBeenCalledWith(
         jasmine.objectContaining({ feedback_type: 'inline' }),
@@ -87,7 +91,8 @@ describe('EditFeedbackDialog', () => {
     });
 
     it('should not close when form is invalid', () => {
-      component.editForm.controls['objective'].setValue('');
+      component.editForm.objective().value.set('');
+      expect(component.editForm().invalid()).toBeTrue();
       component.onSave();
       expect(dialogRefSpy.close).not.toHaveBeenCalled();
     });

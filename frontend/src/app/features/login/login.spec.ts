@@ -26,28 +26,44 @@ describe('Login', () => {
     expect(component).toBeTruthy();
   });
 
-  it('should have a form with email and password controls', () => {
-    expect(component.form.controls['email']).toBeTruthy();
-    expect(component.form.controls['password']).toBeTruthy();
+  it('should have a form with email and password fields', () => {
+    expect(component.form.email).toBeTruthy();
+    expect(component.form.password).toBeTruthy();
   });
 
   it('should have an invalid form by default', () => {
-    expect(component.form.valid).toBeFalse();
+    expect(component.form().valid()).toBeFalse();
   });
 
   it('should validate email is required', () => {
-    const email = component.form.controls['email'];
-    expect(email.errors?.['required']).toBeTruthy();
+    const kinds = component.form
+      .email()
+      .errors()
+      .map((e) => e.kind);
+    expect(kinds).toContain('required');
+  });
+
+  it('should validate email format', () => {
+    component.form.email().value.set('not-an-email');
+    const kinds = component.form
+      .email()
+      .errors()
+      .map((e) => e.kind);
+    expect(kinds).toContain('email');
   });
 
   it('should validate password minimum length', () => {
-    component.form.controls['password'].setValue('short');
-    expect(component.form.controls['password'].errors?.['minlength']).toBeTruthy();
+    component.form.password().value.set('short');
+    const kinds = component.form
+      .password()
+      .errors()
+      .map((e) => e.kind);
+    expect(kinds).toContain('minLength');
   });
 
   it('should be valid with correct inputs', () => {
-    component.form.controls['email'].setValue('user@test.com');
-    component.form.controls['password'].setValue('password123');
-    expect(component.form.valid).toBeTrue();
+    component.form.email().value.set('user@test.com');
+    component.form.password().value.set('password123');
+    expect(component.form().valid()).toBeTrue();
   });
 });

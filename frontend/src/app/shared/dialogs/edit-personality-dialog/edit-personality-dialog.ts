@@ -1,6 +1,5 @@
-import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
-
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { Component, inject, signal } from '@angular/core';
+import { form, FormField, minLength, required } from '@angular/forms/signals';
 import { MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -20,41 +19,42 @@ export interface EditPersonalityDialogResult {
 @Component({
   selector: 'app-edit-personality-dialog',
   imports: [
-    ReactiveFormsModule,
+    FormField,
     MatDialogModule,
     MatButtonModule,
     MatFormFieldModule,
     MatInputModule,
     MatIconModule,
   ],
-  changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './edit-personality-dialog.html',
 })
 export class EditPersonalityDialog {
-  private fb = inject(FormBuilder);
-  private dialogRef = inject(MatDialogRef<EditPersonalityDialog>);
-  public data: EditPersonalityDialogData = inject(MAT_DIALOG_DATA);
+  private readonly dialogRef = inject(
+    MatDialogRef<EditPersonalityDialog, EditPersonalityDialogResult>,
+  );
+  public readonly data: EditPersonalityDialogData = inject(MAT_DIALOG_DATA);
 
-  editForm: FormGroup;
+  readonly model = signal<EditPersonalityDialogResult>({
+    name: this.data.personality.name,
+    personality_description: this.data.personality.personality_description,
+  });
 
-  constructor() {
-    this.editForm = this.fb.group({
-      name: [this.data.personality.name, [Validators.required, Validators.minLength(2)]],
-      personality_description: [
-        this.data.personality.personality_description,
-        [Validators.required, Validators.minLength(10)],
-      ],
+  readonly editForm = form(this.model, (s) => {
+    required(s.name, { message: 'Name is required' });
+    minLength(s.name, 2, { message: 'Name must be at least 2 characters' });
+    required(s.personality_description, { message: 'Description is required' });
+    minLength(s.personality_description, 10, {
+      message: 'Description must be at least 10 characters',
     });
-  }
+  });
 
   onCancel(): void {
     this.dialogRef.close();
   }
 
   onSave(): void {
-    if (this.editForm.valid) {
-      const result: EditPersonalityDialogResult = this.editForm.value;
-      this.dialogRef.close(result);
+    if (this.editForm().valid()) {
+      this.dialogRef.close(this.model());
     }
   }
 }

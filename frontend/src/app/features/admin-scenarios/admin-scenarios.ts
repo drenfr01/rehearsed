@@ -1,11 +1,4 @@
-import {
-  Component,
-  DestroyRef,
-  inject,
-  OnInit,
-  signal,
-  ChangeDetectionStrategy,
-} from '@angular/core';
+import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
@@ -44,7 +37,6 @@ import {
     LoadingSpinner,
   ],
   templateUrl: './admin-scenarios.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './admin-scenarios.css',
 })
 export class AdminScenarios implements OnInit {

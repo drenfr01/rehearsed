@@ -4,15 +4,12 @@
 </h2>
 
 <mat-dialog-content>
-  <form [formGroup]="editForm" class="dialog-form">
+  <div class="dialog-form">
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Name</mat-label>
-      <input matInput formControlName="name" placeholder="Scenario Name" />
-      @if (editForm.get('name')?.hasError('required')) {
-        <mat-error>Name is required</mat-error>
-      }
-      @if (editForm.get('name')?.hasError('minlength')) {
-        <mat-error>Name must be at least 2 characters</mat-error>
+      <input matInput [formField]="editForm.name" placeholder="Scenario Name" />
+      @for (err of editForm.name().errors(); track err.kind) {
+        <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
 
@@ -20,15 +17,12 @@
       <mat-label>Description</mat-label>
       <textarea
         matInput
-        formControlName="description"
+        [formField]="editForm.description"
         rows="3"
         placeholder="Brief description of the scenario"
       ></textarea>
-      @if (editForm.get('description')?.hasError('required')) {
-        <mat-error>Description is required</mat-error>
-      }
-      @if (editForm.get('description')?.hasError('minlength')) {
-        <mat-error>Description must be at least 10 characters</mat-error>
+      @for (err of editForm.description().errors(); track err.kind) {
+        <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
 
@@ -36,15 +30,12 @@
       <mat-label>Overview</mat-label>
       <textarea
         matInput
-        formControlName="overview"
+        [formField]="editForm.overview"
         rows="4"
         placeholder="Detailed overview of the scenario"
       ></textarea>
-      @if (editForm.get('overview')?.hasError('required')) {
-        <mat-error>Overview is required</mat-error>
-      }
-      @if (editForm.get('overview')?.hasError('minlength')) {
-        <mat-error>Overview must be at least 10 characters</mat-error>
+      @for (err of editForm.overview().errors(); track err.kind) {
+        <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
 
@@ -52,15 +43,12 @@
       <mat-label>System Instructions</mat-label>
       <textarea
         matInput
-        formControlName="system_instructions"
+        [formField]="editForm.system_instructions"
         rows="5"
         placeholder="System-level instructions for the scenario"
       ></textarea>
-      @if (editForm.get('system_instructions')?.hasError('required')) {
-        <mat-error>System instructions are required</mat-error>
-      }
-      @if (editForm.get('system_instructions')?.hasError('minlength')) {
-        <mat-error>System instructions must be at least 10 characters</mat-error>
+      @for (err of editForm.system_instructions().errors(); track err.kind) {
+        <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
 
@@ -68,15 +56,12 @@
       <mat-label>Initial Prompt</mat-label>
       <textarea
         matInput
-        formControlName="initial_prompt"
+        [formField]="editForm.initial_prompt"
         rows="3"
         placeholder="Initial prompt to start the scenario"
       ></textarea>
-      @if (editForm.get('initial_prompt')?.hasError('required')) {
-        <mat-error>Initial prompt is required</mat-error>
-      }
-      @if (editForm.get('initial_prompt')?.hasError('minlength')) {
-        <mat-error>Initial prompt must be at least 5 characters</mat-error>
+      @for (err of editForm.initial_prompt().errors(); track err.kind) {
+        <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
 
@@ -84,23 +69,20 @@
       <mat-label>Teaching Objectives</mat-label>
       <textarea
         matInput
-        formControlName="teaching_objectives"
+        [formField]="editForm.teaching_objectives"
         rows="3"
         placeholder="Teaching objectives for the scenario"
       ></textarea>
-      @if (editForm.get('teaching_objectives')?.hasError('required')) {
-        <mat-error>Teaching objectives are required</mat-error>
-      }
-      @if (editForm.get('teaching_objectives')?.hasError('minlength')) {
-        <mat-error>Teaching objectives must be at least 5 characters</mat-error>
+      @for (err of editForm.teaching_objectives().errors(); track err.kind) {
+        <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
-  </form>
+  </div>
 </mat-dialog-content>
 
 <mat-dialog-actions align="end">
   <button mat-button (click)="onCancel()">Cancel</button>
-  <button mat-raised-button color="primary" (click)="onSave()" [disabled]="!editForm.valid">
+  <button mat-raised-button color="primary" (click)="onSave()" [disabled]="editForm().invalid()">
     <mat-icon>save</mat-icon>
     Save Changes
   </button>

@@ -1,4 +1,4 @@
-import { Component, inject, computed, input, ChangeDetectionStrategy } from '@angular/core';
+import { Component, inject, computed, input } from '@angular/core';
 import { MatCardModule } from '@angular/material/card';
 
 import { ChatGraphService } from '../../core/services/chat-graph.service';
@@ -10,7 +10,6 @@ import { SummaryFeedbackResponse } from '../../core/models/chat-graph.model';
   selector: 'app-scenario-feedback',
   imports: [MatCardModule],
   templateUrl: './scenario-feedback.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './scenario-feedback.css',
 })
 export class ScenarioFeedback {

@@ -4,19 +4,16 @@
 </h2>
 
 <mat-dialog-content>
-  <form [formGroup]="editForm" class="dialog-form">
+  <div class="dialog-form">
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Name</mat-label>
       <input
         matInput
-        formControlName="name"
+        [formField]="editForm.name"
         placeholder="e.g., Professional, Friendly, Empathetic"
       />
-      @if (editForm.get('name')?.hasError('required')) {
-        <mat-error>Name is required</mat-error>
-      }
-      @if (editForm.get('name')?.hasError('minlength')) {
-        <mat-error>Name must be at least 2 characters</mat-error>
+      @for (err of editForm.name().errors(); track err.kind) {
+        <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
 
@@ -24,23 +21,20 @@
       <mat-label>Personality Description</mat-label>
       <textarea
         matInput
-        formControlName="personality_description"
+        [formField]="editForm.personality_description"
         rows="6"
         placeholder="Describe the personality traits, communication style, and behavioral characteristics"
       ></textarea>
-      @if (editForm.get('personality_description')?.hasError('required')) {
-        <mat-error>Description is required</mat-error>
-      }
-      @if (editForm.get('personality_description')?.hasError('minlength')) {
-        <mat-error>Description must be at least 10 characters</mat-error>
+      @for (err of editForm.personality_description().errors(); track err.kind) {
+        <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
-  </form>
+  </div>
 </mat-dialog-content>
 
 <mat-dialog-actions align="end">
   <button mat-button (click)="onCancel()">Cancel</button>
-  <button mat-raised-button color="primary" (click)="onSave()" [disabled]="!editForm.valid">
+  <button mat-raised-button color="primary" (click)="onSave()" [disabled]="editForm().invalid()">
     <mat-icon>save</mat-icon>
     Save Changes
   </button>

@@ -1,24 +1,25 @@
-import { Component, DestroyRef, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { email, form, FormField, minLength, required, validate } from '@angular/forms/signals';
 import { AuthService } from '../../core/services/auth.service';
-import { Router, RouterLink } from '@angular/router';
-import {
-  FormControl,
-  FormGroup,
-  ReactiveFormsModule,
-  Validators,
-  AbstractControl,
-  ValidationErrors,
-} from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatIconModule } from '@angular/material/icon';
 
+interface RegisterFormModel {
+  email: string;
+  password: string;
+  confirmPassword: string;
+}
+
+const SPECIAL_CHAR_RE = /[!@#$%^&*(),.?":{}|<>]/;
+
 @Component({
   selector: 'app-register',
   imports: [
-    ReactiveFormsModule,
+    FormField,
     MatFormFieldModule,
     MatInputModule,
     MatButtonModule,
@@ -27,104 +28,82 @@ import { MatIconModule } from '@angular/material/icon';
     RouterLink,
   ],
   templateUrl: './register.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './register.css',
 })
 export class Register {
-  private router = inject(Router);
-  private authService = inject(AuthService);
-  protected isLoading = signal(false);
-  protected success = signal(false);
-  private destroyRef = inject(DestroyRef);
-  protected error = signal<string>('');
+  private readonly authService = inject(AuthService);
+  private readonly destroyRef = inject(DestroyRef);
 
-  form = new FormGroup({
-    email: new FormControl('', [Validators.required, Validators.email]),
-    password: new FormControl('', [
-      Validators.required,
-      Validators.minLength(8),
-      this.passwordStrengthValidator,
-    ]),
-    confirmPassword: new FormControl('', [Validators.required]),
+  protected readonly isLoading = signal(false);
+  protected readonly success = signal(false);
+  protected readonly error = signal<string>('');
+
+  readonly model = signal<RegisterFormModel>({
+    email: '',
+    password: '',
+    confirmPassword: '',
   });
 
-  /**
-   * Custom validator for password strength requirements
-   */
-  passwordStrengthValidator(control: AbstractControl): ValidationErrors | null {
-    const password = control.value;
-    if (!password) return null;
+  readonly form = form(this.model, (s) => {
+    required(s.email, { message: 'Email is required' });
+    email(s.email, { message: 'Please enter a valid email' });
+    required(s.password, { message: 'Password is required' });
+    minLength(s.password, 8, { message: 'Password must be at least 8 characters' });
+    validate(s.password, ({ value }) => {
+      const pw = value();
+      if (!pw) return undefined;
+      const missing =
+        !/[A-Z]/.test(pw) || !/[a-z]/.test(pw) || !/[0-9]/.test(pw) || !SPECIAL_CHAR_RE.test(pw);
+      return missing
+        ? {
+            kind: 'strength',
+            message: 'Password must include uppercase, lowercase, number, and special character',
+          }
+        : undefined;
+    });
+    required(s.confirmPassword, { message: 'Please confirm your password' });
+    validate(s.confirmPassword, ({ value, valueOf }) => {
+      const confirm = value();
+      if (!confirm) return undefined;
+      return confirm !== valueOf(s.password)
+        ? { kind: 'mismatch', message: 'Passwords do not match' }
+        : undefined;
+    });
+  });
 
-    const errors: ValidationErrors = {};
+  protected readonly hasMinLength = computed(() => this.model().password.length >= 8);
+  protected readonly hasUppercase = computed(() => /[A-Z]/.test(this.model().password));
+  protected readonly hasLowercase = computed(() => /[a-z]/.test(this.model().password));
+  protected readonly hasNumber = computed(() => /[0-9]/.test(this.model().password));
+  protected readonly hasSpecialChar = computed(() => SPECIAL_CHAR_RE.test(this.model().password));
+  protected readonly passwordsMatch = computed(
+    () => this.model().password === this.model().confirmPassword,
+  );
 
-    if (!/[A-Z]/.test(password)) {
-      errors['uppercase'] = 'Password must contain at least one uppercase letter';
-    }
-    if (!/[a-z]/.test(password)) {
-      errors['lowercase'] = 'Password must contain at least one lowercase letter';
-    }
-    if (!/[0-9]/.test(password)) {
-      errors['number'] = 'Password must contain at least one number';
-    }
-    if (!/[!@#$%^&*(),.?":{}|<>]/.test(password)) {
-      errors['special'] = 'Password must contain at least one special character';
-    }
-
-    return Object.keys(errors).length > 0 ? errors : null;
-  }
-
-  /**
-   * Check if passwords match
-   */
-  get passwordsMatch(): boolean {
-    return this.form.value.password === this.form.value.confirmPassword;
-  }
-
-  /**
-   * Password requirement checks for template
-   */
-  hasMinLength(): boolean {
-    return !!this.form.value.password && this.form.value.password.length >= 8;
-  }
-
-  hasUppercase(): boolean {
-    return !!this.form.value.password && /[A-Z]/.test(this.form.value.password);
-  }
-
-  hasLowercase(): boolean {
-    return !!this.form.value.password && /[a-z]/.test(this.form.value.password);
-  }
-
-  hasNumber(): boolean {
-    return !!this.form.value.password && /[0-9]/.test(this.form.value.password);
-  }
-
-  hasSpecialChar(): boolean {
-    return !!this.form.value.password && /[!@#$%^&*(),.?":{}|<>]/.test(this.form.value.password);
-  }
-
-  onSubmit() {
-    // Check if passwords match
-    if (!this.passwordsMatch) {
+  onSubmit(event?: Event): void {
+    event?.preventDefault();
+    if (!this.passwordsMatch()) {
       this.error.set('Passwords do not match');
+      return;
+    }
+    if (this.form().invalid()) {
       return;
     }
 
     this.isLoading.set(true);
     this.error.set('');
 
-    const subscription = this.authService
-      .register(this.form.value.email!, this.form.value.password!)
-      .subscribe({
-        next: () => {
-          this.success.set(true);
-          this.isLoading.set(false);
-        },
-        error: (error: Error) => {
-          this.error.set(error.message || 'Registration failed. Please try again.');
-          this.isLoading.set(false);
-        },
-      });
+    const { email: userEmail, password } = this.model();
+    const subscription = this.authService.register(userEmail, password).subscribe({
+      next: () => {
+        this.success.set(true);
+        this.isLoading.set(false);
+      },
+      error: (err: Error) => {
+        this.error.set(err.message || 'Registration failed. Please try again.');
+        this.isLoading.set(false);
+      },
+    });
 
     this.destroyRef.onDestroy(() => {
       subscription.unsubscribe();

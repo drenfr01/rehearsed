@@ -19,21 +19,20 @@
           <p class="tagline-text">Rehearse Today. Inspire Tomorrow.</p>
         </div>
 
-        <form [formGroup]="form" (ngSubmit)="onSubmit()" class="auth-form">
+        <form (submit)="onSubmit($event)" class="auth-form">
           <div class="auth-field-group">
             <mat-form-field appearance="outline" class="full-width">
               <mat-label>Email</mat-label>
               <input
                 matInput
                 type="email"
-                formControlName="email"
+                [formField]="form.email"
                 placeholder="teacher@example.com"
               />
-              @if (form.get('email')?.hasError('required') && form.get('email')?.touched) {
-                <mat-error>Email is required</mat-error>
-              }
-              @if (form.get('email')?.hasError('email') && form.get('email')?.touched) {
-                <mat-error>Please enter a valid email</mat-error>
+              @if (form.email().touched()) {
+                @for (err of form.email().errors(); track err.kind) {
+                  <mat-error>{{ err.message }}</mat-error>
+                }
               }
             </mat-form-field>
           </div>
@@ -41,23 +40,11 @@
           <div class="auth-field-group">
             <mat-form-field appearance="outline" class="full-width">
               <mat-label>Password</mat-label>
-              <input matInput type="password" formControlName="password" placeholder="••••••••" />
-              @if (form.get('password')?.hasError('required') && form.get('password')?.touched) {
-                <mat-error>Password is required</mat-error>
-              }
-              @if (form.get('password')?.hasError('minlength') && form.get('password')?.touched) {
-                <mat-error>Password must be at least 8 characters</mat-error>
-              }
-              @if (
-                form.get('password')?.errors &&
-                !form.get('password')?.hasError('required') &&
-                !form.get('password')?.hasError('minlength') &&
-                form.get('password')?.touched
-              ) {
-                <mat-error
-                  >Password must include uppercase, lowercase, number, and special
-                  character</mat-error
-                >
+              <input matInput type="password" [formField]="form.password" placeholder="••••••••" />
+              @if (form.password().touched()) {
+                @for (err of form.password().errors(); track err.kind) {
+                  <mat-error>{{ err.message }}</mat-error>
+                }
               }
             </mat-form-field>
           </div>
@@ -68,21 +55,13 @@
               <input
                 matInput
                 type="password"
-                formControlName="confirmPassword"
+                [formField]="form.confirmPassword"
                 placeholder="••••••••"
               />
-              @if (
-                form.get('confirmPassword')?.hasError('required') &&
-                form.get('confirmPassword')?.touched
-              ) {
-                <mat-error>Please confirm your password</mat-error>
-              }
-              @if (
-                form.get('confirmPassword')?.touched &&
-                !passwordsMatch &&
-                !form.get('confirmPassword')?.hasError('required')
-              ) {
-                <mat-error>Passwords do not match</mat-error>
+              @if (form.confirmPassword().touched()) {
+                @for (err of form.confirmPassword().errors(); track err.kind) {
+                  <mat-error>{{ err.message }}</mat-error>
+                }
               }
             </mat-form-field>
           </div>
@@ -98,15 +77,14 @@
             </ul>
           </div>
 
-          <!-- Password match indicator -->
-          @if (form.value.confirmPassword) {
+          @if (model().confirmPassword) {
             <div
               class="password-match-indicator"
-              [class.match]="passwordsMatch"
-              [class.no-match]="!passwordsMatch"
+              [class.match]="passwordsMatch()"
+              [class.no-match]="!passwordsMatch()"
             >
-              <mat-icon>{{ passwordsMatch ? 'check_circle' : 'cancel' }}</mat-icon>
-              <span>{{ passwordsMatch ? 'Passwords match' : 'Passwords do not match' }}</span>
+              <mat-icon>{{ passwordsMatch() ? 'check_circle' : 'cancel' }}</mat-icon>
+              <span>{{ passwordsMatch() ? 'Passwords match' : 'Passwords do not match' }}</span>
             </div>
           }
 
@@ -120,10 +98,10 @@
             mat-raised-button
             type="submit"
             class="full-width auth-submit-button"
-            [disabled]="form.invalid || isLoading() || !passwordsMatch"
+            [disabled]="form().invalid() || isLoading() || !passwordsMatch()"
           >
             @if (isLoading()) {
-              <mat-spinner diameter="20" class="inline-spinner"></mat-spinner>
+              <mat-spinner diameter="20" class="inline-spinner" />
               <span class="button-text">Creating account...</span>
             } @else {
               <span class="button-text">Create Account</span>

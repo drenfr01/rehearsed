@@ -6,21 +6,20 @@
         <p class="tagline-text">Rehearse Today. Inspire Tomorrow.</p>
       </div>
 
-      <form [formGroup]="form" (ngSubmit)="onSubmit()" class="auth-form">
+      <form (submit)="onSubmit($event)" class="auth-form">
         <div class="auth-field-group">
           <mat-form-field appearance="outline" class="full-width">
             <mat-label>Email</mat-label>
             <input
               matInput
               type="email"
-              formControlName="email"
+              [formField]="form.email"
               placeholder="teacher@example.com"
             />
-            @if (form.get('email')?.hasError('required') && form.get('email')?.touched) {
-              <mat-error>Email is required</mat-error>
-            }
-            @if (form.get('email')?.hasError('email') && form.get('email')?.touched) {
-              <mat-error>Please enter a valid email</mat-error>
+            @if (form.email().touched()) {
+              @for (err of form.email().errors(); track err.kind) {
+                <mat-error>{{ err.message }}</mat-error>
+              }
             }
           </mat-form-field>
         </div>
@@ -28,12 +27,11 @@
         <div class="auth-field-group">
           <mat-form-field appearance="outline" class="full-width">
             <mat-label>Password</mat-label>
-            <input matInput type="password" formControlName="password" placeholder="••••••••" />
-            @if (form.get('password')?.hasError('required') && form.get('password')?.touched) {
-              <mat-error>Password is required</mat-error>
-            }
-            @if (form.get('password')?.hasError('minlength') && form.get('password')?.touched) {
-              <mat-error>Password must be at least 6 characters</mat-error>
+            <input matInput type="password" [formField]="form.password" placeholder="••••••••" />
+            @if (form.password().touched()) {
+              @for (err of form.password().errors(); track err.kind) {
+                <mat-error>{{ err.message }}</mat-error>
+              }
             }
           </mat-form-field>
         </div>
@@ -48,10 +46,10 @@
           mat-raised-button
           type="submit"
           class="full-width auth-submit-button"
-          [disabled]="form.invalid || isLoading()"
+          [disabled]="form().invalid() || isLoading()"
         >
           @if (isLoading()) {
-            <mat-spinner diameter="20" class="inline-spinner"></mat-spinner>
+            <mat-spinner diameter="20" class="inline-spinner" />
             <span class="button-text">Signing in...</span>
           } @else {
             <span class="button-text">Sign In</span>

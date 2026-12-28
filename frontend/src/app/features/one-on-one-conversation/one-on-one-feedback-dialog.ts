@@ -1,4 +1,4 @@
-import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
+import { Component, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
@@ -16,7 +16,6 @@ export interface OneOnOneFeedbackDialogData {
   selector: 'app-one-on-one-feedback-dialog',
   imports: [CommonModule, MatDialogModule, MatButtonModule, MatIconModule, ScenarioFeedback],
   templateUrl: '../classroom/scenario-feedback-dialog/scenario-feedback-dialog.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: '../classroom/scenario-feedback-dialog/scenario-feedback-dialog.css',
 })
 export class OneOnOneFeedbackDialog {

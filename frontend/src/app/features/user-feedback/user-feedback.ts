@@ -1,11 +1,4 @@
-import {
-  Component,
-  DestroyRef,
-  inject,
-  OnInit,
-  signal,
-  ChangeDetectionStrategy,
-} from '@angular/core';
+import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
@@ -51,7 +44,6 @@ import { forkJoin } from 'rxjs';
     LoadingSpinner,
   ],
   templateUrl: './user-feedback.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './user-feedback.css',
 })
 export class UserFeedback implements OnInit {

@@ -26,67 +26,75 @@ describe('Register', () => {
     expect(component).toBeTruthy();
   });
 
-  it('should have email, password, and confirmPassword controls', () => {
-    expect(component.form.controls['email']).toBeTruthy();
-    expect(component.form.controls['password']).toBeTruthy();
-    expect(component.form.controls['confirmPassword']).toBeTruthy();
+  it('should have email, password, and confirmPassword fields', () => {
+    expect(component.form.email).toBeTruthy();
+    expect(component.form.password).toBeTruthy();
+    expect(component.form.confirmPassword).toBeTruthy();
   });
 
   it('should be invalid by default', () => {
-    expect(component.form.valid).toBeFalse();
+    expect(component.form().valid()).toBeFalse();
   });
 
   describe('password validation', () => {
     it('hasMinLength should return false for short passwords', () => {
-      component.form.controls['password'].setValue('Ab1!');
-      expect(component.hasMinLength()).toBeFalse();
+      component.form.password().value.set('Ab1!');
+      expect(component['hasMinLength']()).toBeFalse();
     });
 
     it('hasMinLength should return true for 8+ char passwords', () => {
-      component.form.controls['password'].setValue('Abcdefg1!');
-      expect(component.hasMinLength()).toBeTrue();
+      component.form.password().value.set('Abcdefg1!');
+      expect(component['hasMinLength']()).toBeTrue();
     });
 
     it('hasUppercase should detect uppercase letters', () => {
-      component.form.controls['password'].setValue('abcdefg');
-      expect(component.hasUppercase()).toBeFalse();
-      component.form.controls['password'].setValue('Abcdefg');
-      expect(component.hasUppercase()).toBeTrue();
+      component.form.password().value.set('abcdefg');
+      expect(component['hasUppercase']()).toBeFalse();
+      component.form.password().value.set('Abcdefg');
+      expect(component['hasUppercase']()).toBeTrue();
     });
 
     it('hasLowercase should detect lowercase letters', () => {
-      component.form.controls['password'].setValue('ABCDEFG');
-      expect(component.hasLowercase()).toBeFalse();
-      component.form.controls['password'].setValue('ABCDEFg');
-      expect(component.hasLowercase()).toBeTrue();
+      component.form.password().value.set('ABCDEFG');
+      expect(component['hasLowercase']()).toBeFalse();
+      component.form.password().value.set('ABCDEFg');
+      expect(component['hasLowercase']()).toBeTrue();
     });
 
     it('hasNumber should detect numbers', () => {
-      component.form.controls['password'].setValue('Abcdefg!');
-      expect(component.hasNumber()).toBeFalse();
-      component.form.controls['password'].setValue('Abcdefg1!');
-      expect(component.hasNumber()).toBeTrue();
+      component.form.password().value.set('Abcdefg!');
+      expect(component['hasNumber']()).toBeFalse();
+      component.form.password().value.set('Abcdefg1!');
+      expect(component['hasNumber']()).toBeTrue();
     });
 
     it('hasSpecialChar should detect special characters', () => {
-      component.form.controls['password'].setValue('Abcdefg1');
-      expect(component.hasSpecialChar()).toBeFalse();
-      component.form.controls['password'].setValue('Abcdefg1!');
-      expect(component.hasSpecialChar()).toBeTrue();
+      component.form.password().value.set('Abcdefg1');
+      expect(component['hasSpecialChar']()).toBeFalse();
+      component.form.password().value.set('Abcdefg1!');
+      expect(component['hasSpecialChar']()).toBeTrue();
     });
   });
 
   describe('passwordsMatch', () => {
     it('should return false when passwords differ', () => {
-      component.form.controls['password'].setValue('Password1!');
-      component.form.controls['confirmPassword'].setValue('Different1!');
-      expect(component.passwordsMatch).toBeFalse();
+      component.form.password().value.set('Password1!');
+      component.form.confirmPassword().value.set('Different1!');
+      expect(component['passwordsMatch']()).toBeFalse();
+      expect(
+        component.form
+          .confirmPassword()
+          .errors()
+          .map((e) => e.kind),
+      ).toContain('mismatch');
     });
 
-    it('should return true when passwords match', () => {
-      component.form.controls['password'].setValue('Password1!');
-      component.form.controls['confirmPassword'].setValue('Password1!');
-      expect(component.passwordsMatch).toBeTrue();
+    it('should return true when passwords match and form is valid', () => {
+      component.form.email().value.set('teacher@example.com');
+      component.form.password().value.set('Password1!');
+      component.form.confirmPassword().value.set('Password1!');
+      expect(component['passwordsMatch']()).toBeTrue();
+      expect(component.form().valid()).toBeTrue();
     });
   });
 });

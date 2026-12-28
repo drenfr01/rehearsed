@@ -1,11 +1,4 @@
-import {
-  Component,
-  DestroyRef,
-  inject,
-  signal,
-  computed,
-  ChangeDetectionStrategy,
-} from '@angular/core';
+import { Component, DestroyRef, inject, signal, computed } from '@angular/core';
 import { FormControl, FormGroup, Validators, ReactiveFormsModule } from '@angular/forms';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { UserContentService } from '../../core/services/user-content.service';
@@ -37,7 +30,6 @@ import { Router } from '@angular/router';
     LoadingSpinner,
   ],
   templateUrl: './scenario-selection.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './scenario-selection.css',
 })
 export class ScenarioSelection {

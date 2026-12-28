@@ -1,6 +1,5 @@
-import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
-
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { Component, inject, signal } from '@angular/core';
+import { form, FormField, minLength, required } from '@angular/forms/signals';
 import { MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -17,10 +16,20 @@ export interface EditFeedbackDialogData {
 
 export type EditFeedbackDialogResult = FeedbackUpdate;
 
+interface EditFeedbackFormModel {
+  feedback_type: FeedbackType;
+  scenario_id: number;
+  objective: string;
+  instructions: string;
+  constraints: string;
+  context: string;
+  output_format: string;
+}
+
 @Component({
   selector: 'app-edit-feedback-dialog',
   imports: [
-    ReactiveFormsModule,
+    FormField,
     MatDialogModule,
     MatButtonModule,
     MatFormFieldModule,
@@ -28,46 +37,44 @@ export type EditFeedbackDialogResult = FeedbackUpdate;
     MatIconModule,
     MatSelectModule,
   ],
-  changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './edit-feedback-dialog.html',
 })
 export class EditFeedbackDialog {
-  private fb = inject(FormBuilder);
-  private dialogRef = inject(MatDialogRef<EditFeedbackDialog>);
-  public data: EditFeedbackDialogData = inject(MAT_DIALOG_DATA);
+  private readonly dialogRef = inject(MatDialogRef<EditFeedbackDialog, EditFeedbackDialogResult>);
+  public readonly data: EditFeedbackDialogData = inject(MAT_DIALOG_DATA);
 
-  feedbackTypes: FeedbackType[] = ['inline', 'summary'];
-  editForm: FormGroup;
+  readonly feedbackTypes: FeedbackType[] = ['inline', 'summary'];
 
-  constructor() {
-    this.editForm = this.fb.group({
-      feedback_type: [this.data.feedback.feedback_type, [Validators.required]],
-      scenario_id: [this.data.feedback.scenario_id, [Validators.required]],
-      objective: [
-        this.data.feedback.objective || '',
-        [Validators.required, Validators.minLength(1)],
-      ],
-      instructions: [
-        this.data.feedback.instructions || '',
-        [Validators.required, Validators.minLength(1)],
-      ],
-      constraints: [
-        this.data.feedback.constraints || '',
-        [Validators.required, Validators.minLength(1)],
-      ],
-      context: [this.data.feedback.context || '', [Validators.required, Validators.minLength(1)]],
-      output_format: [this.data.feedback.output_format || ''],
-    });
-  }
+  readonly model = signal<EditFeedbackFormModel>({
+    feedback_type: this.data.feedback.feedback_type,
+    scenario_id: this.data.feedback.scenario_id,
+    objective: this.data.feedback.objective || '',
+    instructions: this.data.feedback.instructions || '',
+    constraints: this.data.feedback.constraints || '',
+    context: this.data.feedback.context || '',
+    output_format: this.data.feedback.output_format || '',
+  });
+
+  readonly editForm = form(this.model, (s) => {
+    required(s.feedback_type, { message: 'Feedback type is required' });
+    required(s.scenario_id, { message: 'Scenario is required' });
+    required(s.objective, { message: 'Objective is required' });
+    minLength(s.objective, 1, { message: 'Objective is required' });
+    required(s.instructions, { message: 'Instructions are required' });
+    minLength(s.instructions, 1, { message: 'Instructions are required' });
+    required(s.constraints, { message: 'Constraints are required' });
+    minLength(s.constraints, 1, { message: 'Constraints are required' });
+    required(s.context, { message: 'Context is required' });
+    minLength(s.context, 1, { message: 'Context is required' });
+  });
 
   onCancel(): void {
     this.dialogRef.close();
   }
 
   onSave(): void {
-    if (this.editForm.valid) {
-      const result: EditFeedbackDialogResult = this.editForm.value;
-      this.dialogRef.close(result);
+    if (this.editForm().valid()) {
+      this.dialogRef.close(this.model());
     }
   }
 

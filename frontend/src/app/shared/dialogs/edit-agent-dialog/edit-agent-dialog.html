@@ -4,45 +4,42 @@
 </h2>
 
 <mat-dialog-content>
-  <form [formGroup]="editForm" class="dialog-form">
+  <div class="dialog-form">
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Name</mat-label>
-      <input matInput formControlName="name" placeholder="Agent Name" />
-      @if (editForm.get('name')?.hasError('required')) {
-        <mat-error>Name is required</mat-error>
-      }
-      @if (editForm.get('name')?.hasError('minlength')) {
-        <mat-error>Name must be at least 2 characters</mat-error>
+      <input matInput [formField]="editForm.name" placeholder="Agent Name" />
+      @for (err of editForm.name().errors(); track err.kind) {
+        <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Scenario</mat-label>
-      <mat-select formControlName="scenario_id">
+      <mat-select [formField]="editForm.scenario_id">
         @for (scenario of data.scenarios; track scenario.id) {
           <mat-option [value]="scenario.id">{{ scenario.name }}</mat-option>
         }
       </mat-select>
-      @if (editForm.get('scenario_id')?.hasError('required')) {
-        <mat-error>Scenario is required</mat-error>
+      @for (err of editForm.scenario_id().errors(); track err.kind) {
+        <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Personality</mat-label>
-      <mat-select formControlName="agent_personality_id">
+      <mat-select [formField]="editForm.agent_personality_id">
         @for (personality of data.personalities; track personality.id) {
           <mat-option [value]="personality.id">{{ personality.name }}</mat-option>
         }
       </mat-select>
-      @if (editForm.get('agent_personality_id')?.hasError('required')) {
-        <mat-error>Personality is required</mat-error>
+      @for (err of editForm.agent_personality_id().errors(); track err.kind) {
+        <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Voice</mat-label>
-      <mat-select formControlName="voice">
+      <mat-select [formField]="editForm.voice">
         <mat-option value="">-- No Voice --</mat-option>
         @for (voice of data.voices; track voice.id) {
           <mat-option [value]="voice.voice_name">{{ voice.voice_name }}</mat-option>
@@ -52,7 +49,7 @@
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Display Text Color</mat-label>
-      <mat-select formControlName="display_text_color">
+      <mat-select [formField]="editForm.display_text_color">
         <mat-option value="">-- No Color --</mat-option>
         @for (color of displayColors; track color.value) {
           <mat-option [value]="color.value">{{ color.label }}</mat-option>
@@ -63,7 +60,7 @@
     @if (data.avatars) {
       <mat-form-field appearance="outline" class="full-width">
         <mat-label>Avatar</mat-label>
-        <mat-select formControlName="avatar_gcs_uri">
+        <mat-select [formField]="editForm.avatar_gcs_uri">
           <mat-option value="">-- No Avatar --</mat-option>
           @for (avatar of data.avatars; track avatar.id) {
             <mat-option [value]="avatar.file_path">{{ avatar.name }}</mat-option>
@@ -76,7 +73,7 @@
       <mat-label>Objective</mat-label>
       <textarea
         matInput
-        formControlName="objective"
+        [formField]="editForm.objective"
         rows="3"
         placeholder="Agent's objective"
       ></textarea>
@@ -86,7 +83,7 @@
       <mat-label>Instructions</mat-label>
       <textarea
         matInput
-        formControlName="instructions"
+        [formField]="editForm.instructions"
         rows="3"
         placeholder="Instructions for the agent"
       ></textarea>
@@ -96,7 +93,7 @@
       <mat-label>Constraints</mat-label>
       <textarea
         matInput
-        formControlName="constraints"
+        [formField]="editForm.constraints"
         rows="3"
         placeholder="Agent constraints"
       ></textarea>
@@ -104,14 +101,19 @@
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Context</mat-label>
-      <textarea matInput formControlName="context" rows="3" placeholder="Agent context"></textarea>
+      <textarea
+        matInput
+        [formField]="editForm.context"
+        rows="3"
+        placeholder="Agent context"
+      ></textarea>
     </mat-form-field>
-  </form>
+  </div>
 </mat-dialog-content>
 
 <mat-dialog-actions align="end">
   <button mat-button (click)="onCancel()">Cancel</button>
-  <button mat-raised-button color="primary" (click)="onSave()" [disabled]="!editForm.valid">
+  <button mat-raised-button color="primary" (click)="onSave()" [disabled]="editForm().invalid()">
     <mat-icon>save</mat-icon>
     Save Changes
   </button>

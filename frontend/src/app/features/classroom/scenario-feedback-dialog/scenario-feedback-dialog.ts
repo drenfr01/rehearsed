@@ -1,4 +1,4 @@
-import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
+import { Component, inject } from '@angular/core';
 
 import { MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
@@ -13,7 +13,6 @@ import { downloadFeedbackAsPdf } from '../../../core/utils/pdf-download.util';
   selector: 'app-scenario-feedback-dialog',
   imports: [MatDialogModule, MatButtonModule, MatIconModule, ScenarioFeedback],
   templateUrl: './scenario-feedback-dialog.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './scenario-feedback-dialog.css',
 })
 export class ScenarioFeedbackDialog {

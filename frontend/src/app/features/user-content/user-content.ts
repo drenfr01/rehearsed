@@ -1,4 +1,4 @@
-import { Component, ChangeDetectionStrategy } from '@angular/core';
+import { Component } from '@angular/core';
 
 import { RouterModule } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
@@ -9,7 +9,6 @@ import { MatIconModule } from '@angular/material/icon';
   selector: 'app-user-content',
   imports: [RouterModule, MatCardModule, MatButtonModule, MatIconModule],
   templateUrl: './user-content.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './user-content.css',
 })
 export class UserContent {}

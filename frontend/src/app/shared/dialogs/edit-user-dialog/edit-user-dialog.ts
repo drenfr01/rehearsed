@@ -1,6 +1,5 @@
-import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
-
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { Component, inject, signal } from '@angular/core';
+import { email, form, FormField, required } from '@angular/forms/signals';
 import { MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -21,7 +20,7 @@ export interface EditUserDialogResult {
 @Component({
   selector: 'app-edit-user-dialog',
   imports: [
-    ReactiveFormsModule,
+    FormField,
     MatDialogModule,
     MatButtonModule,
     MatFormFieldModule,
@@ -29,31 +28,29 @@ export interface EditUserDialogResult {
     MatIconModule,
     MatSlideToggleModule,
   ],
-  changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './edit-user-dialog.html',
 })
 export class EditUserDialog {
-  private fb = inject(FormBuilder);
-  private dialogRef = inject(MatDialogRef<EditUserDialog>);
-  public data: EditUserDialogData = inject(MAT_DIALOG_DATA);
+  private readonly dialogRef = inject(MatDialogRef<EditUserDialog, EditUserDialogResult>);
+  public readonly data: EditUserDialogData = inject(MAT_DIALOG_DATA);
 
-  editForm: FormGroup;
+  readonly model = signal<EditUserDialogResult>({
+    email: this.data.user.email,
+    is_admin: this.data.user.is_admin,
+  });
 
-  constructor() {
-    this.editForm = this.fb.group({
-      email: [this.data.user.email, [Validators.required, Validators.email]],
-      is_admin: [this.data.user.is_admin],
-    });
-  }
+  readonly editForm = form(this.model, (s) => {
+    required(s.email, { message: 'Email is required' });
+    email(s.email, { message: 'Please enter a valid email' });
+  });
 
   onCancel(): void {
     this.dialogRef.close();
   }
 
   onSave(): void {
-    if (this.editForm.valid) {
-      const result: EditUserDialogResult = this.editForm.value;
-      this.dialogRef.close(result);
+    if (this.editForm().valid()) {
+      this.dialogRef.close(this.model());
     }
   }
 }

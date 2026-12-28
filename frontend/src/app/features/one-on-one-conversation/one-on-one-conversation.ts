@@ -7,7 +7,6 @@ import {
   OnDestroy,
   ElementRef,
   effect,
-  ChangeDetectionStrategy,
   viewChild,
 } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -42,7 +41,6 @@ import { FormsModule } from '@angular/forms';
     FormsModule,
   ],
   templateUrl: './one-on-one-conversation.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './one-on-one-conversation.css',
 })
 export class OneOnOneConversation implements OnInit, OnDestroy {

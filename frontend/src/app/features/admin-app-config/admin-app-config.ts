@@ -1,11 +1,4 @@
-import {
-  Component,
-  DestroyRef,
-  inject,
-  OnInit,
-  signal,
-  ChangeDetectionStrategy,
-} from '@angular/core';
+import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 
 import { RouterModule } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -78,7 +71,6 @@ const AGENT_LABELS: Record<AgentType, { label: string; description: string; icon
     LoadingSpinner,
   ],
   templateUrl: './admin-app-config.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './admin-app-config.css',
 })
 export class AdminAppConfig implements OnInit {

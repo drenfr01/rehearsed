@@ -1,11 +1,4 @@
-import {
-  Component,
-  DestroyRef,
-  inject,
-  signal,
-  OnInit,
-  ChangeDetectionStrategy,
-} from '@angular/core';
+import { Component, DestroyRef, inject, signal, OnInit } from '@angular/core';
 import { Router, RouterModule } from '@angular/router';
 import { ChatGraphService } from '../../core/services/chat-graph.service';
 import { Message } from '../../core/models/chat-graph.model';
@@ -23,7 +16,6 @@ import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
   selector: 'app-scenario-overview',
   imports: [MatCardModule, MatButtonModule, MatChipsModule, MatIconModule, RouterModule],
   templateUrl: './scenario-overview.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './scenario-overview.css',
 })
 export class ScenarioOverview implements OnInit {

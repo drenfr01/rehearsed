@@ -1,12 +1,12 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideAnimations } from '@angular/platform-browser/animations';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
-import { EditAgentDialog, EditAgentDialogData } from './edit-agent-dialog';
+import { EditAgentDialog, EditAgentDialogData, EditAgentDialogResult } from './edit-agent-dialog';
 
 describe('EditAgentDialog', () => {
   let component: EditAgentDialog;
   let fixture: ComponentFixture<EditAgentDialog>;
-  let dialogRefSpy: jasmine.SpyObj<MatDialogRef<EditAgentDialog>>;
+  let dialogRefSpy: jasmine.SpyObj<MatDialogRef<EditAgentDialog, EditAgentDialogResult>>;
 
   const mockData: EditAgentDialogData = {
     agent: {
@@ -62,11 +62,11 @@ describe('EditAgentDialog', () => {
   });
 
   it('should initialize form with agent data', () => {
-    expect(component.editForm.value.name).toBe('Alice');
-    expect(component.editForm.value.scenario_id).toBe(1);
-    expect(component.editForm.value.agent_personality_id).toBe(2);
-    expect(component.editForm.value.voice).toBe('Kore');
-    expect(component.editForm.value.avatar_gcs_uri).toBe('');
+    expect(component.editForm.name().value()).toBe('Alice');
+    expect(component.editForm.scenario_id().value()).toBe(1);
+    expect(component.editForm.agent_personality_id().value()).toBe(2);
+    expect(component.editForm.voice().value()).toBe('Kore');
+    expect(component.editForm.avatar_gcs_uri().value()).toBe('');
   });
 
   it('should expose dialog data', () => {
@@ -84,13 +84,14 @@ describe('EditAgentDialog', () => {
   });
 
   describe('onSave', () => {
-    it('should close dialog with form value when valid', () => {
+    it('should close dialog with model value when valid', () => {
       component.onSave();
       expect(dialogRefSpy.close).toHaveBeenCalledWith(jasmine.objectContaining({ name: 'Alice' }));
     });
 
-    it('should not close dialog when form is invalid', () => {
-      component.editForm.controls['name'].setValue('');
+    it('should not close dialog when name is empty', () => {
+      component.editForm.name().value.set('');
+      expect(component.editForm().invalid()).toBeTrue();
       component.onSave();
       expect(dialogRefSpy.close).not.toHaveBeenCalled();
     });

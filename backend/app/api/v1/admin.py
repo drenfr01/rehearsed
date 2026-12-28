@@ -10,16 +10,14 @@ from fastapi import (
     HTTPException,
     Request,
 )
-from fastapi.security import (
-    HTTPAuthorizationCredentials,
-    HTTPBearer,
-)
 
+from app.api.v1.auth import get_current_session
 from app.api.v1.chatbot import agent as langgraph_agent
 from app.api.v1.deps import get_database_service, unauthorized_exception
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
+from app.models.session import Session
 from app.models.user import User
 from app.schemas.agent import (
     AgentCreate,
@@ -52,7 +50,6 @@ from app.services.database.base import DatabaseService
 from app.utils.auth import (
     TokenType,
     create_access_token,
-    verify_token,
 )
 from app.utils.sanitization import (
     sanitize_email,
@@ -61,42 +58,16 @@ from app.utils.sanitization import (
 )
 
 router = APIRouter()
-security = HTTPBearer()
 
 
 async def get_current_admin_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session: Session = Depends(get_current_session),
     database_service: DatabaseService = Depends(get_database_service),
 ) -> User:
-    """Get the current admin user from a session token.
+    """Get the current admin user from a validated session token.
 
     Only session tokens are accepted — user tokens are rejected.
-
-    Args:
-        credentials: The HTTP authorization credentials containing the JWT token.
-        database_service: The database service instance.
-
-    Returns:
-        User: The authenticated admin user.
-
-    Raises:
-        HTTPException: If the token is invalid, session/user is not found, or user is not an admin.
     """
-    try:
-        token = sanitize_string(credentials.credentials)
-        session_id = verify_token(token, expected_type="session")
-        if session_id is None:
-            logger.error("invalid_token", token_part=token[:10] + "...")
-            raise unauthorized_exception()
-        session_id = sanitize_string(session_id)
-    except ValueError as ve:
-        logger.error("token_validation_failed", error=str(ve), exc_info=True)
-        raise unauthorized_exception()
-
-    session = await database_service.sessions.get_session(session_id)
-    if session is None:
-        raise unauthorized_exception()
-
     user = await database_service.users.get_user(session.user_id)
     if user is None:
         raise unauthorized_exception()

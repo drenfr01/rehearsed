@@ -35,6 +35,11 @@ class ScenarioRepository:
         """
         return self.current_scenario
 
+    def set_current_scenario(self, scenario: Scenario) -> Scenario:
+        """Store an already-loaded scenario as the current scenario."""
+        self.current_scenario = scenario
+        return scenario
+
     def set_scenario(self, scenario_id: int) -> None:
         """Set the scenario data for the currently set scenario.
 
@@ -241,8 +246,6 @@ class ScenarioRepository:
             original = session.get(Scenario, scenario_id)
             if not original:
                 raise HTTPException(status_code=404, detail="Scenario not found")
-            if original.owner_id is not None and original.owner_id != user_id:
-                raise HTTPException(status_code=403, detail="Access denied to this scenario")
 
             # Create the copy with user's owner_id
             new_scenario = Scenario(

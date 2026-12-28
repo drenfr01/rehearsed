@@ -14,7 +14,12 @@ from langfuse import get_client, observe, propagate_attributes
 from pydantic import BaseModel, Field
 
 from app.api.v1.auth import get_current_session
-from app.api.v1.deps import assert_scenario_access, get_database_service
+from app.api.v1.deps import (
+    assert_scenario_access,
+    can_access_owned_resource,
+    can_access_scenario,
+    get_database_service,
+)
 from app.core.config import Environment, settings
 from app.core.logging import logger
 from app.schemas.graph import SummaryFeedbackResponse
@@ -146,8 +151,12 @@ async def _handle_gemini_session(
                         await websocket.send_json({"type": "error", "message": "Scenario or agent not found"})
                         continue
 
-                    if scenario.owner_id is not None and scenario.owner_id != user_id:
+                    if not can_access_scenario(scenario, user_id):
                         await websocket.send_json({"type": "error", "message": "Access denied to this scenario"})
+                        continue
+
+                    if agent.scenario_id != scenario.id or not can_access_owned_resource(agent.owner_id, user_id):
+                        await websocket.send_json({"type": "error", "message": "Access denied to this agent"})
                         continue
 
                     langfuse.update_current_span(

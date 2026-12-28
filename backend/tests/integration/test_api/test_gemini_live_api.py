@@ -164,10 +164,7 @@ class TestSummaryFeedbackEndpoint:
         db_session,
     ):
         """Summary feedback returns 404 for missing scenario and 403 for another user's scenario."""
-        import uuid
-
-        from app.models.scenario import Scenario
-        from app.models.user import User
+        from tests.integration.test_api.helpers import create_scenario, create_user_with_headers
 
         missing = await async_client.post(
             "/api/v1/gemini-live/summary-feedback",
@@ -176,27 +173,8 @@ class TestSummaryFeedbackEndpoint:
         )
         assert missing.status_code == 404
 
-        other = User(
-            email=f"live-owner-{uuid.uuid4().hex[:8]}@example.com",
-            hashed_password=User.hash_password("ValidPassword123!"),
-            is_approved=True,
-        )
-        db_session.add(other)
-        db_session.commit()
-        db_session.refresh(other)
-
-        private_s = Scenario(
-            name="Private Live Scenario",
-            description="Private",
-            overview="Private",
-            system_instructions="Private",
-            initial_prompt="Hi",
-            teaching_objectives="Obj",
-            owner_id=other.id,
-        )
-        db_session.add(private_s)
-        db_session.commit()
-        db_session.refresh(private_s)
+        other, _ = create_user_with_headers(db_session, "live-owner")
+        private_s = create_scenario(db_session, "Private Live Scenario", owner_id=other.id)
 
         forbidden = await async_client.post(
             "/api/v1/gemini-live/summary-feedback",
@@ -387,4 +365,72 @@ class TestGeminiLiveWebSocket:
             err = ws.receive_json()
             assert err["type"] == "error"
             assert "Access denied" in err["message"]
+            ws.send_json({"type": "end"})
+
+    def test_ws_rejects_missing_origin_in_production(self, ws_client: TestClient, auth_token: str):
+        """Missing Origin header is rejected with code 4003 outside the test environment."""
+        from app.core.config import Environment
+
+        with patch("app.api.v1.gemini_live.settings") as mock_settings:
+            mock_settings.ENVIRONMENT = Environment.PRODUCTION
+            mock_settings.ALLOWED_ORIGINS = ["https://app.example.com"]
+            with pytest.raises(WebSocketDisconnect) as exc_info:
+                with ws_client.websocket_connect(f"/api/v1/gemini-live/ws?token={auth_token}") as ws:
+                    ws.receive_text()
+        assert exc_info.value.code == 4003
+
+    def test_ws_setup_denies_other_users_private_agent_and_mismatched_scenario(
+        self,
+        ws_client: TestClient,
+        auth_token: str,
+        db_session,
+        test_scenario,
+        test_agent_personality,
+    ):
+        """WS setup rejects another user's private agent and agents from another scenario."""
+        from app.models.agent import Agent
+        from tests.integration.test_api.helpers import create_scenario, create_user_with_headers, unique_id
+
+        other, _ = create_user_with_headers(db_session, "ws-agent-owner")
+        private_agent = Agent(
+            id=unique_id("priv-agent"),
+            name="Private Student",
+            scenario_id=test_scenario.id,
+            agent_personality_id=test_agent_personality.id,
+            owner_id=other.id,
+        )
+        other_scenario = create_scenario(db_session, "Other Global Scenario", owner_id=None)
+        mismatched_agent = Agent(
+            id=unique_id("mismatch-agent"),
+            name="Other Scenario Student",
+            scenario_id=other_scenario.id,
+            agent_personality_id=test_agent_personality.id,
+            owner_id=None,
+        )
+        db_session.add(private_agent)
+        db_session.add(mismatched_agent)
+        db_session.commit()
+
+        with ws_client.websocket_connect(f"/api/v1/gemini-live/ws?token={auth_token}") as ws:
+            ws.send_json(
+                {
+                    "type": "setup",
+                    "scenario_id": test_scenario.id,
+                    "agent_id": private_agent.id,
+                }
+            )
+            err = ws.receive_json()
+            assert err["type"] == "error"
+            assert "Access denied" in err["message"]
+
+            ws.send_json(
+                {
+                    "type": "setup",
+                    "scenario_id": test_scenario.id,
+                    "agent_id": mismatched_agent.id,
+                }
+            )
+            err2 = ws.receive_json()
+            assert err2["type"] == "error"
+            assert "Access denied" in err2["message"]
             ws.send_json({"type": "end"})

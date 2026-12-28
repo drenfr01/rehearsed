@@ -220,3 +220,14 @@ class TestSettings:
         with patch.dict(os.environ, {"APP_ENV": "test", "ALLOWED_ORIGINS": "*"}, clear=False):
             with pytest.raises(ValueError, match="wildcard"):
                 Settings()
+
+    def test_allowed_origins_trims_single_value_whitespace(self):
+        from app.core.config import Settings
+
+        with patch.dict(os.environ, {"APP_ENV": "test", "ALLOWED_ORIGINS": " * "}, clear=False):
+            with pytest.raises(ValueError, match="wildcard"):
+                Settings()
+
+        with patch.dict(os.environ, {"APP_ENV": "test", "ALLOWED_ORIGINS": " http://localhost:4200 "}, clear=False):
+            s = Settings()
+            assert s.ALLOWED_ORIGINS == ["http://localhost:4200"]

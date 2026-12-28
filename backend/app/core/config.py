@@ -83,13 +83,10 @@ def parse_list_from_env(env_key, default=None):
     if not value:
         return default or []
 
-    # Remove quotes if they exist
-    value = value.strip("\"'")
-    # Handle single value case
-    if "," not in value:
-        return [value]
-    # Split comma-separated values
-    return [item.strip() for item in value.split(",") if item.strip()]
+    # Remove surrounding whitespace and quotes if they exist
+    value = value.strip().strip("\"'")
+    items = [item.strip() for item in value.split(",") if item.strip()]
+    return items if items else (default or [])
 
 
 # Parse dict of lists from environment variables with prefix

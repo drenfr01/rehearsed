@@ -69,17 +69,17 @@ async def get_current_user(
         token = sanitize_string(credentials.credentials)
         user_id = verify_token(token, expected_type="user")
         if user_id is None:
-            logger.error("invalid_token", token_part=token[:10] + "...")
+            logger.warning("invalid_token")
             raise unauthorized_exception()
 
         user_id_int = int(user_id)
     except ValueError as ve:
-        logger.error("token_validation_failed", error=str(ve), exc_info=True)
+        logger.warning("token_validation_failed", error=str(ve))
         raise unauthorized_exception()
 
     user = await database_service.users.get_user(user_id_int)
     if user is None:
-        logger.error("user_not_found", user_id=user_id_int)
+        logger.warning("user_not_found", user_id=user_id_int)
         raise unauthorized_exception()
 
     return user
@@ -105,19 +105,47 @@ async def get_current_session(
         token = sanitize_string(credentials.credentials)
         session_id = verify_token(token, expected_type="session")
         if session_id is None:
-            logger.error("session_id_not_found", token_part=token[:10] + "...")
+            logger.warning("session_id_not_found")
             raise unauthorized_exception()
         session_id = sanitize_string(session_id)
     except ValueError as ve:
-        logger.error("token_validation_failed", error=str(ve), exc_info=True)
+        logger.warning("token_validation_failed", error=str(ve))
         raise unauthorized_exception()
 
     session = await database_service.sessions.get_session(session_id)
     if session is None:
-        logger.error("session_not_found", session_id=session_id)
+        logger.warning("session_not_found", session_id=session_id)
         raise unauthorized_exception()
 
     return session
+
+
+async def resolve_user_from_token(token: str, database_service: DatabaseService) -> User | None:
+    """Resolve a User from either a user JWT or a session JWT.
+
+    Returns ``None`` if the token is invalid, expired, or its backing record does not exist.
+    Raises ``ValueError`` if the token string fails format validation.
+    """
+    cleaned_token = sanitize_string(token)
+    result = verify_token_any_type(cleaned_token)
+    if result is None:
+        return None
+
+    subject, token_type = result
+    if token_type == TokenType.USER:
+        try:
+            user_id = int(subject)
+        except (ValueError, TypeError):
+            return None
+        return await database_service.users.get_user(user_id)
+
+    if token_type == TokenType.SESSION:
+        session = await database_service.sessions.get_session(sanitize_string(subject))
+        if session is None:
+            return None
+        return await database_service.users.get_user(session.user_id)
+
+    return None
 
 
 async def get_current_user_from_any_token(
@@ -131,29 +159,9 @@ async def get_current_user_from_any_token(
     and GET /auth/sessions.
     """
     try:
-        token = sanitize_string(credentials.credentials)
-        result = verify_token_any_type(token)
+        user = await resolve_user_from_token(credentials.credentials, database_service)
     except ValueError as ve:
-        logger.error("token_validation_failed", error=str(ve), exc_info=True)
-        raise unauthorized_exception()
-
-    if result is None:
-        raise unauthorized_exception()
-
-    subject, token_type = result
-
-    if token_type == TokenType.USER:
-        try:
-            user_id = int(subject)
-        except (ValueError, TypeError):
-            raise unauthorized_exception()
-        user = await database_service.users.get_user(user_id)
-    elif token_type == TokenType.SESSION:
-        session = await database_service.sessions.get_session(subject)
-        if session is None:
-            raise unauthorized_exception()
-        user = await database_service.users.get_user(session.user_id)
-    else:
+        logger.warning("token_validation_failed", error=str(ve))
         raise unauthorized_exception()
 
     if user is None:

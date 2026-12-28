@@ -4,7 +4,7 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
-from sqlmodel import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent, AgentPersonality, AgentVoice
 from app.models.feedback import Feedback, FeedbackType
@@ -111,10 +111,6 @@ class TestAdminUsers:
         assert approve_resp.status_code == 200
         assert approve_resp.json()["is_approved"] is True
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Pre-existing bug at admin.py:481: UserRepository has no attribute get_user_sessions; fix in PR 3/4a",
-    )
     async def test_delete_user_succeeds(
         self,
         async_client: AsyncClient,
@@ -286,14 +282,14 @@ class TestAdminAgents:
         self,
         async_client: AsyncClient,
         admin_headers: dict,
-        db_session: Session,
+        db_session: AsyncSession,
         test_scenario: Scenario,
         test_agent_personality: AgentPersonality,
     ):
         """Create, list, get, update, delete global agents with voice lookup."""
         voice = AgentVoice(voice_name="Puck")
         db_session.add(voice)
-        db_session.commit()
+        await db_session.commit()
 
         agent_id = _unique("adm-agent")
         create_resp = await async_client.post(
@@ -412,7 +408,7 @@ class TestAdminFeedback:
         self,
         async_client: AsyncClient,
         admin_headers: dict,
-        db_session: Session,
+        db_session: AsyncSession,
         test_scenario: Scenario,
         test_agent_personality: AgentPersonality,
         test_agent: Agent,
@@ -452,10 +448,6 @@ class TestAdminFeedback:
         )
         assert bad_voice.status_code in (400, 404, 422)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Pre-existing bug: duplicate agent ID IntegrityError returns 500 instead of 409/400; fix in PR 4a",
-    )
     async def test_admin_duplicate_agent_id_returns_409_or_400(
         self,
         async_client: AsyncClient,
@@ -464,7 +456,7 @@ class TestAdminFeedback:
         test_agent_personality: AgentPersonality,
         test_agent: Agent,
     ):
-        """Creating an agent with an existing ID should return 400 or 409."""
+        """Creating an agent with an existing ID should return 409."""
         dup = await async_client.post(
             "/api/v1/admin/agents",
             headers=admin_headers,
@@ -475,7 +467,7 @@ class TestAdminFeedback:
                 "agent_personality_id": test_agent_personality.id,
             },
         )
-        assert dup.status_code in (400, 409)
+        assert dup.status_code == 409
 
     async def test_admin_auth_edge_cases(
         self,

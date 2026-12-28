@@ -33,16 +33,16 @@ def _table_counts(db_session: Session) -> dict[str, int]:
 
 
 @pytest.mark.integration
-def test_seed_all_is_idempotent(db_session: Session):
+def test_seed_all_is_idempotent(sync_db_session: Session):
     """Running seed_all twice populates all reference tables with identical counts."""
     seed_all()
-    first_counts = _table_counts(db_session)
+    first_counts = _table_counts(sync_db_session)
 
     for table_name, count in first_counts.items():
         assert count > 0, f"Expected seeded rows in {table_name}, got 0"
 
     seed_all()
-    second_counts = _table_counts(db_session)
+    second_counts = _table_counts(sync_db_session)
     assert second_counts == first_counts
 
 

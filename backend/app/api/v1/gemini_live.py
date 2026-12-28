@@ -14,11 +14,12 @@ from langfuse import get_client, observe, propagate_attributes
 from pydantic import BaseModel, Field
 
 from app.api.v1.auth import get_current_session
-from app.api.v1.deps import assert_scenario_access, get_database_service
+from app.api.v1.deps import assert_scenario_access, get_database_service, get_uow
 from app.core.config import Environment, settings
 from app.core.logging import logger
 from app.schemas.graph import SummaryFeedbackResponse
 from app.services.database.base import DatabaseService
+from app.services.database.uow import UnitOfWork
 from app.services.gemini_live import (
     GeminiLiveSession,
     build_one_on_one_system_prompt,
@@ -54,14 +55,14 @@ class SummaryFeedbackApiResponse(BaseModel):
 async def get_summary_feedback(
     request: SummaryFeedbackRequest,
     session=Depends(get_current_session),
-    db: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ):
     """Generate summary feedback for a Gemini Live conversation transcript."""
-    scenario = await db.scenarios.get_scenario(request.scenario_id)
+    scenario = await uow.scenarios.get_scenario(request.scenario_id)
     assert_scenario_access(scenario, session.user_id)
 
     conversation = [msg.model_dump() for msg in request.transcript]
-    result = await generate_summary_feedback(request.scenario_id, conversation)
+    result = await generate_summary_feedback(request.scenario_id, conversation, uow=uow)
 
     return SummaryFeedbackApiResponse(summary_feedback=result)
 
@@ -92,7 +93,8 @@ async def _authenticate_websocket(websocket: WebSocket, db: DatabaseService) -> 
             return None
 
         session_id = sanitize_string(session_id)
-        session = await db.sessions.get_session(session_id)
+        async with db.unit_of_work() as uow:
+            session = await uow.sessions.get_session(session_id)
         if session is None:
             await websocket.close(code=4001, reason="Session not found")
             return None
@@ -139,8 +141,9 @@ async def _handle_gemini_session(
                         await websocket.send_json({"type": "error", "message": "scenario_id and agent_id required"})
                         continue
 
-                    scenario = await db.scenarios.get_scenario(scenario_id)
-                    agent = await db.agents.get_agent(agent_id)
+                    async with db.unit_of_work() as uow:
+                        scenario = await uow.scenarios.get_scenario(scenario_id)
+                        agent = await uow.agents.get_agent(agent_id)
 
                     if not scenario or not agent:
                         await websocket.send_json({"type": "error", "message": "Scenario or agent not found"})

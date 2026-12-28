@@ -16,18 +16,19 @@ from fastapi.security import (
 )
 
 from app.api.v1.auth import get_current_user_from_any_token
-from app.api.v1.deps import assert_scenario_access, get_database_service
+from app.api.v1.deps import assert_scenario_access, get_uow
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
 from app.models.scenario import Scenario
 from app.models.user import User
-from app.schemas.agent import AgentPersonalityResponse, AgentResponse
+from app.schemas.agent import AgentResponse
 from app.schemas.scenario import (
     ScenarioRequest,
     ScenarioWithOwnerResponse,
 )
-from app.services.database.base import DatabaseService
+from app.services.content_service import to_agent_response
+from app.services.database.uow import UnitOfWork
 from app.utils.auth import TokenType, verify_token_any_type
 from app.utils.sanitization import sanitize_string
 
@@ -37,13 +38,13 @@ security = HTTPBearer(auto_error=False)  # auto_error=False allows unauthenticat
 
 async def get_optional_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ) -> User | None:
     """Get the current user from the token if provided, otherwise return None.
 
     Args:
         credentials: The optional HTTP authorization credentials.
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         Optional[User]: The authenticated user if token is valid, None otherwise.
@@ -62,14 +63,14 @@ async def get_optional_user(
 
         if token_type == TokenType.SESSION:
             subject = sanitize_string(subject)
-            session = await database_service.sessions.get_session(subject)
+            session = await uow.sessions.get_session(subject)
             if session is None:
                 return None
-            return await database_service.users.get_user(session.user_id)
+            return await uow.users.get_user(session.user_id)
         elif token_type == TokenType.USER:
             try:
                 user_id = int(subject)
-                return await database_service.users.get_user(user_id)
+                return await uow.users.get_user(user_id)
             except (ValueError, TypeError):
                 return None
         return None
@@ -82,7 +83,7 @@ async def get_optional_user(
 async def get_all_scenarios(
     request: Request,
     user: User | None = Depends(get_optional_user),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ) -> list[ScenarioWithOwnerResponse]:
     """Return a list of all scenarios available to the user.
 
@@ -92,7 +93,7 @@ async def get_all_scenarios(
     Args:
         request: The FastAPI request object for rate limiting.
         user: The optional authenticated user.
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         List[ScenarioWithOwnerResponse]: A list of scenarios with ownership info.
@@ -108,10 +109,10 @@ async def get_all_scenarios(
 
         if user:
             # Return global + user's local scenarios
-            scenarios = await database_service.scenarios.get_scenarios_for_user(user.id)
+            scenarios = await uow.scenarios.get_scenarios_for_user(user.id)
         else:
             # Return only global scenarios
-            scenarios = await database_service.scenarios.get_global_scenarios()
+            scenarios = await uow.scenarios.get_global_scenarios()
 
         return [
             ScenarioWithOwnerResponse(
@@ -140,7 +141,7 @@ async def get_scenario_by_id(
     request: Request,
     scenario_id: int,
     user: User | None = Depends(get_optional_user),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ) -> Scenario:
     """Return a scenario by its ID.
 
@@ -148,7 +149,7 @@ async def get_scenario_by_id(
         request: The FastAPI request object for rate limiting.
         scenario_id: The ID of the scenario to get.
         user: The optional authenticated user.
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         Scenario: The scenario with the given ID.
@@ -163,7 +164,7 @@ async def get_scenario_by_id(
             user_id=user.id if user else None,
         )
 
-        scenario = await database_service.scenarios.get_scenario(scenario_id)
+        scenario = await uow.scenarios.get_scenario(scenario_id)
         return assert_scenario_access(scenario, user.id if user else None)
 
     except HTTPException:
@@ -179,7 +180,7 @@ async def set_current_scenario_by_id(
     request: Request,
     scenario_request: ScenarioRequest,
     user: User = Depends(get_current_user_from_any_token),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ) -> Scenario:
     """Set the current scenario by its ID after verifying access.
 
@@ -187,7 +188,7 @@ async def set_current_scenario_by_id(
         request: The FastAPI request object for rate limiting.
         scenario_request: The request object containing the scenario ID.
         user: The authenticated user.
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         Scenario: The scenario that was set.
@@ -202,9 +203,9 @@ async def set_current_scenario_by_id(
             user_id=user.id,
         )
 
-        scenario = await database_service.scenarios.get_scenario(scenario_request.scenario_id)
+        scenario = await uow.scenarios.get_scenario(scenario_request.scenario_id)
         assert_scenario_access(scenario, user.id)
-        return database_service.scenarios.set_scenario(scenario_request.scenario_id)
+        return await uow.scenarios.set_scenario(scenario_request.scenario_id)
 
     except HTTPException:
         raise
@@ -219,7 +220,7 @@ async def get_scenario_agents(
     request: Request,
     scenario_id: int,
     user: User | None = Depends(get_optional_user),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ) -> list[AgentResponse]:
     """Get all agents for a specific scenario.
 
@@ -227,7 +228,7 @@ async def get_scenario_agents(
         request: The FastAPI request object for rate limiting.
         scenario_id: The ID of the scenario to get agents for.
         user: The optional authenticated user.
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         List[AgentResponse]: A list of agents belonging to the scenario.
@@ -243,40 +244,12 @@ async def get_scenario_agents(
         )
 
         # Verify scenario exists and caller has access
-        scenario = await database_service.scenarios.get_scenario(scenario_id)
+        scenario = await uow.scenarios.get_scenario(scenario_id)
         assert_scenario_access(scenario, user.id if user else None)
 
-        agents = await database_service.agents.get_agents_by_scenario(scenario_id)
+        agents = await uow.agents.get_agents_by_scenario(scenario_id)
 
-        return [
-            AgentResponse(
-                id=a.id,
-                name=a.name,
-                scenario_id=a.scenario_id,
-                agent_personality_id=a.agent_personality_id,
-                agent_personality=AgentPersonalityResponse(
-                    id=a.agent_personality.id,
-                    name=a.agent_personality.name,
-                    personality_description=a.agent_personality.personality_description,
-                    created_at=a.agent_personality.created_at,
-                    owner_id=a.agent_personality.owner_id,
-                    is_global=a.agent_personality.owner_id is None,
-                )
-                if a.agent_personality
-                else None,
-                voice=a.voice.voice_name if a.voice else "",
-                display_text_color=a.display_text_color,
-                avatar_gcs_uri=a.avatar_gcs_uri or "",
-                objective=a.objective,
-                instructions=a.instructions,
-                constraints=a.constraints,
-                context=a.context,
-                created_at=a.created_at,
-                owner_id=a.owner_id,
-                is_global=a.owner_id is None,
-            )
-            for a in agents
-        ]
+        return [to_agent_response(a, include_personality=True) for a in agents]
 
     except HTTPException:
         raise

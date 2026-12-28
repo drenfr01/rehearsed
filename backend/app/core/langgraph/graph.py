@@ -145,9 +145,9 @@ class LangGraphBuilder:
 
     @observe(name="fetch_agents")
     async def _fetch_agents(self, scenario_id: int) -> list[Agent]:
-        """Fetch agents for a scenario from the database."""
-        agents = await database_service.agents.get_agents_by_scenario(scenario_id)
-        return agents
+        """Fetch agents for a scenario in a short Unit of Work."""
+        async with database_service.unit_of_work() as uow:
+            return await uow.agents.get_agents_by_scenario(scenario_id)
 
     @observe(name="setup_checkpointer")
     async def _setup_checkpointer(self) -> AsyncPostgresSaver | None:
@@ -392,8 +392,9 @@ class LangGraphBuilder:
     async def _inline_feedback_agent(self, state: GraphState) -> GraphState:
         """This node is used to call the inline feedback agent."""
         self._tag_span_with_model(self.llm_inline_feedback, "inline_feedback")
-        # Database query for feedback config
-        feedback = await database_service.feedback.get_feedback_by_type("inline", self._scenario_id)
+        # Database query for feedback config in a short Unit of Work
+        async with database_service.unit_of_work() as uow:
+            feedback = await uow.feedback.get_feedback_by_type("inline", self._scenario_id)
 
         if feedback is None:
             logger.warning("inline_feedback_not_found", scenario_id=self._scenario_id)

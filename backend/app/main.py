@@ -15,7 +15,7 @@ from fastapi import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from langfuse import Langfuse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -36,7 +36,7 @@ langfuse = Langfuse(
     public_key=os.getenv("LANGFUSE_PUBLIC_KEY"),
     secret_key=os.getenv("LANGFUSE_SECRET_KEY"),
     base_url=os.getenv("LANGFUSE_BASE_URL", "https://us.cloud.langfuse.com"),
-    environment=settings.ENVIRONMENT,
+    environment=settings.ENVIRONMENT.value,
 )
 
 
@@ -50,6 +50,7 @@ async def lifespan(app: FastAPI):
         api_prefix=settings.API_V1_STR,
     )
     yield
+    await database_service.dispose_async()
     logger.info("application_shutdown")
 
 
@@ -69,7 +70,15 @@ app.add_middleware(MetricsMiddleware)
 
 # Set up rate limiter exception handler
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+async def _handle_rate_limit_exceeded(request: Request, exc: Exception) -> Response:
+    """Delegate RateLimitExceeded errors to slowapi's default handler."""
+    assert isinstance(exc, RateLimitExceeded)  # noqa: S101
+    return _rate_limit_exceeded_handler(request, exc)
+
+
+app.add_exception_handler(RateLimitExceeded, _handle_rate_limit_exceeded)
 
 
 # Add validation exception handler
@@ -99,7 +108,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         formatted_errors.append({"field": loc, "message": error["msg"]})
 
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={"detail": "Validation error", "errors": formatted_errors},
     )
 
@@ -134,7 +143,7 @@ async def root(request: Request):
 
 @app.get("/health")
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["health"][0])
-async def health_check(request: Request) -> dict[str, Any]:
+async def health_check(request: Request) -> JSONResponse:
     """Health check endpoint with environment-specific information.
 
     Returns:

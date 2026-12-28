@@ -1,13 +1,16 @@
 """Dependencies for API endpoints.
 
-This module provides dependency injection functions for common services
-used across API routes.
+This module provides dependency injection functions for request-scoped
+database sessions, Units of Work, and shared services across API routes.
 """
 
-from fastapi import HTTPException
+from collections.abc import AsyncGenerator
+
+from fastapi import Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.scenario import Scenario
-from app.services.database import database_service
+from app.services.database import UnitOfWork, database_service
 from app.services.database.base import DatabaseService
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
 
@@ -37,19 +40,27 @@ def assert_scenario_access(scenario: Scenario | None, user_id: int | None) -> Sc
     return scenario
 
 
-def get_database_service() -> DatabaseService:
-    """Get the singleton database service instance.
+async def get_db_session() -> AsyncGenerator[AsyncSession]:
+    """Yield a request-scoped AsyncSession committing on success and rolling back on error."""
+    async with database_service.session() as session:
+        try:
+            yield session
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
 
-    Returns:
-        DatabaseService: The singleton database service instance.
-    """
+
+def get_uow(session: AsyncSession = Depends(get_db_session)) -> UnitOfWork:
+    """Provide a request-scoped UnitOfWork bound to the active AsyncSession."""
+    return UnitOfWork(session, db_service=database_service)
+
+
+def get_database_service() -> DatabaseService:
+    """Get the singleton database service instance (used by WebSockets and health checks)."""
     return database_service
 
 
 def get_text_to_speech_service() -> GeminiTextToSpeech:
-    """Get the singleton text-to-speech service instance.
-
-    Returns:
-        GeminiTextToSpeech: The singleton text-to-speech service instance.
-    """
+    """Get the singleton text-to-speech service instance."""
     return text_to_speech_service

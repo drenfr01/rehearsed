@@ -1,235 +1,238 @@
-"""Base database service with connection pool management and model registry."""
+"""Base database service with async connection pool management and Unit of Work."""
+
+from __future__ import annotations
 
 import os
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
-from sqlalchemy.engine import Engine
+from sqlalchemy import select
+from sqlalchemy.engine import URL, Engine
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.pool import QueuePool
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
 from app.core.config import Environment, settings
 from app.core.logging import logger
-from app.services.database.agent import AgentRepository
-from app.services.database.agent_llm_config import AgentLlmConfigRepository
-from app.services.database.avatar import AvatarRepository
-from app.services.database.feedback import FeedbackRepository
-from app.services.database.llm_model import LlmModelRepository
-from app.services.database.scenario import ScenarioRepository
-from app.services.database.session import SessionRepository
-from app.services.database.user import UserRepository
+from app.services.database.uow import UnitOfWork
+
+if TYPE_CHECKING:
+    from app.models.scenario import Scenario
+
+
+def _convert_url_to_async(raw_url: str) -> str:
+    """Convert a sync Postgres or SQLite URL string to its async driver equivalent."""
+    if raw_url.startswith("postgresql+asyncpg://") or raw_url.startswith("sqlite+aiosqlite://"):
+        return raw_url
+    if raw_url.startswith("postgresql+psycopg2://"):
+        return raw_url.replace("postgresql+psycopg2://", "postgresql+asyncpg://", 1)
+    if raw_url.startswith("postgresql://"):
+        return raw_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    if raw_url.startswith("sqlite://"):
+        return raw_url.replace("sqlite://", "sqlite+aiosqlite://", 1)
+    return raw_url
+
+
+def build_database_url(*, async_driver: bool) -> URL | str:
+    """Build a SQLAlchemy database URL safely for sync or async drivers."""
+    override = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
+    if override:
+        return _convert_url_to_async(override) if async_driver else override
+
+    drivername = "postgresql+asyncpg" if async_driver else "postgresql+psycopg2"
+    if settings.ENVIRONMENT == Environment.PRODUCTION:
+        return URL.create(
+            drivername=drivername,
+            username=settings.POSTGRES_USER,
+            password=settings.POSTGRES_PASSWORD,
+            database=settings.POSTGRES_DB,
+            query={"host": f"/cloudsql/{settings.POSTGRES_HOST}"},
+        )
+
+    return URL.create(
+        drivername=drivername,
+        username=settings.POSTGRES_USER,
+        password=settings.POSTGRES_PASSWORD,
+        host=settings.POSTGRES_HOST,
+        port=settings.POSTGRES_PORT,
+        database=settings.POSTGRES_DB,
+    )
 
 
 class DatabaseService:
-    """Database service with connection pool management and model registry.
+    """Manages lazy sync/async SQLAlchemy engines and request-scoped Units of Work."""
 
-    This class manages:
-    - Lazy loading of the database engine for easier testing
-    - Connection pool configuration
-    - Repository instances for each model
-    """
-
-    def __init__(self):
-        """Initialize database service with repositories."""
+    def __init__(self) -> None:
+        """Initialize empty engine slots and transitional scenario state."""
         self._engine: Engine | None = None
-
-        # Attach repositories as instance variables
-        self._users = None
-        self._sessions = None
-        self._scenarios = None
-        self._agents = None
-        self._avatars = None
-        self._feedback = None
-        self._llm_models = None
-        self._agent_llm_config = None
-
-        logger.info(
-            "database_service_initialized",
-            repositories=[
-                "users",
-                "sessions",
-                "scenarios",
-                "agents",
-                "avatars",
-                "feedback",
-                "llm_models",
-                "agent_llm_config",
-            ],
-        )
+        self._async_engine: AsyncEngine | None = None
+        self._async_session_factory: async_sessionmaker[AsyncSession] | None = None
+        self._test_connection: AsyncConnection | None = None
+        # Transitional until PR 4b replaces global current_scenario with per-run state.
+        self.current_scenario: Scenario | None = None
+        logger.info("database_service_initialized")
 
     def get_connection_url(self) -> str:
-        """Get the database connection URL based on environment.
-
-        Precedence: TEST_DATABASE_URL, DATABASE_URL, then POSTGRES_* settings.
-
-        Returns:
-            Connection URL string
-        """
-        env_url = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
-        if env_url:
-            return env_url
-
-        if settings.ENVIRONMENT == Environment.PRODUCTION:
-            return (
-                f"postgresql+psycopg2://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
-                f"@/rehearsed?host=/cloudsql/{settings.POSTGRES_HOST}"
-            )
-        return (
-            f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
-            f"@{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
-        )
-
-    def _get_connection_url(self) -> str:
-        """Backward-compatible wrapper around :meth:`get_connection_url`."""
-        return self.get_connection_url()
+        """Return the sync database connection URL string."""
+        url = build_database_url(async_driver=False)
+        return url.render_as_string(hide_password=False) if hasattr(url, "render_as_string") else str(url)
 
     def _initialize_engine(self) -> None:
-        """Initialize the database engine if it hasn't been initialized yet."""
+        """Initialize the lazy sync engine (used by Alembic and CLI seeders)."""
         if self._engine is not None:
             return
-
         try:
-            connection_url = self.get_connection_url()
-
-            # Use different pool settings for SQLite vs PostgreSQL
-            test_db_url = os.getenv("TEST_DATABASE_URL", "")
-            is_sqlite = "sqlite" in connection_url or (test_db_url and test_db_url.startswith("sqlite"))
-
-            pool_size = settings.POSTGRES_POOL_SIZE
-            max_overflow = settings.POSTGRES_MAX_OVERFLOW
-
-            if is_sqlite:
-                # SQLite doesn't support connection pooling the same way
-                self._engine = create_engine(
-                    connection_url,
-                    connect_args={"check_same_thread": False},
-                    echo=False,
-                )
+            url = build_database_url(async_driver=False)
+            url_str = str(url)
+            if url_str.startswith("sqlite"):
+                self._engine = create_engine(url, connect_args={"check_same_thread": False}, echo=False)
             else:
                 self._engine = create_engine(
-                    connection_url,
+                    url,
                     pool_pre_ping=True,
-                    poolclass=QueuePool,
-                    pool_size=pool_size,
-                    max_overflow=max_overflow,
-                    pool_timeout=30,  # Connection timeout (seconds)
-                    pool_recycle=1800,  # Recycle connections after 30 minutes
+                    pool_size=settings.POSTGRES_POOL_SIZE,
+                    max_overflow=settings.POSTGRES_MAX_OVERFLOW,
+                    pool_timeout=30,
+                    pool_recycle=1800,
                 )
-
-            self._init_repositories(self._engine)
-
             logger.info(
                 "database_engine_initialized",
                 environment=settings.ENVIRONMENT.value,
-                pool_size=pool_size,
-                max_overflow=max_overflow,
+                pool_size=settings.POSTGRES_POOL_SIZE,
+                max_overflow=settings.POSTGRES_MAX_OVERFLOW,
             )
         except SQLAlchemyError as e:
             logger.error("database_initialization_error", error=str(e), environment=settings.ENVIRONMENT.value)
-            raise SQLAlchemyError(f"Database initialization error: {str(e)}")
+            raise SQLAlchemyError(f"Database initialization error: {e}")
 
-    def _init_repositories(self, engine: Engine) -> None:
-        """Initialize all repositories with the given engine."""
-        self._users = UserRepository(engine)
-        self._sessions = SessionRepository(engine)
-        self._scenarios = ScenarioRepository(engine)
-        self._agents = AgentRepository(engine)
-        self._avatars = AvatarRepository(engine)
-        self._feedback = FeedbackRepository(engine)
-        self._llm_models = LlmModelRepository(engine)
-        self._agent_llm_config = AgentLlmConfigRepository(engine)
+    def _initialize_async_engine(self) -> None:
+        """Initialize the lazy async SQLAlchemy engine and session factory."""
+        if self._async_engine is not None and self._async_session_factory is not None:
+            return
+        try:
+            url = build_database_url(async_driver=True)
+            url_str = str(url)
+            if url_str.startswith("sqlite"):
+                kwargs: dict[str, object] = {"connect_args": {"check_same_thread": False}, "echo": False}
+                if url_str == "sqlite+aiosqlite:///:memory:":
+                    kwargs["poolclass"] = StaticPool
+                self._async_engine = create_async_engine(url, **kwargs)
+            else:
+                self._async_engine = create_async_engine(
+                    url,
+                    pool_pre_ping=True,
+                    pool_size=settings.POSTGRES_POOL_SIZE,
+                    max_overflow=settings.POSTGRES_MAX_OVERFLOW,
+                    pool_timeout=30,
+                    pool_recycle=1800,
+                )
+            self._async_session_factory = async_sessionmaker(
+                self._async_engine,
+                class_=AsyncSession,
+                expire_on_commit=False,
+            )
+            logger.info(
+                "async_database_engine_initialized",
+                environment=settings.ENVIRONMENT.value,
+                pool_size=settings.POSTGRES_POOL_SIZE,
+                max_overflow=settings.POSTGRES_MAX_OVERFLOW,
+            )
+        except SQLAlchemyError as e:
+            logger.error("async_database_initialization_error", error=str(e), environment=settings.ENVIRONMENT.value)
+            raise SQLAlchemyError(f"Async database initialization error: {e}")
 
     @property
     def engine(self) -> Engine:
-        """Get or create the database engine (lazy loading).
-
-        Returns:
-            SQLModel Engine instance
-        """
+        """Return or initialize the sync Engine."""
         self._initialize_engine()
+        assert self._engine is not None  # noqa: S101
         return self._engine
 
     @engine.setter
     def engine(self, engine: Engine | None) -> None:
-        """Set the database engine and update all repositories (useful for testing).
-
-        Args:
-            engine: The engine to use, or None to reset to lazy loading
-        """
+        """Override the sync Engine (used by tests and CLI tooling)."""
         self._engine = engine
 
-        # Update all repositories with the new engine
-        if engine:
-            self._init_repositories(engine)
+    @property
+    def async_engine(self) -> AsyncEngine:
+        """Return or initialize the async Engine."""
+        self._initialize_async_engine()
+        assert self._async_engine is not None  # noqa: S101
+        return self._async_engine
+
+    @property
+    def async_session_factory(self) -> async_sessionmaker[AsyncSession]:
+        """Return or initialize the async sessionmaker."""
+        self._initialize_async_engine()
+        assert self._async_session_factory is not None  # noqa: S101
+        return self._async_session_factory
+
+    def set_async_engine(self, engine: AsyncEngine | None) -> None:
+        """Override the async Engine and rebuild its sessionmaker (used by tests)."""
+        self._async_engine = engine
+        self._async_session_factory = (
+            async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False) if engine is not None else None
+        )
+
+    def bind_test_connection(self, connection: AsyncConnection | None) -> None:
+        """Bind a test transaction connection for SAVEPOINT-isolated sessions."""
+        self._test_connection = connection
 
     def reset_engine(self) -> None:
-        """Reset the engine to None, forcing recreation on next access."""
+        """Dispose and clear the sync Engine."""
         if self._engine is not None:
             self._engine.dispose()
         self._engine = None
 
-    @property
-    def users(self):
-        """Get the users repository."""
-        return self._users
+    async def dispose_async(self) -> None:
+        """Dispose and clear the async Engine and sessionmaker."""
+        if self._async_engine is not None:
+            await self._async_engine.dispose()
+        self._async_engine = None
+        self._async_session_factory = None
+        self._test_connection = None
 
-    @property
-    def sessions(self):
-        """Get the sessions repository."""
-        return self._sessions
+    @asynccontextmanager
+    async def session(self) -> AsyncGenerator[AsyncSession]:
+        """Yield an AsyncSession, using SAVEPOINT mode when bound to a test connection."""
+        if self._test_connection is not None:
+            async with AsyncSession(
+                bind=self._test_connection,
+                expire_on_commit=False,
+                join_transaction_mode="create_savepoint",
+            ) as db_session:
+                yield db_session
+            return
 
-    @property
-    def scenarios(self):
-        """Get the scenarios repository."""
-        return self._scenarios
+        async with self.async_session_factory() as db_session:
+            yield db_session
 
-    @property
-    def agents(self):
-        """Get the agents repository."""
-        return self._agents
-
-    @property
-    def avatars(self):
-        """Get the avatars repository."""
-        return self._avatars
-
-    @property
-    def feedback(self):
-        """Get the feedback repository."""
-        return self._feedback
-
-    @property
-    def llm_models(self):
-        """Get the LLM models repository."""
-        return self._llm_models
-
-    @property
-    def agent_llm_config(self):
-        """Get the agent LLM config repository."""
-        return self._agent_llm_config
-
-    def get_session_maker(self):
-        """Get a session maker for creating database sessions.
-
-        Returns:
-            Session: A SQLModel session maker
-        """
-        from sqlmodel import Session
-
-        return Session(self.engine)
+    @asynccontextmanager
+    async def unit_of_work(self) -> AsyncGenerator[UnitOfWork]:
+        """Yield a transactional UnitOfWork that commits on exit or rolls back on error."""
+        async with self.session() as db_session:
+            uow = UnitOfWork(db_session, db_service=self)
+            try:
+                yield uow
+                await db_session.commit()
+            except Exception:
+                await db_session.rollback()
+                raise
 
     async def health_check(self) -> bool:
-        """Check database connection health.
-
-        Returns:
-            bool: True if database is healthy, False otherwise
-        """
+        """Check async database connectivity with a lightweight SELECT 1 query."""
         try:
-            from sqlmodel import Session, select
-
-            with Session(self.engine) as session:
-                # Execute a simple query to check connection
-                session.exec(select(1)).first()
-                return True
+            async with self.session() as db_session:
+                await db_session.execute(select(1))
+            return True
         except Exception as e:
             logger.error("database_health_check_failed", error=str(e))
             return False

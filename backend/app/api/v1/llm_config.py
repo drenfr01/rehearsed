@@ -9,17 +9,17 @@ from fastapi import (
     Request,
 )
 from fastapi.security import (
+    HTTPAuthorizationCredentials,
     HTTPBearer,
 )
 from pydantic import BaseModel
 
 from app.api.v1.admin import get_current_admin_user
-from app.api.v1.chatbot import agent as langgraph_agent
-from app.api.v1.deps import get_database_service
+from app.api.v1.deps import get_uow
 from app.core.limiter import limiter
 from app.core.logging import logger
 from app.models.user import User
-from app.services.database.base import DatabaseService
+from app.services.database.uow import UnitOfWork
 
 router = APIRouter()
 security = HTTPBearer()
@@ -45,13 +45,13 @@ class AgentLlmConfigUpdateRequest(BaseModel):
 async def get_agent_llm_configs(
     request: Request,
     current_user: User = Depends(get_current_admin_user),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ) -> list[AgentLlmConfigResponse]:
     """Get all agent-to-LLM configurations."""
-    configs = await database_service.agent_llm_config.get_all_configs()
+    configs = await uow.agent_llm_config.get_all_configs()
     result = []
     for c in configs:
-        model = await database_service.llm_models.get_model(c.llm_model_id)
+        model = await uow.llm_models.get_model(c.llm_model_id)
         result.append(
             AgentLlmConfigResponse(
                 agent_type=c.agent_type.value,
@@ -68,21 +68,14 @@ async def update_agent_llm_config(
     request: Request,
     body: AgentLlmConfigUpdateRequest,
     current_user: User = Depends(get_current_admin_user),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ) -> AgentLlmConfigResponse:
-    """Update the LLM model for a specific agent type.
-
-    This also invalidates any cached LLM instances so the change
-    takes effect on the next request.
-    """
-    config = await database_service.agent_llm_config.update_config(
+    """Update the LLM model for a specific agent type."""
+    config = await uow.agent_llm_config.update_config(
         agent_type=body.agent_type,
         llm_model_id=body.llm_model_id,
     )
-    model = await database_service.llm_models.get_model(config.llm_model_id)
-
-    # Invalidate cached LLMs so the new model is picked up
-    langgraph_agent.invalidate_llms()
+    model = await uow.llm_models.get_model(config.llm_model_id)
     logger.info(
         "llm_config_updated_by_admin",
         admin_user_id=current_user.id,

@@ -19,7 +19,7 @@ from fastapi.security import (
     HTTPBearer,
 )
 
-from app.api.v1.deps import get_database_service, unauthorized_exception
+from app.api.v1.deps import get_uow, unauthorized_exception
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
@@ -32,7 +32,7 @@ from app.schemas.auth import (
     TokenResponse,
     UserCreate,
 )
-from app.services.database.base import DatabaseService
+from app.services.database.uow import UnitOfWork
 from app.utils.auth import (
     TokenType,
     create_access_token,
@@ -51,13 +51,13 @@ security = HTTPBearer()
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ) -> User:
     """Get the current user ID from the token.
 
     Args:
         credentials: The HTTP authorization credentials containing the JWT token.
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         User: The user extracted from the token.
@@ -77,7 +77,7 @@ async def get_current_user(
         logger.error("token_validation_failed", error=str(ve), exc_info=True)
         raise unauthorized_exception()
 
-    user = await database_service.users.get_user(user_id_int)
+    user = await uow.users.get_user(user_id_int)
     if user is None:
         logger.error("user_not_found", user_id=user_id_int)
         raise unauthorized_exception()
@@ -87,13 +87,13 @@ async def get_current_user(
 
 async def get_current_session(
     credentials: HTTPAuthorizationCredentials = Depends(security),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ) -> Session:
     """Get the current session ID from the token.
 
     Args:
         credentials: The HTTP authorization credentials containing the JWT token.
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         Session: The session extracted from the token.
@@ -112,7 +112,7 @@ async def get_current_session(
         logger.error("token_validation_failed", error=str(ve), exc_info=True)
         raise unauthorized_exception()
 
-    session = await database_service.sessions.get_session(session_id)
+    session = await uow.sessions.get_session(session_id)
     if session is None:
         logger.error("session_not_found", session_id=session_id)
         raise unauthorized_exception()
@@ -122,7 +122,7 @@ async def get_current_session(
 
 async def get_current_user_from_any_token(
     credentials: HTTPAuthorizationCredentials = Depends(security),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ) -> User:
     """Resolve a User from either a user token or a session token.
 
@@ -147,12 +147,12 @@ async def get_current_user_from_any_token(
             user_id = int(subject)
         except (ValueError, TypeError):
             raise unauthorized_exception()
-        user = await database_service.users.get_user(user_id)
+        user = await uow.users.get_user(user_id)
     elif token_type == TokenType.SESSION:
-        session = await database_service.sessions.get_session(subject)
+        session = await uow.sessions.get_session(subject)
         if session is None:
             raise unauthorized_exception()
-        user = await database_service.users.get_user(session.user_id)
+        user = await uow.users.get_user(session.user_id)
     else:
         raise unauthorized_exception()
 
@@ -166,7 +166,7 @@ async def get_current_user_from_any_token(
 async def register(
     request: Request,
     user_data: UserCreate,
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ):
     """Register a new user account (requires admin approval).
 
@@ -176,7 +176,7 @@ async def register(
     Args:
         request: The FastAPI request object for rate limiting.
         user_data: User registration data containing email and password.
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         RegistrationResponse: Success message and registered email.
@@ -189,7 +189,7 @@ async def register(
         sanitized_email = sanitize_email(user_data.email)
 
         # Check if user exists
-        if await database_service.users.get_user_by_email(sanitized_email):
+        if await uow.users.get_user_by_email(sanitized_email):
             raise HTTPException(status_code=400, detail="Email already registered")
 
         # Extract and validate password
@@ -197,7 +197,7 @@ async def register(
         validate_password_strength(password)
 
         # Create unapproved user
-        user = await database_service.users.create_user(
+        user = await uow.users.create_user(
             email=sanitized_email,
             password=User.hash_password(password),
             is_approved=False,
@@ -226,7 +226,7 @@ async def login(
     username: str = Form(...),
     password: str = Form(...),
     grant_type: str = Form(default="password"),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ):
     """Login a user.
 
@@ -235,7 +235,7 @@ async def login(
         username: User's email
         password: User's password
         grant_type: Must be "password"
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         TokenResponse: Access token information
@@ -256,7 +256,7 @@ async def login(
                 detail="Unsupported grant type. Must be 'password'",
             )
 
-        user = await database_service.users.get_user_by_email(username)
+        user = await uow.users.get_user_by_email(username)
         if not user or not user.verify_password(password):
             raise HTTPException(
                 status_code=401,
@@ -287,13 +287,13 @@ async def login(
 @router.post("/session", response_model=SessionResponse)
 async def create_session(
     user: User = Depends(get_current_user_from_any_token),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ):
     """Create a new chat session for the authenticated user.
 
     Args:
         user: The authenticated user (resolved from user or session token)
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         SessionResponse: The session ID, name, and access token
@@ -303,7 +303,7 @@ async def create_session(
         session_id = str(uuid.uuid4())
 
         # Create session in database
-        session = await database_service.sessions.create_session(session_id, user.id)
+        session = await uow.sessions.create_session(session_id, user.id)
 
         # Create access token for the session with is_admin claim
         token = create_access_token(
@@ -331,7 +331,7 @@ async def update_session_name(
     session_id: str,
     name: str = Form(...),
     current_session: Session = Depends(get_current_session),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ):
     """Update a session's name.
 
@@ -339,7 +339,7 @@ async def update_session_name(
         session_id: The ID of the session to update
         name: The new name for the session
         current_session: The current session from auth
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         SessionResponse: The updated session information
@@ -355,10 +355,10 @@ async def update_session_name(
             raise HTTPException(status_code=403, detail="Cannot modify other sessions")
 
         # Update the session name
-        session = await database_service.sessions.update_session_name(sanitized_session_id, sanitized_name)
+        session = await uow.sessions.update_session_name(sanitized_session_id, sanitized_name)
 
         # Re-mint session token with is_admin claim
-        user = await database_service.users.get_user(current_session.user_id)
+        user = await uow.users.get_user(current_session.user_id)
         token = create_access_token(
             sanitized_session_id,
             token_type=TokenType.SESSION,
@@ -375,14 +375,14 @@ async def update_session_name(
 async def delete_session(
     session_id: str,
     current_session: Session = Depends(get_current_session),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ):
     """Delete a session for the authenticated user.
 
     Args:
         session_id: The ID of the session to delete
         current_session: The current session from auth
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         None
@@ -397,7 +397,7 @@ async def delete_session(
             raise HTTPException(status_code=403, detail="Cannot delete other sessions")
 
         # Delete the session
-        await database_service.sessions.delete_session(sanitized_session_id)
+        await uow.sessions.delete_session(sanitized_session_id)
 
         logger.info("session_deleted", session_id=session_id, user_id=current_session.user_id)
     except ValueError as ve:
@@ -408,19 +408,19 @@ async def delete_session(
 @router.get("/sessions", response_model=list[SessionListItem])
 async def get_user_sessions(
     user: User = Depends(get_current_user_from_any_token),
-    database_service: DatabaseService = Depends(get_database_service),
+    uow: UnitOfWork = Depends(get_uow),
 ):
     """Get all session IDs for the authenticated user.
 
     Args:
         user: The authenticated user (resolved from user or session token)
-        database_service: The database service instance.
+        uow: The request-scoped Unit of Work.
 
     Returns:
         List[SessionListItem]: List of sessions (without tokens)
     """
     try:
-        sessions = await database_service.sessions.get_user_sessions(user.id)
+        sessions = await uow.sessions.get_user_sessions(user.id)
         return [
             SessionListItem(
                 session_id=sanitize_string(session.id),

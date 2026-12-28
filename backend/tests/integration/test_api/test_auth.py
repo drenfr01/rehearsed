@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 from httpx import AsyncClient
-from sqlmodel import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.session import Session as ChatSession
 from app.models.user import User
@@ -177,7 +177,7 @@ class TestSessions:
         async_client: AsyncClient,
         authenticated_headers: dict,
         test_chat_session: ChatSession,
-        db_session: Session,
+        db_session: AsyncSession,
         test_user: User,
     ):
         """Owner can rename own session; attempting to rename another session returns 403."""
@@ -192,7 +192,7 @@ class TestSessions:
 
         other_session = ChatSession(id=str(uuid.uuid4()), user_id=test_user.id, name="Other")
         db_session.add(other_session)
-        db_session.commit()
+        await db_session.commit()
 
         forbidden_resp = await async_client.patch(
             f"/api/v1/auth/session/{other_session.id}/name",
@@ -206,13 +206,13 @@ class TestSessions:
         async_client: AsyncClient,
         authenticated_headers: dict,
         test_chat_session: ChatSession,
-        db_session: Session,
+        db_session: AsyncSession,
         test_user: User,
     ):
         """Owner can delete own session; deleting another session returns 403."""
         other_session = ChatSession(id=str(uuid.uuid4()), user_id=test_user.id, name="Other Delete")
         db_session.add(other_session)
-        db_session.commit()
+        await db_session.commit()
 
         forbidden_resp = await async_client.delete(
             f"/api/v1/auth/session/{other_session.id}",

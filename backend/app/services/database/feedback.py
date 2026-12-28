@@ -1,392 +1,153 @@
-"""Feedback database repository."""
+"""Feedback database repository (async)."""
 
 from fastapi import HTTPException
-from sqlalchemy import or_
-from sqlalchemy.engine import Engine
-from sqlmodel import Session, select
+from sqlalchemy import asc, or_
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
 
 from app.core.logging import logger
 from app.models.feedback import Feedback, FeedbackType
+from app.services.database.params import FeedbackCreateData, FeedbackUpdateData
+
+
+def _check_owner(owner_id: int | None, resource_owner_id: int | None, action: str) -> None:
+    """Raise 403 when an owner-scoped operation targets another user's feedback."""
+    if owner_id is not None and resource_owner_id != owner_id:
+        raise HTTPException(status_code=403, detail=f"You don't have permission to {action} this feedback")
+
+
+def _coerce_feedback_type(feedback_type: FeedbackType | str) -> FeedbackType:
+    """Normalize a string or enum value into a FeedbackType."""
+    return FeedbackType(feedback_type) if isinstance(feedback_type, str) else feedback_type
 
 
 class FeedbackRepository:
-    """Repository for Feedback model database operations."""
+    """Async repository for Feedback model database operations."""
 
-    def __init__(self, engine: Engine):
-        """Initialize feedback repository with database engine.
-
-        Args:
-            engine: The SQLModel Engine instance
-        """
-        self._engine = engine
-
-    @property
-    def engine(self) -> Engine:
-        """Get the database engine."""
-        return self._engine
+    def __init__(self, session: AsyncSession) -> None:
+        """Initialize repository with a request-scoped AsyncSession."""
+        self._session = session
 
     async def get_feedback(self, feedback_id: int) -> Feedback | None:
-        """Get a feedback by ID.
-
-        Args:
-            feedback_id: The ID of the feedback to retrieve
-
-        Returns:
-            Optional[Feedback]: The feedback if found, None otherwise
-        """
-        with Session(self.engine) as session:
-            statement = select(Feedback).where(Feedback.id == feedback_id)
-            feedback = session.exec(statement).first()
-            return feedback
+        """Get a feedback record by ID."""
+        return await self._session.get(Feedback, feedback_id)
 
     async def get_feedback_by_type(self, feedback_type: FeedbackType | str, scenario_id: int) -> Feedback | None:
-        """Get a feedback by type and scenario.
-
-        Args:
-            feedback_type: The type of feedback to retrieve (FeedbackType.INLINE or FeedbackType.SUMMARY)
-            scenario_id: The ID of the scenario to get feedback for
-
-        Returns:
-            Optional[Feedback]: The feedback if found, None otherwise
-        """
-        # Convert string to enum if needed
-        if isinstance(feedback_type, str):
-            feedback_type = FeedbackType(feedback_type)
-        with Session(self.engine) as session:
-            statement = select(Feedback).where(
-                Feedback.feedback_type == feedback_type, Feedback.scenario_id == scenario_id
-            )
-            feedback = session.exec(statement).first()
-            return feedback
+        """Get feedback configuration by type and scenario."""
+        resolved_type = _coerce_feedback_type(feedback_type)
+        statement = select(Feedback).where(
+            col(Feedback.feedback_type) == resolved_type,
+            col(Feedback.scenario_id) == scenario_id,
+        )
+        result = await self._session.execute(statement)
+        return result.scalars().first()
 
     async def get_all_feedback(self) -> list[Feedback]:
-        """Get all feedback in the system.
+        """Get all feedback records ordered by creation timestamp."""
+        result = await self._session.execute(select(Feedback).order_by(asc(col(Feedback.created_at))))
+        return list(result.scalars().all())
 
-        Returns:
-            List[Feedback]: List of all feedback
-        """
-        with Session(self.engine) as session:
-            statement = select(Feedback).order_by(Feedback.created_at)
-            feedbacks = session.exec(statement).all()
-            return feedbacks
-
-    async def create_feedback(
-        self,
-        feedback_type: FeedbackType | str,
-        scenario_id: int,
-        objective: str,
-        instructions: str,
-        constraints: str,
-        context: str,
-        output_format: str = "",
-    ) -> Feedback:
-        """Create a new feedback.
-
-        Args:
-            feedback_type: Type of feedback ("inline" or "summary")
-            scenario_id: The ID of the scenario this feedback belongs to
-            objective: The objective of the feedback
-            instructions: The instructions for the feedback
-            constraints: The constraints for the feedback
-            context: The context for the feedback
-            output_format: The output format for the feedback
-
-        Returns:
-            Feedback: The created feedback
-        """
-        # Convert string to enum if needed
-        if isinstance(feedback_type, str):
-            feedback_type = FeedbackType(feedback_type)
-
-        with Session(self.engine) as session:
-            feedback = Feedback(
-                feedback_type=feedback_type,
-                scenario_id=scenario_id,
-                objective=objective,
-                instructions=instructions,
-                constraints=constraints,
-                context=context,
-                output_format=output_format,
-            )
-            session.add(feedback)
-            session.commit()
-            session.refresh(feedback)
-            logger.info(
-                "feedback_created", feedback_id=feedback.id, feedback_type=feedback_type.value, scenario_id=scenario_id
-            )
-            return feedback
+    async def create_feedback(self, data: FeedbackCreateData) -> Feedback:
+        """Create global or user-local feedback configuration."""
+        resolved_type = _coerce_feedback_type(data.feedback_type)
+        feedback = Feedback(
+            feedback_type=resolved_type,
+            scenario_id=data.scenario_id,
+            objective=data.objective,
+            instructions=data.instructions,
+            constraints=data.constraints,
+            context=data.context,
+            output_format=data.output_format,
+            owner_id=data.owner_id,
+        )
+        self._session.add(feedback)
+        await self._session.flush()
+        await self._session.refresh(feedback)
+        logger.info(
+            "feedback_created",
+            feedback_id=feedback.id,
+            feedback_type=resolved_type.value,
+            scenario_id=data.scenario_id,
+            owner_id=data.owner_id,
+        )
+        return feedback
 
     async def update_feedback(
         self,
         feedback_id: int,
-        feedback_type: FeedbackType | str | None = None,
-        scenario_id: int | None = None,
-        objective: str | None = None,
-        instructions: str | None = None,
-        constraints: str | None = None,
-        context: str | None = None,
-        output_format: str | None = None,
+        data: FeedbackUpdateData,
+        *,
+        owner_id: int | None = None,
     ) -> Feedback:
-        """Update a feedback's attributes.
+        """Update feedback configuration with optional ownership enforcement."""
+        feedback = await self._session.get(Feedback, feedback_id)
+        if not feedback:
+            raise HTTPException(status_code=404, detail="Feedback not found")
+        _check_owner(owner_id, feedback.owner_id, "edit")
 
-        Args:
-            feedback_id: The ID of the feedback to update
-            feedback_type: Optional new feedback type
-            scenario_id: Optional new scenario ID
-            objective: Optional new objective
-            instructions: Optional new instructions
-            constraints: Optional new constraints
-            context: Optional new context
-            output_format: Optional new output format
+        if data.feedback_type is not None:
+            feedback.feedback_type = _coerce_feedback_type(data.feedback_type)
+        for field_name in ("scenario_id", "objective", "instructions", "constraints", "context", "output_format"):
+            value = getattr(data, field_name)
+            if value is not None:
+                setattr(feedback, field_name, value)
 
-        Returns:
-            Feedback: The updated feedback
+        self._session.add(feedback)
+        await self._session.flush()
+        await self._session.refresh(feedback)
+        logger.info("feedback_updated", feedback_id=feedback_id, owner_id=owner_id)
+        return feedback
 
-        Raises:
-            HTTPException: If feedback is not found
-        """
-        with Session(self.engine) as session:
-            feedback = session.get(Feedback, feedback_id)
-            if not feedback:
+    async def delete_feedback(self, feedback_id: int, *, owner_id: int | None = None) -> bool:
+        """Delete feedback configuration with optional ownership enforcement."""
+        feedback = await self._session.get(Feedback, feedback_id)
+        if not feedback:
+            if owner_id is not None:
                 raise HTTPException(status_code=404, detail="Feedback not found")
+            return False
+        _check_owner(owner_id, feedback.owner_id, "delete")
 
-            if feedback_type is not None:
-                if isinstance(feedback_type, str):
-                    feedback_type = FeedbackType(feedback_type)
-                feedback.feedback_type = feedback_type
-            if scenario_id is not None:
-                feedback.scenario_id = scenario_id
-            if objective is not None:
-                feedback.objective = objective
-            if instructions is not None:
-                feedback.instructions = instructions
-            if constraints is not None:
-                feedback.constraints = constraints
-            if context is not None:
-                feedback.context = context
-            if output_format is not None:
-                feedback.output_format = output_format
-
-            session.add(feedback)
-            session.commit()
-            session.refresh(feedback)
-            logger.info("feedback_updated", feedback_id=feedback_id)
-            return feedback
-
-    async def delete_feedback(self, feedback_id: int) -> bool:
-        """Delete a feedback by ID.
-
-        Args:
-            feedback_id: The ID of the feedback to delete
-
-        Returns:
-            bool: True if deletion was successful, False if feedback not found
-        """
-        with Session(self.engine) as session:
-            feedback = session.get(Feedback, feedback_id)
-            if not feedback:
-                return False
-
-            session.delete(feedback)
-            session.commit()
-            logger.info("feedback_deleted", feedback_id=feedback_id)
-            return True
+        await self._session.delete(feedback)
+        await self._session.flush()
+        logger.info("feedback_deleted", feedback_id=feedback_id, owner_id=owner_id)
+        return True
 
     async def get_feedback_for_user(self, user_id: int) -> list[Feedback]:
-        """Get all feedback available to a user (global + user's local).
-
-        Args:
-            user_id: The ID of the user
-
-        Returns:
-            List[Feedback]: List of global and user's local feedback
-        """
-        with Session(self.engine) as session:
-            statement = (
-                select(Feedback)
-                .where(or_(Feedback.owner_id.is_(None), Feedback.owner_id == user_id))
-                .order_by(Feedback.created_at)
-            )
-            feedbacks = session.exec(statement).all()
-            return list(feedbacks)
+        """Get all feedback available to a user (global + user's local)."""
+        statement = (
+            select(Feedback)
+            .where(or_(col(Feedback.owner_id).is_(None), col(Feedback.owner_id) == user_id))
+            .order_by(asc(col(Feedback.created_at)))
+        )
+        result = await self._session.execute(statement)
+        return list(result.scalars().all())
 
     async def get_user_local_feedback(self, user_id: int) -> list[Feedback]:
-        """Get only user's local feedback (not global).
-
-        Args:
-            user_id: The ID of the user
-
-        Returns:
-            List[Feedback]: List of user's local feedback only
-        """
-        with Session(self.engine) as session:
-            statement = select(Feedback).where(Feedback.owner_id == user_id).order_by(Feedback.created_at)
-            feedbacks = session.exec(statement).all()
-            return list(feedbacks)
+        """Get only a user's local feedback records."""
+        statement = select(Feedback).where(col(Feedback.owner_id) == user_id).order_by(asc(col(Feedback.created_at)))
+        result = await self._session.execute(statement)
+        return list(result.scalars().all())
 
     async def copy_feedback_to_user(self, feedback_id: int, user_id: int) -> Feedback:
-        """Copy a global feedback to a user's local feedback.
+        """Copy an accessible feedback configuration to a user's local feedback."""
+        original = await self._session.get(Feedback, feedback_id)
+        if not original:
+            raise HTTPException(status_code=404, detail="Feedback not found")
+        if original.owner_id is not None and original.owner_id != user_id:
+            raise HTTPException(status_code=403, detail="Access denied to this feedback")
 
-        Args:
-            feedback_id: The ID of the feedback to copy
-            user_id: The ID of the user to copy to
-
-        Returns:
-            Feedback: The new local copy of the feedback
-
-        Raises:
-            HTTPException: If feedback is not found
-        """
-        with Session(self.engine) as session:
-            original = session.get(Feedback, feedback_id)
-            if not original:
-                raise HTTPException(status_code=404, detail="Feedback not found")
-
-            new_feedback = Feedback(
-                feedback_type=original.feedback_type,
-                scenario_id=original.scenario_id,
-                objective=original.objective,
-                instructions=original.instructions,
-                constraints=original.constraints,
-                context=original.context,
-                output_format=original.output_format,
-                owner_id=user_id,
-            )
-            session.add(new_feedback)
-            session.commit()
-            session.refresh(new_feedback)
-
-            logger.info("feedback_copied_to_user", original_id=feedback_id, new_id=new_feedback.id, user_id=user_id)
-            return new_feedback
-
-    async def create_user_feedback(
-        self,
-        user_id: int,
-        feedback_type: FeedbackType | str,
-        scenario_id: int,
-        objective: str,
-        instructions: str,
-        constraints: str,
-        context: str,
-        output_format: str = "",
-    ) -> Feedback:
-        """Create a new user-local feedback.
-
-        Args:
-            user_id: The owner user's ID
-            feedback_type: Type of feedback
-            scenario_id: The ID of the scenario this feedback belongs to
-            objective: The objective
-            instructions: The instructions
-            constraints: The constraints
-            context: The context
-            output_format: The output format
-
-        Returns:
-            Feedback: The created feedback
-        """
-        if isinstance(feedback_type, str):
-            feedback_type = FeedbackType(feedback_type)
-
-        with Session(self.engine) as session:
-            feedback = Feedback(
-                feedback_type=feedback_type,
-                scenario_id=scenario_id,
-                objective=objective,
-                instructions=instructions,
-                constraints=constraints,
-                context=context,
-                output_format=output_format,
-                owner_id=user_id,
-            )
-            session.add(feedback)
-            session.commit()
-            session.refresh(feedback)
-            logger.info("user_feedback_created", feedback_id=feedback.id, user_id=user_id, scenario_id=scenario_id)
-            return feedback
-
-    async def update_user_feedback(
-        self,
-        feedback_id: int,
-        user_id: int,
-        feedback_type: FeedbackType | str | None = None,
-        scenario_id: int | None = None,
-        objective: str | None = None,
-        instructions: str | None = None,
-        constraints: str | None = None,
-        context: str | None = None,
-        output_format: str | None = None,
-    ) -> Feedback:
-        """Update a user's local feedback (with ownership check).
-
-        Args:
-            feedback_id: The ID of the feedback to update.
-            user_id: The ID of the user (for ownership verification).
-            feedback_type: Optional new feedback type.
-            scenario_id: Optional new scenario ID.
-            objective: Optional new objective.
-            instructions: Optional new instructions.
-            constraints: Optional new constraints.
-            context: Optional new context.
-            output_format: Optional new output format.
-
-        Returns:
-            Feedback: The updated feedback.
-
-        Raises:
-            HTTPException: If feedback is not found or user doesn't own it.
-        """
-        with Session(self.engine) as session:
-            feedback = session.get(Feedback, feedback_id)
-            if not feedback:
-                raise HTTPException(status_code=404, detail="Feedback not found")
-            if feedback.owner_id != user_id:
-                raise HTTPException(status_code=403, detail="You don't have permission to edit this feedback")
-
-            if feedback_type is not None:
-                if isinstance(feedback_type, str):
-                    feedback_type = FeedbackType(feedback_type)
-                feedback.feedback_type = feedback_type
-            if scenario_id is not None:
-                feedback.scenario_id = scenario_id
-            if objective is not None:
-                feedback.objective = objective
-            if instructions is not None:
-                feedback.instructions = instructions
-            if constraints is not None:
-                feedback.constraints = constraints
-            if context is not None:
-                feedback.context = context
-            if output_format is not None:
-                feedback.output_format = output_format
-
-            session.add(feedback)
-            session.commit()
-            session.refresh(feedback)
-            logger.info("user_feedback_updated", feedback_id=feedback_id, user_id=user_id)
-            return feedback
-
-    async def delete_user_feedback(self, feedback_id: int, user_id: int) -> bool:
-        """Delete a user's local feedback (with ownership check).
-
-        Args:
-            feedback_id: The ID of the feedback to delete
-            user_id: The ID of the user (for ownership verification)
-
-        Returns:
-            bool: True if deletion was successful
-
-        Raises:
-            HTTPException: If feedback is not found or user doesn't own it
-        """
-        with Session(self.engine) as session:
-            feedback = session.get(Feedback, feedback_id)
-            if not feedback:
-                raise HTTPException(status_code=404, detail="Feedback not found")
-            if feedback.owner_id != user_id:
-                raise HTTPException(status_code=403, detail="You don't have permission to delete this feedback")
-
-            session.delete(feedback)
-            session.commit()
-            logger.info("user_feedback_deleted", feedback_id=feedback_id, user_id=user_id)
-            return True
+        new_feedback = Feedback(
+            feedback_type=original.feedback_type,
+            scenario_id=original.scenario_id,
+            objective=original.objective,
+            instructions=original.instructions,
+            constraints=original.constraints,
+            context=original.context,
+            output_format=original.output_format,
+            owner_id=user_id,
+        )
+        self._session.add(new_feedback)
+        await self._session.flush()
+        await self._session.refresh(new_feedback)
+        logger.info("feedback_copied_to_user", original_id=feedback_id, new_id=new_feedback.id, user_id=user_id)
+        return new_feedback

@@ -1,10 +1,13 @@
 """Integration tests for chatbot API endpoints."""
 
 import base64
+import json
 from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
+
+from app.schemas.chat import ChatResponse, Message
 
 
 @pytest.mark.integration
@@ -23,14 +26,15 @@ class TestChat:
         """Test successful chat request."""
         # Set the current scenario
         from app.services.database import database_service
-
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
             headers=authenticated_headers,
             json={
-                "messages": [{"role": "user", "content": "Hello, this is a test message"}],
+                "messages": [
+                    {"role": "user", "content": "Hello, this is a test message"}
+                ],
                 "is_resumption": False,
             },
         )
@@ -52,15 +56,16 @@ class TestChat:
         """Test chat request with audio transcription."""
         # Set the current scenario
         from app.services.database import database_service
-
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         # Create fake audio bytes and encode to base64
         fake_audio = b"fake audio content"
         audio_base64 = base64.b64encode(fake_audio).decode("utf-8")
 
         # Mock the transcribe_audio to return transcribed text
-        mock_speech_to_text_service.transcribe_audio = AsyncMock(return_value="transcribed text from audio")
+        mock_speech_to_text_service.transcribe_audio = AsyncMock(
+            return_value="transcribed text from audio"
+        )
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -87,8 +92,7 @@ class TestChat:
         """Test chat resumption request."""
         # Set the current scenario
         from app.services.database import database_service
-
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -116,8 +120,7 @@ class TestChat:
         """Test chat request with invalid audio encoding."""
         # Set the current scenario
         from app.services.database import database_service
-
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -143,15 +146,16 @@ class TestChat:
         """Test chat request with audio that returns empty transcription."""
         # Set the current scenario
         from app.services.database import database_service
-
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         # Create fake audio bytes and encode to base64
         fake_audio = b"fake audio content"
         audio_base64 = base64.b64encode(fake_audio).decode("utf-8")
 
         # Mock the transcribe_audio to return None (empty transcription)
-        mock_speech_to_text_service.transcribe_audio = AsyncMock(return_value=None)
+        mock_speech_to_text_service.transcribe_audio = AsyncMock(
+            return_value=None
+        )
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -175,8 +179,7 @@ class TestChat:
         """Test chat request without authentication."""
         # Set the current scenario
         from app.services.database import database_service
-
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -204,8 +207,7 @@ class TestChatStream:
         """Test successful streaming chat request."""
         # Set the current scenario
         from app.services.database import database_service
-
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.post(
             "/api/v1/chatbot/chat/stream",
@@ -235,8 +237,7 @@ class TestChatStream:
         """Test streaming chat request without authentication."""
         # Set the current scenario
         from app.services.database import database_service
-
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.post(
             "/api/v1/chatbot/chat/stream",
@@ -263,9 +264,8 @@ class TestGetMessages:
         """Test successful get messages request."""
         # Set the current scenario
         from app.services.database import database_service
-
-        database_service.scenarios.set_scenario(test_scenario.id)
-
+        database_service.current_scenario = test_scenario
+        
         response = await async_client.get(
             "/api/v1/chatbot/messages",
             headers=authenticated_headers,
@@ -400,7 +400,7 @@ class TestChatbotErrorPaths:
         from app.schemas.graph import StudentResponse
         from app.services.database import database_service
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
         test_agent.voice = AgentVoice(voice_name="Aoede")
 
         student_resp = StudentResponse(
@@ -433,7 +433,7 @@ class TestChatbotErrorPaths:
         """Missing current scenario returns 400 from GET /messages."""
         from app.services.database import database_service
 
-        database_service.scenarios.current_scenario = None
+        database_service.current_scenario = None
         resp = await async_client.get("/api/v1/chatbot/messages", headers=authenticated_headers)
         assert resp.status_code == 400
 
@@ -495,8 +495,8 @@ class TestChatbotErrorPaths:
             is_approved=True,
         )
         db_session.add(other)
-        db_session.commit()
-        db_session.refresh(other)
+        await db_session.commit()
+        await db_session.refresh(other)
 
         private_s = Scenario(
             name="Other User Private",
@@ -508,10 +508,10 @@ class TestChatbotErrorPaths:
             owner_id=other.id,
         )
         db_session.add(private_s)
-        db_session.commit()
-        db_session.refresh(private_s)
+        await db_session.commit()
+        await db_session.refresh(private_s)
 
-        database_service.scenarios.set_scenario(private_s.id)
+        database_service.current_scenario = private_s
 
         chat_resp = await async_client.post(
             "/api/v1/chatbot/chat",

@@ -115,9 +115,9 @@ def get_classroom_orchestrator(request: Request) -> ClassroomOrchestrator:
 
 
 def get_live_orchestrator(websocket: WebSocket) -> ADKLiveOrchestrator:
-    """Provide an ADK Live orchestrator sharing the app's session service."""
+    """Provide an ADK Live orchestrator sharing the app's session service and DB."""
     session_service = _get_or_create_adk_session_service(websocket.app.state)
-    return ADKLiveOrchestrator(session_service=session_service)
+    return ADKLiveOrchestrator(session_service=session_service, database_service=database_service)
 
 
 def get_summary_feedback_generator() -> SummaryFeedbackGenerator:

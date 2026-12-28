@@ -3,20 +3,25 @@ import {
   DestroyRef,
   inject,
   signal,
+  computed,
   OnInit,
   OnDestroy,
   ElementRef,
   effect,
   viewChild,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
 import { GeminiLiveService } from '../../core/services/gemini-live.service';
 import { ScenarioService } from '../../core/services/scenario.service';
+import { WhiteboardService } from '../../core/services/whiteboard.service';
 import { SummaryFeedbackResponse } from '../../core/models/chat-graph.model';
+import { FreehandStroke } from '../../core/models/whiteboard.model';
 import { Agent } from '../../core/models/agent.model';
 import { Scenario } from '../../core/models/scenario.model';
 import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
+import { WhiteboardComponent } from '../../shared/whiteboard/whiteboard.component';
 import { OneOnOneFeedbackDialog } from './one-on-one-feedback-dialog';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
@@ -39,12 +44,14 @@ import { FormsModule } from '@angular/forms';
     MatTooltipModule,
     MatProgressSpinnerModule,
     FormsModule,
+    WhiteboardComponent,
   ],
   templateUrl: './one-on-one-conversation.html',
   styleUrl: './one-on-one-conversation.css',
 })
 export class OneOnOneConversation implements OnInit, OnDestroy {
   readonly transcriptContainer = viewChild.required<ElementRef>('transcriptContainer');
+  private readonly whiteboardRef = viewChild(WhiteboardComponent);
 
   private route = inject(ActivatedRoute);
   private router = inject(Router);
@@ -52,11 +59,13 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   private destroyRef = inject(DestroyRef);
   private geminiLive = inject(GeminiLiveService);
   private scenarioService = inject(ScenarioService);
+  private readonly whiteboardService = inject(WhiteboardService);
 
   protected connectionState = this.geminiLive.connectionState;
   protected transcript = this.geminiLive.transcript;
   protected isRecording = this.geminiLive.isRecording;
   protected error = this.geminiLive.error;
+  protected readonly runId = this.geminiLive.runId;
 
   protected agent = signal<Agent | null>(null);
   protected scenario = signal<Scenario | null>(null);
@@ -64,13 +73,45 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   protected isConnecting = signal(false);
   protected isGeneratingFeedback = signal(false);
 
+  protected readonly whiteboardEnabled = computed(() =>
+    Boolean(this.scenario()?.whiteboard_enabled),
+  );
+  protected readonly boardElements = this.whiteboardService.elements;
+  protected readonly boardStrokes = this.whiteboardService.freehandStrokes;
+  protected readonly boardFocusedId = this.whiteboardService.focusedElementId;
+  protected readonly boardNarrator = this.whiteboardService.narratedBoard;
+  protected readonly boardVersion = this.whiteboardService.boardVersion;
+  protected readonly boardCanUndo = this.whiteboardService.canUndo;
+  protected readonly boardCanRedo = this.whiteboardService.canRedo;
+  protected readonly boardConflictNotice = this.whiteboardService.conflictNotice;
+  protected readonly studentColorMap = computed<ReadonlyMap<string, string>>(() => {
+    const map = new Map<string, string>();
+    const current = this.agent();
+    if (current?.display_text_color) {
+      map.set(current.id, current.display_text_color);
+      map.set(current.name, current.display_text_color);
+    }
+    return map;
+  });
+
   private scenarioId: number | null = null;
   private agentId: string | null = null;
+  private lastLoadedBoardRunId: string | null = null;
 
   constructor() {
     effect(() => {
       this.transcript();
       this.scrollToBottom();
+    });
+    effect(() => {
+      const activeRunId = this.runId();
+      if (this.whiteboardEnabled() && activeRunId && activeRunId !== this.lastLoadedBoardRunId) {
+        this.lastLoadedBoardRunId = activeRunId;
+        this.whiteboardService
+          .loadState(activeRunId)
+          .pipe(takeUntilDestroyed(this.destroyRef))
+          .subscribe({ error: () => undefined });
+      }
     });
   }
 
@@ -186,4 +227,80 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
       if (el) el.scrollTop = el.scrollHeight;
     }, 50);
   }
+
+  protected onExportZip(): void {
+    const activeRunId = this.runId();
+    if (!activeRunId) return;
+    this.whiteboardService
+      .downloadResearchExport(activeRunId, 'zip')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (blob) => {
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `rehearsed-${activeRunId}.zip`;
+          link.click();
+          URL.revokeObjectURL(url);
+        },
+      });
+  }
+
+  private scheduleBoardSync(): void {
+    this.geminiLive.scheduleWhiteboardSync(() => this.whiteboardRef()?.captureSnapshot() ?? null);
+  }
+
+  protected onBoardStrokeAdded = (stroke: FreehandStroke): void => {
+    this.whiteboardService.addFreehandStroke(stroke);
+    this.scheduleBoardSync();
+  };
+
+  protected onBoardStampGroup = (evt: { itemCount: number; label: string }): void => {
+    this.whiteboardService.stampEqualGroup(evt.itemCount, evt.label);
+    this.scheduleBoardSync();
+  };
+
+  protected onBoardStampLine = (evt: {
+    slope: number;
+    yIntercept: number;
+    label: string;
+  }): void => {
+    this.whiteboardService.stampLinearEquation(evt.slope, evt.yIntercept, evt.label);
+    this.scheduleBoardSync();
+  };
+
+  protected onBoardElementPinned = (elementId: string | null): void => {
+    this.whiteboardService.pinElement(elementId);
+    this.scheduleBoardSync();
+  };
+
+  protected onBoardElementLabeled = (evt: { elementId: string; label: string }): void => {
+    this.whiteboardService.labelElement(evt.elementId, evt.label);
+    this.scheduleBoardSync();
+  };
+
+  protected onBoardElementErased = (elementId: string): void => {
+    this.whiteboardService.eraseElement(elementId);
+    this.scheduleBoardSync();
+  };
+
+  protected onBoardStrokeErased = (strokeId: string): void => {
+    this.whiteboardService.eraseStroke(strokeId);
+    this.scheduleBoardSync();
+  };
+
+  protected onBoardCleared = (): void => {
+    this.whiteboardService.clearBoard();
+    this.scheduleBoardSync();
+  };
+
+  protected onBoardUndo = (): void => {
+    this.whiteboardService.undo();
+    this.scheduleBoardSync();
+  };
+
+  protected onBoardRedo = (): void => {
+    this.whiteboardService.redo();
+    this.scheduleBoardSync();
+  };
 }

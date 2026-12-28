@@ -40,6 +40,16 @@
               }
             </span>
           </div>
+          @if (runId()) {
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="onExportZip()"
+              [disabled]="isGeneratingFeedback()"
+            >
+              Export ZIP
+            </button>
+          }
           <button
             mat-raised-button
             class="end-button"
@@ -54,6 +64,31 @@
 
       @if (error()) {
         <div class="error-message">{{ error() }}</div>
+      }
+
+      @if (whiteboardEnabled()) {
+        <app-whiteboard
+          [elements]="boardElements()"
+          [freehandStrokes]="boardStrokes()"
+          [focusedElementId]="boardFocusedId()"
+          [narratedBoard]="boardNarrator()"
+          [boardVersion]="boardVersion()"
+          [canUndo]="boardCanUndo()"
+          [canRedo]="boardCanRedo()"
+          [disabled]="connectionState() !== 'connected'"
+          [conflictNotice]="boardConflictNotice()"
+          [studentColors]="studentColorMap()"
+          (strokeAdded)="onBoardStrokeAdded($event)"
+          (stampGroup)="onBoardStampGroup($event)"
+          (stampLine)="onBoardStampLine($event)"
+          (elementPinned)="onBoardElementPinned($event)"
+          (elementLabeled)="onBoardElementLabeled($event)"
+          (elementErased)="onBoardElementErased($event)"
+          (strokeErased)="onBoardStrokeErased($event)"
+          (boardCleared)="onBoardCleared()"
+          (undoRequested)="onBoardUndo()"
+          (redoRequested)="onBoardRedo()"
+        />
       }
 
       <!-- Transcript Area -->

@@ -1,6 +1,8 @@
 """WebSocket endpoint for 1-on-1 Gemini Live voice sessions backed by ADK."""
 
 import asyncio
+import base64
+import binascii
 import contextlib
 import json
 import time
@@ -10,18 +12,24 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from google.adk.agents import LiveRequestQueue
+from google.adk.artifacts import BaseArtifactService
 from google.genai import types
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api.v1.deps import get_database_service, get_live_orchestrator
+from app.api.v1.deps import get_artifact_service, get_database_service, get_live_orchestrator
 from app.core.adk.live_orchestrator import ADKLiveOrchestrator, LiveSessionSpec
 from app.core.adk.prompts import OneOnOnePromptParams, build_one_on_one_system_prompt
 from app.core.config import Environment, compute_research_subject_id, settings
 from app.core.logging import logger
+from app.core.whiteboard.artifacts import save_whiteboard_snapshot
+from app.core.whiteboard.engine import simplify_freehand_strokes
+from app.core.whiteboard.narrator import narrate_board
+from app.core.whiteboard.schemas import FreehandStroke, WhiteboardAction
 from app.models.simulation import OrchestratorBackend, SimulationMode, SimulationSession
 from app.services.database.base import DatabaseService
 from app.services.database.live_connection import LiveLeaseLimits, LiveLeaseStatus
+from app.services.database.simulation_session import TeacherBoardUpdate
 from app.services.database.uow import UnitOfWork
 from app.utils.auth import verify_token_any_type
 from app.utils.sanitization import sanitize_string
@@ -36,6 +44,19 @@ _WS_CLOSE_RATE_LIMIT = 4029
 _DEFAULT_VOICE = "Aoede"
 _DEFAULT_INITIAL_PROMPT = "Hi, I'm the teacher. Please introduce yourself briefly."
 _PCM_INPUT_MIME_TYPE = "audio/pcm;rate=16000"
+_MAX_LIVE_SNAPSHOT_BYTES = 2 * 1024 * 1024
+_ALLOWED_LIVE_SNAPSHOT_MIMES = frozenset({"image/webp", "image/jpeg", "image/png"})
+
+
+@dataclass(frozen=True, slots=True)
+class _LiveSessionDeps:
+    """Bundled dependencies passed into ``_run_live_session`` (satisfies PLR0913)."""
+
+    db: DatabaseService
+    live_orchestrator: ADKLiveOrchestrator
+    artifact_service: BaseArtifactService
+    spec: LiveSessionSpec
+    connection_id: str
 
 
 @dataclass(slots=True)
@@ -193,6 +214,8 @@ async def _resolve_or_create_run(
         resolved_llm_config=llm_config,
     )
     created = await uow.simulation_sessions.create_run(run)
+    if scenario.whiteboard_enabled:
+        await uow.simulation_sessions.init_whiteboard_state(created.id, scenario.initial_whiteboard_state)
     return created, None, None
 
 
@@ -269,6 +292,8 @@ def _assemble_spec(
         voice_name=voice_name,
         initial_prompt=initial_prompt,
         resumption_handle=resumption_handle,
+        whiteboard_enabled=bool(scenario.whiteboard_enabled),
+        representation_rules=scenario.representation_rules or "",
     )
 
 
@@ -369,14 +394,138 @@ async def _heartbeat_and_limits_loop(
             )
 
 
+def _decode_live_snapshot(msg: dict[str, Any]) -> tuple[bytes | None, str]:
+    """Decode and validate an optional base64 whiteboard snapshot inside a Live WS frame."""
+    raw_b64 = msg.get("snapshot_base64")
+    mime = str(msg.get("snapshot_mime_type") or "image/webp").lower()
+    if not raw_b64 or not isinstance(raw_b64, str):
+        return None, mime
+    if mime not in _ALLOWED_LIVE_SNAPSHOT_MIMES:
+        return None, mime
+    try:
+        decoded = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError):
+        return None, mime
+    if not decoded or len(decoded) > _MAX_LIVE_SNAPSHOT_BYTES:
+        return None, mime
+    return decoded, mime
+
+
+def _parse_teacher_whiteboard_msg(
+    msg: dict[str, Any],
+) -> tuple[TeacherBoardUpdate | None, bool, bytes | None, str]:
+    """Parse an inbound ``whiteboard_update`` frame into a validated update bundle."""
+    try:
+        actions = [WhiteboardAction.model_validate(item) for item in (msg.get("board_diff") or [])]
+        raw_strokes = msg.get("freehand_strokes")
+        strokes = (
+            simplify_freehand_strokes([FreehandStroke.model_validate(s).model_dump(mode="json") for s in raw_strokes])
+            if raw_strokes is not None
+            else None
+        )
+        base_version = int(msg.get("base_version", 0))
+    except (ValidationError, TypeError, ValueError):
+        return None, False, None, "image/webp"
+
+    freehand_changed = bool(msg.get("freehand_changed", False))
+    focused_raw = msg.get("focused_element_id")
+    focused_id = str(focused_raw) if focused_raw else None
+    turn_id = f"live_t_{uuid.uuid4().hex[:12]}"
+    snapshot_bytes, snapshot_mime = _decode_live_snapshot(msg)
+    update = TeacherBoardUpdate(
+        turn_id=turn_id,
+        base_version=base_version,
+        board_diff=actions,
+        freehand_strokes=strokes,
+        focused_element_id=focused_id,
+    )
+    return update, freehand_changed, snapshot_bytes, snapshot_mime
+
+
+async def _handle_teacher_whiteboard_frame(
+    websocket: WebSocket,
+    msg: dict[str, Any],
+    deps: _LiveSessionDeps,
+    queue: LiveRequestQueue,
+) -> None:
+    """Commit teacher whiteboard updates atomically and forward narrated/visual context to Live."""
+    if not deps.spec.whiteboard_enabled:
+        await websocket.send_json({"type": "error", "message": "Whiteboard is disabled for this scenario"})
+        return
+    update, freehand_changed, snapshot_bytes, snapshot_mime = _parse_teacher_whiteboard_msg(msg)
+    if update is None:
+        await websocket.send_json({"type": "error", "message": "Invalid whiteboard_update payload"})
+        return
+
+    artifact_key: str | None = None
+    if snapshot_bytes and (freehand_changed or update.board_diff):
+        artifact_key = await save_whiteboard_snapshot(
+            deps.artifact_service,
+            user_id=deps.spec.user_id,
+            run_id=deps.spec.run_id,
+            turn_id=update.turn_id,
+            image_bytes=snapshot_bytes,
+            mime_type=snapshot_mime,
+        )
+    final_update = TeacherBoardUpdate(
+        turn_id=update.turn_id,
+        base_version=update.base_version,
+        board_diff=update.board_diff,
+        freehand_strokes=update.freehand_strokes,
+        focused_element_id=update.focused_element_id,
+        artifact_key=artifact_key,
+    )
+    async with deps.db.unit_of_work() as uow:
+        result = await uow.simulation_sessions.commit_board_turn(deps.spec.run_id, teacher_update=final_update)
+    state = result.state
+    if result.conflict:
+        await websocket.send_json(
+            {
+                "type": "whiteboard_conflict",
+                "message": "Whiteboard version conflict.",
+                "board_version": state.board_version,
+                "elements": list(state.elements or []),
+                "freehand_strokes": list(state.freehand_strokes or []),
+            }
+        )
+        return
+
+    diff_dicts = [a.model_dump(mode="json", exclude_none=True) for a in update.board_diff]
+    narrated = narrate_board(
+        state.elements or [],
+        current_turn_diff=diff_dicts,
+        focused_element_id=update.focused_element_id,
+        freehand_stroke_count=len(state.freehand_strokes or []),
+    )
+    queue.send_content(types.Content(role="user", parts=[types.Part(text=f"[Whiteboard Update] {narrated}")]))
+    if freehand_changed and snapshot_bytes:
+        queue.send_realtime(types.Blob(data=snapshot_bytes, mime_type=snapshot_mime))
+    await websocket.send_json(
+        {
+            "type": "whiteboard_update",
+            "turn_id": update.turn_id,
+            "board_version": state.board_version,
+            "elements": list(state.elements or []),
+            "freehand_strokes": list(state.freehand_strokes or []),
+            "narrated_board": narrated,
+            "student_actions": [],
+            "focused_element_id": update.focused_element_id,
+            "fallback_triggered": False,
+            "snapshot_file": artifact_key,
+        }
+    )
+
+
 async def _handle_text_control_frame(
     websocket: WebSocket,
     raw_text: str,
     queue: LiveRequestQueue,
     state: _LiveSessionState,
+    deps: _LiveSessionDeps,
 ) -> bool:
     """Process one inbound JSON control frame; return ``False`` to end the session."""
-    if len(raw_text.encode("utf-8")) > settings.GEMINI_LIVE_MAX_WS_FRAME_BYTES:
+    raw_len = len(raw_text.encode("utf-8"))
+    if raw_len > settings.GEMINI_LIVE_MAX_WHITEBOARD_FRAME_BYTES:
         await _safe_close(websocket, _WS_CLOSE_TOO_LARGE, "Frame too large")
         return False
     try:
@@ -387,8 +536,15 @@ async def _handle_text_control_frame(
     if not isinstance(msg, dict):
         return True
     msg_type = msg.get("type")
+    if msg_type != "whiteboard_update" and raw_len > settings.GEMINI_LIVE_MAX_WS_FRAME_BYTES:
+        await _safe_close(websocket, _WS_CLOSE_TOO_LARGE, "Frame too large")
+        return False
     if msg_type == "end":
         return False
+    if msg_type == "whiteboard_update":
+        state.touch()
+        await _handle_teacher_whiteboard_frame(websocket, msg, deps, queue)
+        return True
     if msg_type == "text":
         content = str(msg.get("content", "")).strip()
         if content:
@@ -403,6 +559,7 @@ async def _receive_client_frames(
     websocket: WebSocket,
     queue: LiveRequestQueue,
     state: _LiveSessionState,
+    deps: _LiveSessionDeps,
 ) -> None:
     """Pump binary PCM uplink audio and JSON control frames into ``LiveRequestQueue``."""
     while state.ended_reason is None:
@@ -419,7 +576,7 @@ async def _receive_client_frames(
             continue
         raw_text = frame.get("text")
         if isinstance(raw_text, str):
-            should_continue = await _handle_text_control_frame(websocket, raw_text, queue, state)
+            should_continue = await _handle_text_control_frame(websocket, raw_text, queue, state, deps)
             if not should_continue:
                 return
 
@@ -432,32 +589,31 @@ async def _cancel_task(task: asyncio.Task[None]) -> None:
             await task
 
 
-async def _run_live_session(
-    websocket: WebSocket,
-    db: DatabaseService,
-    live_orchestrator: ADKLiveOrchestrator,
-    spec: LiveSessionSpec,
-    connection_id: str,
-) -> None:
+async def _run_live_session(websocket: WebSocket, deps: _LiveSessionDeps) -> None:
     """Run the bidirectional Live loop and release the Postgres lease on teardown."""
     queue = LiveRequestQueue()
-    state = _LiveSessionState(resumption_handle=spec.resumption_handle)
-    relay_task = asyncio.create_task(_relay_adk_to_ws(websocket, live_orchestrator, spec, queue, state))
-    heartbeat_task = asyncio.create_task(_heartbeat_and_limits_loop(websocket, db, connection_id, state))
+    state = _LiveSessionState(resumption_handle=deps.spec.resumption_handle)
+    relay_task = asyncio.create_task(_relay_adk_to_ws(websocket, deps.live_orchestrator, deps.spec, queue, state))
+    heartbeat_task = asyncio.create_task(_heartbeat_and_limits_loop(websocket, deps.db, deps.connection_id, state))
     try:
         await websocket.send_json(
-            {"type": "setup_complete", "run_id": spec.run_id, "initial_prompt": spec.initial_prompt}
+            {
+                "type": "setup_complete",
+                "run_id": deps.spec.run_id,
+                "initial_prompt": deps.spec.initial_prompt,
+                "whiteboard_enabled": deps.spec.whiteboard_enabled,
+            }
         )
-        queue.send_content(types.Content(role="user", parts=[types.Part(text=spec.initial_prompt)]))
-        await _receive_client_frames(websocket, queue, state)
+        queue.send_content(types.Content(role="user", parts=[types.Part(text=deps.spec.initial_prompt)]))
+        await _receive_client_frames(websocket, queue, state, deps)
     except WebSocketDisconnect:
-        logger.info("gemini_live_ws_disconnected", run_id=spec.run_id)
+        logger.info("gemini_live_ws_disconnected", run_id=deps.spec.run_id)
     finally:
         queue.close()
         await _cancel_task(heartbeat_task)
         await _cancel_task(relay_task)
-        async with db.unit_of_work() as uow:
-            await uow.live_connections.release_lease(connection_id, resumption_handle=state.resumption_handle)
+        async with deps.db.unit_of_work() as uow:
+            await uow.live_connections.release_lease(deps.connection_id, resumption_handle=state.resumption_handle)
         if state.ended_reason is None:
             await _safe_close(websocket, 1000, "Session ended")
 
@@ -467,6 +623,7 @@ async def gemini_live_ws(
     websocket: WebSocket,
     db: DatabaseService = Depends(get_database_service),
     live_orchestrator: ADKLiveOrchestrator = Depends(get_live_orchestrator),
+    artifact_service: BaseArtifactService = Depends(get_artifact_service),
 ) -> None:
     """WebSocket endpoint for 1-on-1 Gemini Live voice sessions via ADK ``Runner.run_live``.
 
@@ -514,4 +671,13 @@ async def gemini_live_ws(
         return
 
     logger.info("gemini_live_ws_connected", run_id=spec.run_id, user_id=user_id)
-    await _run_live_session(websocket, db, live_orchestrator, spec, connection_id)
+    await _run_live_session(
+        websocket,
+        _LiveSessionDeps(
+            db=db,
+            live_orchestrator=live_orchestrator,
+            artifact_service=artifact_service,
+            spec=spec,
+            connection_id=connection_id,
+        ),
+    )

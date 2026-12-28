@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { GeminiLiveService } from './gemini-live.service';
+import { WhiteboardService } from './whiteboard.service';
 
 class MockWebSocket {
   static OPEN = 1;
@@ -307,6 +308,18 @@ describe('GeminiLiveService', () => {
         expect(lastFrame instanceof ArrayBuffer).toBeTrue();
         expect((lastFrame as ArrayBuffer).byteLength).toBe(10);
 
+        // Verify speech energy immediately flushes a pending debounced whiteboard sync.
+        const wbService = TestBed.inject(WhiteboardService);
+        wbService.stampEqualGroup(2, 'Tank A');
+        service.scheduleWhiteboardSync(() => ({ base64: 'YWJj', mimeType: 'image/webp' }), 5000);
+        workletOnMessage!({
+          data: new Float32Array([0.4, -0.4, 0.4, -0.4]),
+        } as MessageEvent<Float32Array>);
+        const wbSent = ws.sent.find(
+          (entry) => typeof entry === 'string' && entry.includes('"whiteboard_update"'),
+        );
+        expect(wbSent).toBeDefined();
+
         service.stopRecording();
         expect(mockTrack.stop).toHaveBeenCalled();
         expect(service.isRecording()).toBeFalse();
@@ -318,6 +331,47 @@ describe('GeminiLiveService', () => {
         (window as unknown as { AudioWorkletNode?: unknown }).AudioWorkletNode =
           origAudioWorkletNode;
       }
+    });
+  });
+
+  describe('whiteboard sync', () => {
+    it('routes inbound whiteboard_update/conflict and flushes on sendText', async () => {
+      localStorage.setItem('token', 'tok');
+      const wbService = TestBed.inject(WhiteboardService);
+      const p = service.connect(1, 'agent-1');
+      const ws = MockWebSocket.instances[0];
+      ws.emitOpen();
+      ws.emitMessage({ type: 'setup_complete', run_id: 'r-wb', whiteboard_enabled: true });
+      await p;
+
+      ws.emitMessage({
+        type: 'whiteboard_update',
+        turn_id: 't1',
+        board_version: 2,
+        elements: [],
+        freehand_strokes: [],
+        narrated_board: 'Empty board.',
+        student_actions: [],
+        fallback_triggered: false,
+      });
+      expect(wbService.boardVersion()).toBe(2);
+
+      ws.emitMessage({
+        type: 'whiteboard_conflict',
+        message: 'Conflict',
+        board_version: 3,
+        elements: [],
+        freehand_strokes: [],
+      });
+      expect(wbService.boardVersion()).toBe(3);
+
+      wbService.stampEqualGroup(4, 'Tank B');
+      service.scheduleWhiteboardSync(() => null, 5000);
+      service.sendText('Check Tank B');
+      const sentTypes = ws.sent
+        .filter((f): f is string => typeof f === 'string')
+        .map((f) => (JSON.parse(f) as { type: string }).type);
+      expect(sentTypes.indexOf('whiteboard_update')).toBeLessThan(sentTypes.indexOf('text'));
     });
   });
 });

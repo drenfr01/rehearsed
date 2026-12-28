@@ -3,7 +3,13 @@ import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { SummaryFeedbackResponse } from '../models/chat-graph.model';
+import {
+  CapturedSnapshot,
+  WhiteboardConflictDetail,
+  WhiteboardUpdateEventPayload,
+} from '../models/whiteboard.model';
 import { PcmAudioPlayerService } from './pcm-audio-player.service';
+import { WhiteboardService } from './whiteboard.service';
 
 export interface TranscriptEntry {
   role: 'user' | 'agent';
@@ -14,12 +20,19 @@ export interface TranscriptEntry {
 export type LiveConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 type GeminiLiveServerMessage =
-  | { type: 'setup_complete'; run_id?: string; initial_prompt?: string }
+  | {
+      type: 'setup_complete';
+      run_id?: string;
+      initial_prompt?: string;
+      whiteboard_enabled?: boolean;
+    }
   | { type: 'audio'; data: string }
   | { type: 'transcript_user'; text: string }
   | { type: 'transcript_agent'; text: string }
   | { type: 'interrupted' }
   | { type: 'turn_complete' }
+  | ({ type: 'whiteboard_update' } & WhiteboardUpdateEventPayload)
+  | ({ type: 'whiteboard_conflict' } & WhiteboardConflictDetail)
   | { type: 'resumption_update'; resumable: boolean }
   | { type: 'go_away'; time_left: string }
   | { type: 'session_ended'; reason: string }
@@ -36,16 +49,20 @@ interface SessionSummaryFeedbackApiResponse {
 export class GeminiLiveService {
   private readonly http = inject(HttpClient);
   private readonly pcmPlayer = inject(PcmAudioPlayerService);
+  private readonly whiteboardService = inject(WhiteboardService);
   private ws: WebSocket | null = null;
   private audioContext: AudioContext | null = null;
   private mediaStream: MediaStream | null = null;
   private audioWorkletNode: AudioWorkletNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private whiteboardSyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingSnapshotCapture: (() => CapturedSnapshot | null) | null = null;
 
   private readonly SAMPLE_RATE_INPUT = 16000;
   private readonly SAMPLE_RATE_OUTPUT = 24000;
   private readonly NATIVE_SAMPLE_RATE = 48000;
   private readonly UPLINK_CHUNK_MS = 30;
+  private readonly SPEECH_FLUSH_RMS_THRESHOLD = 0.015;
 
   private readonly _connectionState = signal<LiveConnectionState>('disconnected');
   private readonly _transcript = signal<TranscriptEntry[]>([]);
@@ -108,6 +125,7 @@ export class GeminiLiveService {
       };
 
       socket.onclose = () => {
+        this.clearWhiteboardSyncTimer();
         this.stopRecording();
         this.pcmPlayer.stop();
         if (this._connectionState() !== 'error') {
@@ -180,6 +198,14 @@ export class GeminiLiveService {
         this.flushAgentUtterance();
         this.currentAgentUtterance = '';
         this.currentUserUtterance = '';
+        break;
+
+      case 'whiteboard_update':
+        this.whiteboardService.applyServerUpdate(msg);
+        break;
+
+      case 'whiteboard_conflict':
+        this.whiteboardService.reconcileConflict(msg);
         break;
 
       case 'session_ended':
@@ -260,6 +286,12 @@ export class GeminiLiveService {
       });
       this.audioWorkletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
         if (this.ws?.readyState === WebSocket.OPEN) {
+          if (
+            this.whiteboardSyncTimer !== null &&
+            this.computeRms(event.data) >= this.SPEECH_FLUSH_RMS_THRESHOLD
+          ) {
+            this.flushWhiteboardSync();
+          }
           const int16 = this.float32ToInt16(event.data);
           this.ws.send(int16.buffer as ArrayBuffer);
         }
@@ -296,14 +328,41 @@ export class GeminiLiveService {
     this._isRecording.set(false);
   }
 
+  scheduleWhiteboardSync(captureSnapshot: () => CapturedSnapshot | null, debounceMs = 1200): void {
+    this.clearWhiteboardSyncTimer();
+    this.pendingSnapshotCapture = captureSnapshot;
+    this.whiteboardSyncTimer = setTimeout(() => this.flushWhiteboardSync(), debounceMs);
+  }
+
+  flushWhiteboardSync(): void {
+    const capture = this.pendingSnapshotCapture;
+    this.clearWhiteboardSyncTimer();
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    const payload = this.whiteboardService.buildTurnPayload(capture ?? undefined);
+    if (
+      payload.board_diff.length === 0 &&
+      !payload.freehand_changed &&
+      !payload.focused_element_id
+    ) {
+      return;
+    }
+    this.ws.send(JSON.stringify({ type: 'whiteboard_update', ...payload }));
+  }
+
   sendText(content: string): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
+      if (this.whiteboardSyncTimer !== null) {
+        this.flushWhiteboardSync();
+      }
       this.ws.send(JSON.stringify({ type: 'text', content }));
       this.appendTranscript('user', content);
     }
   }
 
   disconnect(): void {
+    this.clearWhiteboardSyncTimer();
     this.stopRecording();
     if (this.ws) {
       try {
@@ -330,6 +389,23 @@ export class GeminiLiveService {
       ),
     );
     return response.summary_feedback;
+  }
+
+  private clearWhiteboardSyncTimer(): void {
+    if (this.whiteboardSyncTimer !== null) {
+      clearTimeout(this.whiteboardSyncTimer);
+      this.whiteboardSyncTimer = null;
+    }
+    this.pendingSnapshotCapture = null;
+  }
+
+  private computeRms(samples: Float32Array): number {
+    if (samples.length === 0) return 0;
+    let sumSq = 0;
+    for (let i = 0; i < samples.length; i++) {
+      sumSq += samples[i] * samples[i];
+    }
+    return Math.sqrt(sumSq / samples.length);
   }
 
   private float32ToInt16(float32: Float32Array): Int16Array {

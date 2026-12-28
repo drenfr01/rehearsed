@@ -35,6 +35,11 @@ class ScenarioRepository:
         """
         return self.current_scenario
 
+    def set_current_scenario(self, scenario: Scenario) -> Scenario:
+        """Store an already-loaded scenario as the current scenario."""
+        self.current_scenario = scenario
+        return scenario
+
     def set_scenario(self, scenario_id: int) -> None:
         """Set the scenario data for the currently set scenario.
 
@@ -57,6 +62,16 @@ class ScenarioRepository:
             statement = select(Scenario)
             scenarios = session.exec(statement).all()
             return scenarios
+
+    async def get_global_scenarios(self) -> list[Scenario]:
+        """Get only global scenarios (those with no owner).
+
+        Returns:
+            list[Scenario]: List of global scenarios.
+        """
+        with Session(self.engine) as session:
+            statement = select(Scenario).where(Scenario.owner_id.is_(None)).order_by(Scenario.created_at)
+            return list(session.exec(statement).all())
 
     async def create_scenario(
         self,
@@ -239,6 +254,7 @@ class ScenarioRepository:
                 overview=original.overview,
                 system_instructions=original.system_instructions,
                 initial_prompt=original.initial_prompt,
+                teaching_objectives=original.teaching_objectives or "",
                 owner_id=user_id,
             )
             session.add(new_scenario)

@@ -110,6 +110,59 @@ describe('AuthService', () => {
 
       expect(service.isAdmin()).toBeFalse();
     });
+
+    it('should wait for createSession to complete before emitting login response', () => {
+      let emitted = false;
+      service.login('user@test.com', 'pass').subscribe(() => {
+        emitted = true;
+      });
+
+      httpTesting.expectOne(`${environment.baseUrl}/api/v1/auth/login`).flush({
+        access_token: 'user-token',
+        token_type: 'bearer',
+        expires_at: '2026-12-31',
+        is_admin: false,
+      });
+
+      expect(emitted).toBeFalse();
+
+      const sessionToken = fakeJwt({ sub: 'sess-1', type: 'session', is_admin: false });
+      httpTesting.expectOne(`${environment.baseUrl}/api/v1/auth/session`).flush({
+        session_id: 's1',
+        name: 'session',
+        token: { access_token: sessionToken, token_type: 'bearer', expires_at: '2026-12-31' },
+      });
+
+      expect(emitted).toBeTrue();
+      expect(service.token()).toBe(sessionToken);
+    });
+
+    it('should propagate createSession errors and clear stored tokens', () => {
+      let receivedError: unknown = null;
+      service.login('user@test.com', 'pass').subscribe({
+        error: (err) => {
+          receivedError = err;
+        },
+      });
+
+      httpTesting.expectOne(`${environment.baseUrl}/api/v1/auth/login`).flush({
+        access_token: 'user-token',
+        token_type: 'bearer',
+        expires_at: '2026-12-31',
+        is_admin: false,
+      });
+
+      httpTesting
+        .expectOne(`${environment.baseUrl}/api/v1/auth/session`)
+        .flush({ detail: 'boom' }, { status: 500, statusText: 'Server Error' });
+
+      expect(receivedError).toBeTruthy();
+      expect(service.isLoggedIn()).toBeFalse();
+      expect(service.token()).toBeNull();
+      expect(service.isAdmin()).toBeFalse();
+      expect(localStorage.getItem('token')).toBeNull();
+      expect(localStorage.getItem('userToken')).toBeNull();
+    });
   });
 
   describe('logout', () => {

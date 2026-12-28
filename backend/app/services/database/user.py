@@ -40,7 +40,7 @@ class UserRepository:
             session.add(user)
             session.commit()
             session.refresh(user)
-            logger.info("user_created", email=email, is_approved=is_approved)
+            logger.info("user_created", user_id=user.id, is_approved=is_approved)
             return user
 
     async def get_user(self, user_id: int) -> User | None:
@@ -86,7 +86,7 @@ class UserRepository:
 
             session.delete(user)
             session.commit()
-            logger.info("user_deleted", email=email)
+            logger.info("user_deleted", user_id=user.id)
             return True
 
     async def get_pending_users(self) -> list[User]:
@@ -121,7 +121,7 @@ class UserRepository:
             session.add(user)
             session.commit()
             session.refresh(user)
-            logger.info("user_approved", user_id=user_id, email=user.email)
+            logger.info("user_approved", user_id=user_id)
             return user
 
     async def get_all_users(self) -> list[User]:
@@ -157,7 +157,7 @@ class UserRepository:
             session.add(user)
             session.commit()
             session.refresh(user)
-            logger.info("user_email_updated", user_id=user_id, email=email)
+            logger.info("user_email_updated", user_id=user_id)
             return user
 
     async def update_user_admin_status(self, user_id: int, is_admin: bool) -> User:

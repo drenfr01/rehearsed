@@ -10,16 +10,14 @@ from fastapi import (
     HTTPException,
     Request,
 )
-from fastapi.security import (
-    HTTPAuthorizationCredentials,
-    HTTPBearer,
-)
 
+from app.api.v1.auth import get_current_session
 from app.api.v1.chatbot import agent as langgraph_agent
-from app.api.v1.deps import get_database_service
+from app.api.v1.deps import get_database_service, unauthorized_exception
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
+from app.models.session import Session
 from app.models.user import User
 from app.schemas.agent import (
     AgentCreate,
@@ -52,7 +50,6 @@ from app.services.database.base import DatabaseService
 from app.utils.auth import (
     TokenType,
     create_access_token,
-    verify_token,
 )
 from app.utils.sanitization import (
     sanitize_email,
@@ -61,70 +58,25 @@ from app.utils.sanitization import (
 )
 
 router = APIRouter()
-security = HTTPBearer()
 
 
 async def get_current_admin_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session: Session = Depends(get_current_session),
     database_service: DatabaseService = Depends(get_database_service),
 ) -> User:
-    """Get the current admin user from a session token.
+    """Get the current admin user from a validated session token.
 
     Only session tokens are accepted — user tokens are rejected.
-
-    Args:
-        credentials: The HTTP authorization credentials containing the JWT token.
-        database_service: The database service instance.
-
-    Returns:
-        User: The authenticated admin user.
-
-    Raises:
-        HTTPException: If the token is invalid, session/user is not found, or user is not an admin.
     """
-    try:
-        token = sanitize_string(credentials.credentials)
+    user = await database_service.users.get_user(session.user_id)
+    if user is None:
+        raise unauthorized_exception()
 
-        session_id = verify_token(token, expected_type="session")
-        if session_id is None:
-            logger.error("invalid_token", token_part=token[:10] + "...")
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+    if not user.is_admin:
+        logger.warning("unauthorized_admin_access_attempt", user_id=user.id)
+        raise HTTPException(status_code=403, detail="Admin access required")
 
-        session_id = sanitize_string(session_id)
-        session = await database_service.sessions.get_session(session_id)
-        if session is None:
-            raise HTTPException(
-                status_code=401,
-                detail="Session not found",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        user = await database_service.users.get_user(session.user_id)
-        if user is None:
-            raise HTTPException(
-                status_code=404,
-                detail="User not found",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        if not user.is_admin:
-            logger.warning("unauthorized_admin_access_attempt", user_id=user.id)
-            raise HTTPException(status_code=403, detail="Admin access required")
-
-        return user
-    except HTTPException:
-        raise
-    except ValueError as ve:
-        logger.error("token_validation_failed", error=str(ve), exc_info=True)
-        raise HTTPException(
-            status_code=422,
-            detail="Invalid token format",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    return user
 
 
 @router.get("/users", response_model=list[UserResponse])
@@ -273,7 +225,7 @@ async def create_user(
             is_approved=True,
         )
 
-        logger.info("admin_created_user", admin_id=admin_user.id, new_user_id=user.id, email=sanitized_email)
+        logger.info("admin_created_user", admin_id=admin_user.id, new_user_id=user.id)
 
         return UserResponse(
             id=user.id,
@@ -389,7 +341,7 @@ async def approve_user(
 
         user = await database_service.users.approve_user(user_id)
 
-        logger.info("admin_approved_user", admin_id=admin_user.id, approved_user_id=user_id, email=user.email)
+        logger.info("admin_approved_user", admin_id=admin_user.id, approved_user_id=user_id)
 
         return UserResponse(
             id=user.id,
@@ -437,7 +389,7 @@ async def reject_user(
         if not success:
             raise HTTPException(status_code=404, detail="User not found")
 
-        logger.info("admin_rejected_user", admin_id=admin_user.id, rejected_user_id=user_id, email=user.email)
+        logger.info("admin_rejected_user", admin_id=admin_user.id, rejected_user_id=user_id)
 
         return DeleteUserResponse(message="User rejected and deleted")
     except HTTPException:

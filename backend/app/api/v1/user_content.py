@@ -10,13 +10,10 @@ from fastapi import (
     HTTPException,
     Request,
 )
-from fastapi.security import (
-    HTTPAuthorizationCredentials,
-    HTTPBearer,
-)
 
+from app.api.v1.auth import get_current_user_from_any_token
 from app.api.v1.chatbot import agent as langgraph_agent
-from app.api.v1.deps import get_database_service
+from app.api.v1.deps import assert_owned_resource_access, assert_scenario_access, get_database_service
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
@@ -45,95 +42,22 @@ from app.schemas.scenario import (
     ScenarioUpdateRequest,
 )
 from app.services.database.base import DatabaseService
-from app.utils.auth import TokenType, verify_token_any_type
 from app.utils.sanitization import sanitize_string
 
 router = APIRouter()
-security = HTTPBearer()
 
 
 async def get_current_user_from_session(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    database_service: DatabaseService = Depends(get_database_service),
+    user: User = Depends(get_current_user_from_any_token),
 ) -> User:
-    """Get the current user from the token (supports both session and user tokens).
-
-    Args:
-        credentials: The HTTP authorization credentials containing the JWT token.
-        database_service: The database service instance.
-
-    Returns:
-        User: The authenticated user.
-
-    Raises:
-        HTTPException: If the token is invalid or user is not found.
-    """
-    try:
-        token = sanitize_string(credentials.credentials)
-        result = verify_token_any_type(token)
-
-        if result is None:
-            logger.error("invalid_token", token_part=token[:10] + "...")
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        subject, token_type = result
-
-        if token_type == TokenType.SESSION:
-            subject = sanitize_string(subject)
-            session = await database_service.sessions.get_session(subject)
-            if session is None:
-                raise HTTPException(
-                    status_code=401,
-                    detail="Invalid authentication credentials",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-            user = await database_service.users.get_user(session.user_id)
-        elif token_type == TokenType.USER:
-            try:
-                user_id = int(subject)
-            except (ValueError, TypeError):
-                raise HTTPException(
-                    status_code=401,
-                    detail="Invalid authentication credentials",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-            user = await database_service.users.get_user(user_id)
-        else:
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        if user is None:
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        # Verify user is approved
-        if not user.is_approved:
-            logger.warning("unapproved_user_access_attempt", user_id=user.id)
-            raise HTTPException(
-                status_code=403,
-                detail="Account pending approval",
-            )
-
-        return user
-    except HTTPException:
-        raise
-    except ValueError as ve:
-        logger.error("token_validation_failed", error=str(ve), exc_info=True)
+    """Ensure the authenticated user (session or user token) is approved."""
+    if not user.is_approved:
+        logger.warning("unapproved_user_access_attempt", user_id=user.id)
         raise HTTPException(
-            status_code=422,
-            detail="Invalid token format",
-            headers={"WWW-Authenticate": "Bearer"},
+            status_code=403,
+            detail="Account pending approval",
         )
+    return user
 
 
 # ========== AgentVoice Endpoints ==========
@@ -369,6 +293,8 @@ async def copy_scenario_to_local(
         The new local copy of the scenario.
     """
     try:
+        original = await database_service.scenarios.get_scenario(scenario_id)
+        assert_scenario_access(original, user.id)
         new_scenario = await database_service.scenarios.copy_scenario_to_user(scenario_id, user.id, copy_agents=True)
 
         logger.info("user_copied_scenario", user_id=user.id, original_id=scenario_id, new_id=new_scenario.id)
@@ -380,6 +306,7 @@ async def copy_scenario_to_local(
             overview=new_scenario.overview,
             system_instructions=new_scenario.system_instructions,
             initial_prompt=new_scenario.initial_prompt,
+            teaching_objectives=new_scenario.teaching_objectives or "",
             created_at=new_scenario.created_at,
         )
     except HTTPException:
@@ -576,6 +503,8 @@ async def copy_agent_personality_to_local(
         The new local copy of the agent personality.
     """
     try:
+        original = await database_service.agents.get_agent_personality(personality_id)
+        assert_owned_resource_access(original, user.id, "Agent personality")
         new_personality = await database_service.agents.copy_agent_personality_to_user(personality_id, user.id)
 
         logger.info(
@@ -892,12 +821,15 @@ async def copy_agent_to_local(
         The new local copy of the agent.
     """
     try:
-        # Verify target scenario exists and user has access
+        original = await database_service.agents.get_agent(agent_id)
+        assert_owned_resource_access(original, user.id, "Agent")
+
+        # Verify target scenario exists and is owned by the caller
         scenario = await database_service.scenarios.get_scenario(target_scenario_id)
         if not scenario:
             raise HTTPException(status_code=404, detail="Target scenario not found")
-        if scenario.owner_id is not None and scenario.owner_id != user.id:
-            raise HTTPException(status_code=403, detail="You don't have access to the target scenario")
+        if scenario.owner_id != user.id:
+            raise HTTPException(status_code=403, detail="Target scenario must be owned by you")
 
         new_agent = await database_service.agents.copy_agent_to_user(agent_id, user.id, target_scenario_id)
 
@@ -1129,6 +1061,8 @@ async def copy_feedback_to_local(
         The new local copy of the feedback.
     """
     try:
+        original = await database_service.feedback.get_feedback(feedback_id)
+        assert_owned_resource_access(original, user.id, "Feedback")
         new_feedback = await database_service.feedback.copy_feedback_to_user(feedback_id, user.id)
 
         logger.info("user_copied_feedback", user_id=user.id, original_id=feedback_id, new_id=new_feedback.id)

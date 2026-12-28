@@ -4,8 +4,8 @@ import {
   RegistrationResponse,
   SessionResponse,
 } from '../models/login-session.model';
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
-import { Observable, tap } from 'rxjs';
+import { Injectable, computed, inject, signal } from '@angular/core';
+import { Observable, catchError, map, switchMap, tap, throwError } from 'rxjs';
 import { Router } from '@angular/router';
 import { environment } from '../../../environments/environment';
 import { ChatGraphService } from './chat-graph.service';
@@ -16,7 +16,6 @@ import { ChatGraphService } from './chat-graph.service';
 export class AuthService {
   private router = inject(Router);
   private httpClient = inject(HttpClient);
-  private destroyRef = inject(DestroyRef);
   private chatGraph = inject(ChatGraphService);
 
   private tokenSignal = signal<string | null>(localStorage.getItem('token'));
@@ -56,11 +55,15 @@ export class AuthService {
     this.isAdminSignal.set(this.readAdminFromToken());
   }
 
-  logout() {
+  private clearStoredTokens() {
     localStorage.removeItem('token');
     localStorage.removeItem('userToken');
     this.tokenSignal.set(null);
     this.isAdminSignal.set(false);
+  }
+
+  logout() {
+    this.clearStoredTokens();
     this.router.navigate(['/']);
   }
 
@@ -84,15 +87,16 @@ export class AuthService {
       .pipe(
         tap((response: LoginResponse) => {
           this.storeLoginTokens(response.access_token);
-          const subscription = this.createSession().subscribe({
-            error: (error) => {
-              console.error(error);
-            },
-          });
-          this.destroyRef.onDestroy(() => {
-            subscription.unsubscribe();
-          });
         }),
+        switchMap((response: LoginResponse) =>
+          this.createSession().pipe(
+            map(() => response),
+            catchError((err) => {
+              this.clearStoredTokens();
+              return throwError(() => err);
+            }),
+          ),
+        ),
       );
   }
 

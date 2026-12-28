@@ -455,10 +455,6 @@ class TestChatbotErrorPaths:
         resp = await async_client.delete("/api/v1/chatbot/messages", headers=authenticated_headers)
         assert resp.status_code == 500
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Pre-existing bug at chatbot.py:224: ChatRequest has no attribute 'scenario_id'; fix in PR 4b",
-    )
     async def test_chat_stream_error_emits_error_event(
         self,
         async_client: AsyncClient,
@@ -468,16 +464,94 @@ class TestChatbotErrorPaths:
         mock_text_to_speech_service,
     ):
         """Exception inside stream generator emits done=True SSE event with error message."""
+        from app.services.database import database_service
+
+        database_service.scenarios.set_scenario(test_scenario.id)
 
         async def failing_stream(*args, **kwargs):
             raise RuntimeError("stream boom")
             yield ""  # pragma: no cover
 
         mock_langgraph_agent.get_stream_response = failing_stream
-        resp = await async_client.post(
-            "/api/v1/chatbot/chat/stream",
-            headers=authenticated_headers,
-            json={"messages": [{"role": "user", "content": "Hi"}], "scenario_id": test_scenario.id},
-        )
-        assert resp.status_code == 200
-        assert "stream boom" in resp.text
+        try:
+            resp = await async_client.post(
+                "/api/v1/chatbot/chat/stream",
+                headers=authenticated_headers,
+                json={"messages": [{"role": "user", "content": "Hi"}]},
+            )
+            assert resp.status_code == 200
+            assert "stream boom" in resp.text
+        finally:
+            database_service.scenarios.current_scenario = None
+
+    async def test_chat_stream_passes_current_scenario_id(
+        self,
+        async_client: AsyncClient,
+        authenticated_headers: dict,
+        test_scenario,
+        mock_langgraph_agent,
+        mock_text_to_speech_service,
+    ):
+        """Authorized POST /chat/stream streams chunks and passes current_scenario.id."""
+        from app.services.database import database_service
+
+        database_service.scenarios.set_scenario(test_scenario.id)
+        captured_kwargs: dict = {}
+
+        async def ok_stream(*args, **kwargs):
+            captured_kwargs.update(kwargs)
+            yield "Hello "
+            yield "teacher!"
+
+        mock_langgraph_agent.get_stream_response = ok_stream
+        try:
+            resp = await async_client.post(
+                "/api/v1/chatbot/chat/stream",
+                headers=authenticated_headers,
+                json={"messages": [{"role": "user", "content": "Hi"}]},
+            )
+            assert resp.status_code == 200
+            assert "Hello " in resp.text
+            assert "teacher!" in resp.text
+            assert captured_kwargs["scenario_id"] == test_scenario.id
+        finally:
+            database_service.scenarios.current_scenario = None
+
+    async def test_chatbot_endpoints_reject_other_users_private_scenario(
+        self,
+        async_client: AsyncClient,
+        authenticated_headers: dict,
+        db_session,
+        mock_langgraph_agent,
+        mock_text_to_speech_service,
+    ):
+        """Chat, stream, and messages return 403 if current scenario belongs to another user."""
+        from app.services.database import database_service
+        from tests.integration.test_api.helpers import create_scenario, create_user_with_headers
+
+        other, _ = create_user_with_headers(db_session, "other-chat")
+        private_s = create_scenario(db_session, "Other User Private", owner_id=other.id)
+
+        database_service.scenarios.set_scenario(private_s.id)
+        try:
+            chat_resp = await async_client.post(
+                "/api/v1/chatbot/chat",
+                headers=authenticated_headers,
+                json={"messages": [{"role": "user", "content": "Hello"}]},
+            )
+            assert chat_resp.status_code == 403
+
+            stream_resp = await async_client.post(
+                "/api/v1/chatbot/chat/stream",
+                headers=authenticated_headers,
+                json={"messages": [{"role": "user", "content": "Hello"}]},
+            )
+            assert stream_resp.status_code == 403
+
+            msg_resp = await async_client.get(
+                "/api/v1/chatbot/messages",
+                headers=authenticated_headers,
+            )
+            assert msg_resp.status_code == 403
+        finally:
+            database_service.scenarios.current_scenario = None

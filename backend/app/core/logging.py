@@ -21,6 +21,26 @@ from app.core.config import (
     settings,
 )
 
+REDACTED_LOG_FIELDS: frozenset[str] = frozenset(
+    {
+        "email",
+        "user_email",
+        "sanitized_email",
+        "password",
+        "hashed_password",
+        "token",
+        "token_part",
+        "access_token",
+        "refresh_token",
+        "authorization",
+    }
+)
+
+
+def redact_sensitive_fields(_logger: Any, _method_name: str, event_dict: dict[str, Any]) -> dict[str, Any]:
+    """Replace known PII and credential keys in structured log events with ``[REDACTED]``."""
+    return {key: "[REDACTED]" if key.lower() in REDACTED_LOG_FIELDS else value for key, value in event_dict.items()}
+
 
 def _should_enable_file_logging() -> bool:
     """Return True for local environments where JSONL file logs are written."""
@@ -110,7 +130,8 @@ def get_structlog_processors(include_file_info: bool = True) -> list[Any]:
             )
         )
 
-    # Add environment info
+    # Redact PII/credential fields and add environment info
+    processors.append(redact_sensitive_fields)
     processors.append(lambda _, __, event_dict: {**event_dict, "environment": settings.ENVIRONMENT.value})
 
     return processors

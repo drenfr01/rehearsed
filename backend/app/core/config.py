@@ -83,13 +83,10 @@ def parse_list_from_env(env_key, default=None):
     if not value:
         return default or []
 
-    # Remove quotes if they exist
-    value = value.strip("\"'")
-    # Handle single value case
-    if "," not in value:
-        return [value]
-    # Split comma-separated values
-    return [item.strip() for item in value.split(",") if item.strip()]
+    # Remove surrounding whitespace and quotes if they exist
+    value = value.strip().strip("\"'")
+    items = [item.strip() for item in value.split(",") if item.strip()]
+    return items if items else (default or [])
 
 
 # Parse dict of lists from environment variables with prefix
@@ -135,7 +132,9 @@ class Settings:
         self.DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "t", "yes")
 
         # CORS Settings
-        self.ALLOWED_ORIGINS = parse_list_from_env("ALLOWED_ORIGINS", ["*"])
+        self.ALLOWED_ORIGINS = parse_list_from_env("ALLOWED_ORIGINS", ["http://localhost:4200"])
+        if "*" in self.ALLOWED_ORIGINS:
+            raise ValueError("ALLOWED_ORIGINS must not contain wildcard '*'")
 
         # Langfuse Configuration
         self.LANGFUSE_PUBLIC_KEY = os.getenv("LANGFUSE_PUBLIC_KEY", "")

@@ -45,12 +45,12 @@ class TestAdminAuth:
         assert response.status_code == 401
 
     async def test_malformed_token_and_deleted_session_rejected(self, async_client: AsyncClient):
-        """Admin auth rejects malformed tokens (422) and deleted sessions (401)."""
+        """Admin auth rejects malformed tokens and deleted sessions with uniform 401."""
         bad = await async_client.get(
             "/api/v1/admin/users",
             headers={"Authorization": "Bearer not-a-jwt"},
         )
-        assert bad.status_code == 422
+        assert bad.status_code == 401
 
         missing = create_access_token("missing-admin-sess", token_type="session")
         resp = await async_client.get(

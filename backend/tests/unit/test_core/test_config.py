@@ -205,3 +205,29 @@ class TestSettings:
             s = Settings()
             assert s.ENVIRONMENT == Environment.PRODUCTION
             assert s.DEBUG is False
+
+    def test_allowed_origins_default_is_explicit_localhost(self):
+        from app.core.config import Settings
+
+        with patch.dict(os.environ, {"APP_ENV": "test"}, clear=False):
+            os.environ.pop("ALLOWED_ORIGINS", None)
+            s = Settings()
+            assert s.ALLOWED_ORIGINS == ["http://localhost:4200"]
+
+    def test_allowed_origins_rejects_wildcard(self):
+        from app.core.config import Settings
+
+        with patch.dict(os.environ, {"APP_ENV": "test", "ALLOWED_ORIGINS": "*"}, clear=False):
+            with pytest.raises(ValueError, match="wildcard"):
+                Settings()
+
+    def test_allowed_origins_trims_single_value_whitespace(self):
+        from app.core.config import Settings
+
+        with patch.dict(os.environ, {"APP_ENV": "test", "ALLOWED_ORIGINS": " * "}, clear=False):
+            with pytest.raises(ValueError, match="wildcard"):
+                Settings()
+
+        with patch.dict(os.environ, {"APP_ENV": "test", "ALLOWED_ORIGINS": " http://localhost:4200 "}, clear=False):
+            s = Settings()
+            assert s.ALLOWED_ORIGINS == ["http://localhost:4200"]

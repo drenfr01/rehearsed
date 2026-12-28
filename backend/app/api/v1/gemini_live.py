@@ -14,8 +14,13 @@ from langfuse import get_client, observe, propagate_attributes
 from pydantic import BaseModel, Field
 
 from app.api.v1.auth import get_current_session
-from app.api.v1.deps import get_database_service
-from app.core.config import settings
+from app.api.v1.deps import (
+    assert_scenario_access,
+    can_access_owned_resource,
+    can_access_scenario,
+    get_database_service,
+)
+from app.core.config import Environment, settings
 from app.core.logging import logger
 from app.schemas.graph import SummaryFeedbackResponse
 from app.services.database.base import DatabaseService
@@ -54,12 +59,24 @@ class SummaryFeedbackApiResponse(BaseModel):
 async def get_summary_feedback(
     request: SummaryFeedbackRequest,
     session=Depends(get_current_session),
+    db: DatabaseService = Depends(get_database_service),
 ):
     """Generate summary feedback for a Gemini Live conversation transcript."""
+    scenario = await db.scenarios.get_scenario(request.scenario_id)
+    assert_scenario_access(scenario, session.user_id)
+
     conversation = [msg.model_dump() for msg in request.transcript]
     result = await generate_summary_feedback(request.scenario_id, conversation)
 
     return SummaryFeedbackApiResponse(summary_feedback=result)
+
+
+def _is_allowed_ws_origin(websocket: WebSocket) -> bool:
+    """Validate the WebSocket Origin header against ALLOWED_ORIGINS."""
+    origin = websocket.headers.get("origin")
+    if not origin:
+        return settings.ENVIRONMENT == Environment.TEST
+    return origin in settings.ALLOWED_ORIGINS
 
 
 async def _authenticate_websocket(websocket: WebSocket, db: DatabaseService) -> tuple[str, int] | None:
@@ -132,6 +149,14 @@ async def _handle_gemini_session(
 
                     if not scenario or not agent:
                         await websocket.send_json({"type": "error", "message": "Scenario or agent not found"})
+                        continue
+
+                    if not can_access_scenario(scenario, user_id):
+                        await websocket.send_json({"type": "error", "message": "Access denied to this scenario"})
+                        continue
+
+                    if agent.scenario_id != scenario.id or not can_access_owned_resource(agent.owner_id, user_id):
+                        await websocket.send_json({"type": "error", "message": "Access denied to this agent"})
                         continue
 
                     langfuse.update_current_span(
@@ -289,6 +314,11 @@ async def gemini_live_ws(
         { "type": "turn_complete" }
         { "type": "error", "message": "..." }
     """
+    if not _is_allowed_ws_origin(websocket):
+        logger.warning("ws_origin_rejected", origin=websocket.headers.get("origin"))
+        await websocket.close(code=4003, reason="Origin not allowed")
+        return
+
     await websocket.accept()
 
     auth = await _authenticate_websocket(websocket, db)

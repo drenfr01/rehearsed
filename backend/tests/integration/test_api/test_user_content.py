@@ -122,23 +122,36 @@ class TestUserContentScenarios:
         )
         assert delete.status_code == 403
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Pre-existing bug: copy_scenario_to_user omits NOT NULL teaching_objectives; fix in PR 4a",
-    )
     async def test_copy_global_scenario_succeeds(
         self,
         async_client: AsyncClient,
         db_session: Session,
         test_scenario: Scenario,
     ):
-        """POST /user-content/scenarios/{id}/copy should return 200."""
+        """POST /user-content/scenarios/{id}/copy should return 200 and copy teaching_objectives."""
         _, headers_a = create_user_with_headers(db_session, "uacopy")
         copy_resp = await async_client.post(
             f"/api/v1/user-content/scenarios/{test_scenario.id}/copy",
             headers=headers_a,
         )
         assert copy_resp.status_code == 200
+        assert copy_resp.json()["teaching_objectives"] == (test_scenario.teaching_objectives or "")
+
+    async def test_copy_other_users_scenario_forbidden(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+    ):
+        """Copying another user's private scenario returns 403."""
+        owner, _ = create_user_with_headers(db_session, "copyowner")
+        _, intruder_headers = create_user_with_headers(db_session, "copyintruder")
+        private_s = create_scenario(db_session, "Private Copy Target", owner_id=owner.id)
+
+        resp = await async_client.post(
+            f"/api/v1/user-content/scenarios/{private_s.id}/copy",
+            headers=intruder_headers,
+        )
+        assert resp.status_code == 403
 
     @pytest.mark.xfail(
         strict=True,
@@ -229,6 +242,29 @@ class TestUserContentPersonalities:
             headers=headers_a,
         )
         assert copy_resp.status_code == 200
+
+    async def test_copy_other_users_personality_forbidden(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+    ):
+        """Copying another user's private agent personality returns 403."""
+        owner, _ = create_user_with_headers(db_session, "pa-copy-owner")
+        _, intruder_headers = create_user_with_headers(db_session, "pa-copy-intruder")
+        private_p = AgentPersonality(
+            name="Private Personality Copy",
+            personality_description="Only owner",
+            owner_id=owner.id,
+        )
+        db_session.add(private_p)
+        db_session.commit()
+        db_session.refresh(private_p)
+
+        resp = await async_client.post(
+            f"/api/v1/user-content/agent-personalities/{private_p.id}/copy",
+            headers=intruder_headers,
+        )
+        assert resp.status_code == 403
 
     async def test_cross_tenant_personality_mutation_blocked(
         self,
@@ -385,6 +421,53 @@ class TestUserContentAgents:
         )
         assert copy_agent.status_code == 200
 
+    async def test_copy_other_users_agent_and_non_owned_target_forbidden(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+        test_scenario: Scenario,
+        test_agent: Agent,
+        test_agent_personality: AgentPersonality,
+    ):
+        """Copying another user's private agent or targeting a global/other user's scenario returns 403."""
+        owner, _ = create_user_with_headers(db_session, "ag-copy-owner")
+        intruder, intruder_headers = create_user_with_headers(db_session, "ag-copy-intruder")
+        owner_scenario = create_scenario(db_session, "Owner Agent Scenario", owner_id=owner.id)
+        intruder_scenario = create_scenario(db_session, "Intruder Agent Scenario", owner_id=intruder.id)
+        private_agent = Agent(
+            id=unique_id("priv-copy-agent"),
+            name="Private Student",
+            scenario_id=owner_scenario.id,
+            agent_personality_id=test_agent_personality.id,
+            owner_id=owner.id,
+        )
+        db_session.add(private_agent)
+        db_session.commit()
+
+        # Copying another user's private agent into intruder's own scenario -> 403
+        priv_resp = await async_client.post(
+            f"/api/v1/user-content/agents/{private_agent.id}/copy",
+            headers=intruder_headers,
+            params={"target_scenario_id": intruder_scenario.id},
+        )
+        assert priv_resp.status_code == 403
+
+        # Copying a global agent into a global scenario -> 403
+        global_target_resp = await async_client.post(
+            f"/api/v1/user-content/agents/{test_agent.id}/copy",
+            headers=intruder_headers,
+            params={"target_scenario_id": test_scenario.id},
+        )
+        assert global_target_resp.status_code == 403
+
+        # Copying a global agent into another user's private scenario -> 403
+        other_target_resp = await async_client.post(
+            f"/api/v1/user-content/agents/{test_agent.id}/copy",
+            headers=intruder_headers,
+            params={"target_scenario_id": owner_scenario.id},
+        )
+        assert other_target_resp.status_code == 403
+
     @pytest.mark.xfail(
         strict=True,
         reason="Pre-existing bug at user_content.py:617: calls users.get_user_local_agents; fix in PR 4a",
@@ -486,6 +569,23 @@ class TestUserContentFeedback:
             headers=headers_a,
         )
         assert copy_fb.status_code == 200
+
+    async def test_copy_other_users_feedback_forbidden(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+    ):
+        """Copying another user's private feedback returns 403."""
+        owner, _ = create_user_with_headers(db_session, "fb-copy-owner")
+        _, intruder_headers = create_user_with_headers(db_session, "fb-copy-intruder")
+        owner_scenario = create_scenario(db_session, "Feedback Copy Owner Scenario", owner_id=owner.id)
+        private_fb = create_feedback(db_session, owner_scenario.id, owner_id=owner.id)
+
+        resp = await async_client.post(
+            f"/api/v1/user-content/feedback/{private_fb.id}/copy",
+            headers=intruder_headers,
+        )
+        assert resp.status_code == 403
 
     async def test_cross_tenant_feedback_mutation_blocked(
         self,

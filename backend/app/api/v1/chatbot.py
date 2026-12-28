@@ -16,8 +16,12 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 
-from app.api.v1.auth import get_current_session
-from app.api.v1.deps import assert_scenario_access, get_text_to_speech_service, get_uow
+from app.api.v1.deps import (
+    assert_scenario_access,
+    get_current_session,
+    get_database_service,
+    get_text_to_speech_service,
+)
 from app.core.config import settings
 from app.core.langgraph.graph_entry import LangGraphAgent
 from app.core.limiter import limiter
@@ -29,7 +33,7 @@ from app.schemas.chat import (
     ChatResponse,
     StreamResponse,
 )
-from app.services.database.uow import UnitOfWork
+from app.services.database.base import DatabaseService
 from app.services.feedback_cache import feedback_cache
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
 from app.services.speech_to_text import SpeechToTextService
@@ -47,7 +51,7 @@ async def chat(
     chat_request: ChatRequest,
     background_tasks: BackgroundTasks,
     session: Session = Depends(get_current_session),
-    uow: UnitOfWork = Depends(get_uow),
+    db: DatabaseService = Depends(get_database_service),
     text_to_speech_service: GeminiTextToSpeech = Depends(get_text_to_speech_service),
 ):
     """Process a chat request using LangGraph.
@@ -57,7 +61,7 @@ async def chat(
         chat_request: The chat request containing messages.
         background_tasks: The background tasks to run.
         session: The current session from the auth token.
-        uow: The request-scoped Unit of Work.
+        db: The database service instance (no connection held across LLM/STT calls).
         text_to_speech_service: The text-to-speech service instance.
 
     Returns:
@@ -103,7 +107,7 @@ async def chat(
                 )
                 raise HTTPException(status_code=400, detail="Invalid audio data encoding")
 
-        current_scenario = uow.scenarios.get_current_scenario()
+        current_scenario = db.current_scenario
         if current_scenario is None:
             raise HTTPException(status_code=400, detail="No scenario is currently set. Please set a scenario first.")
         assert_scenario_access(current_scenario, session.user_id)
@@ -177,7 +181,7 @@ async def chat(
         raise
     except Exception as e:
         logger.error("chat_request_failed", session_id=session.id, error=str(e), exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/chat/stream")
@@ -186,7 +190,7 @@ async def chat_stream(
     request: Request,
     chat_request: ChatRequest,
     session: Session = Depends(get_current_session),
-    uow: UnitOfWork = Depends(get_uow),
+    db: DatabaseService = Depends(get_database_service),
     text_to_speech_service: GeminiTextToSpeech = Depends(get_text_to_speech_service),
 ):
     """Process a chat request using LangGraph with streaming response.
@@ -195,7 +199,7 @@ async def chat_stream(
         request: The FastAPI request object for rate limiting.
         chat_request: The chat request containing messages.
         session: The current session from the auth token.
-        uow: The request-scoped Unit of Work.
+        db: The database service instance (no connection held across streaming).
         text_to_speech_service: The text-to-speech service instance.
 
     Returns:
@@ -211,7 +215,7 @@ async def chat_stream(
             message_count=len(chat_request.messages),
         )
 
-        current_scenario = uow.scenarios.get_current_scenario()
+        current_scenario = db.current_scenario
         if current_scenario is None:
             raise HTTPException(status_code=400, detail="No scenario is currently set. Please set a scenario first.")
         assert_scenario_access(current_scenario, session.user_id)
@@ -264,7 +268,7 @@ async def chat_stream(
             error=str(e),
             exc_info=True,
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/messages", response_model=ChatResponse)
@@ -272,7 +276,7 @@ async def chat_stream(
 async def get_session_messages(
     request: Request,
     session: Session = Depends(get_current_session),
-    uow: UnitOfWork = Depends(get_uow),
+    db: DatabaseService = Depends(get_database_service),
     text_to_speech_service: GeminiTextToSpeech = Depends(get_text_to_speech_service),
 ):
     """Get all messages for a session.
@@ -280,7 +284,7 @@ async def get_session_messages(
     Args:
         request: The FastAPI request object for rate limiting.
         session: The current session from the auth token.
-        uow: The request-scoped Unit of Work.
+        db: The database service instance.
         text_to_speech_service: The text-to-speech service instance.
 
     Returns:
@@ -291,7 +295,7 @@ async def get_session_messages(
     """
     try:
         # Get scenario_id from the current scenario and verify access
-        current_scenario = uow.scenarios.get_current_scenario()
+        current_scenario = db.current_scenario
         if current_scenario is None:
             raise ValueError("No scenario is currently set. Please set a scenario before retrieving messages.")
         assert_scenario_access(current_scenario, session.user_id)
@@ -307,7 +311,7 @@ async def get_session_messages(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error("get_messages_failed", session_id=session.id, error=str(e), exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.delete("/messages")
@@ -330,7 +334,7 @@ async def clear_chat_history(
         return {"message": "Chat history cleared successfully"}
     except Exception as e:
         logger.error("clear_chat_history_failed", session_id=session.id, error=str(e), exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/feedback/{feedback_id}")

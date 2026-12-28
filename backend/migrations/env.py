@@ -5,6 +5,7 @@ from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import create_engine, pool
+from sqlalchemy.engine import URL
 from sqlmodel import SQLModel
 
 # Register all SQLModel table definitions on SQLModel.metadata.
@@ -46,7 +47,7 @@ def get_database_url():
 def run_migrations_offline() -> None:
     """Run migrations in offline mode using SQL script output."""
     url = get_database_url()
-    url_str = url.render_as_string(hide_password=False) if hasattr(url, "render_as_string") else str(url)
+    url_str = url.render_as_string(hide_password=False) if isinstance(url, URL) else str(url)
     context.configure(
         url=url_str,
         target_metadata=target_metadata,

@@ -34,9 +34,7 @@ async def seed_llm_configs(db_session: AsyncSession, seed_llm_models):
         (AgentType.SUMMARY_FEEDBACK, models_by_name["gemini-4-hydrogen"].id),
     ]
     for agent_type, model_id in mappings:
-        result = await db_session.execute(
-            select(AgentLlmConfig).where(col(AgentLlmConfig.agent_type) == agent_type)
-        )
+        result = await db_session.execute(select(AgentLlmConfig).where(col(AgentLlmConfig.agent_type) == agent_type))
         existing = result.scalars().first()
         if not existing:
             db_session.add(AgentLlmConfig(agent_type=agent_type, llm_model_id=model_id))
@@ -89,13 +87,18 @@ class TestUpdateAgentLlmConfig:
     """Test POST /api/v1/llm-config."""
 
     async def test_unauthenticated_returns_401(self, async_client):
-        response = await async_client.post("/api/v1/llm-config", json={
-            "agent_type": "student_agent",
-            "llm_model_id": 1,
-        })
+        response = await async_client.post(
+            "/api/v1/llm-config",
+            json={
+                "agent_type": "student_agent",
+                "llm_model_id": 1,
+            },
+        )
         assert response.status_code == 401
 
-    async def test_update_config(self, async_client, admin_headers, seed_llm_configs, seed_llm_models, mock_langgraph_agent):
+    async def test_update_config(
+        self, async_client, admin_headers, seed_llm_configs, seed_llm_models, mock_langgraph_agent
+    ):
         carbon_model = next(m for m in seed_llm_models if m.name == "gemini-4-carbon")
         response = await async_client.post(
             "/api/v1/llm-config",
@@ -110,7 +113,9 @@ class TestUpdateAgentLlmConfig:
         assert data["agent_type"] == "student_agent"
         assert data["llm_model_name"] == "gemini-4-carbon"
 
-    async def test_update_nonexistent_model_returns_404(self, async_client, admin_headers, seed_llm_configs, mock_langgraph_agent):
+    async def test_update_nonexistent_model_returns_404(
+        self, async_client, admin_headers, seed_llm_configs, mock_langgraph_agent
+    ):
         response = await async_client.post(
             "/api/v1/llm-config",
             headers=admin_headers,

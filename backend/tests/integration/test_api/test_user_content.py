@@ -133,9 +133,10 @@ class TestUserContentScenarios:
                 json={"name": "Tampered"},
             )
         ).status_code in (403, 404)
-        assert (
-            await async_client.delete(f"/api/v1/user-content/scenarios/{sid}", headers=headers_b)
-        ).status_code in (403, 404)
+        assert (await async_client.delete(f"/api/v1/user-content/scenarios/{sid}", headers=headers_b)).status_code in (
+            403,
+            404,
+        )
 
         update_resp = await async_client.put(
             f"/api/v1/user-content/scenarios/{sid}",
@@ -396,6 +397,39 @@ class TestUserContentAgents:
         )
         assert resp.status_code == 200
 
+    async def test_update_agent_empty_string_clears_display_text_color(
+        self,
+        async_client: AsyncClient,
+        db_session: AsyncSession,
+        test_agent_personality: AgentPersonality,
+    ):
+        """PUT /user-content/agents/{id} with display_text_color='' clears the field."""
+        user_a, headers_a = await _create_user_headers(db_session, "aclr")
+        local_scenario = await _create_local_scenario(db_session, user_a.id, "Clear Color Scenario")
+        agent_id = f"uac-clr-{uuid.uuid4().hex[:8]}"
+
+        created = await async_client.post(
+            "/api/v1/user-content/agents",
+            headers=headers_a,
+            json={
+                "id": agent_id,
+                "name": "Maya",
+                "scenario_id": local_scenario.id,
+                "agent_personality_id": test_agent_personality.id,
+                "display_text_color": "teal",
+            },
+        )
+        assert created.status_code == 200
+        assert created.json()["display_text_color"] == "teal"
+
+        updated = await async_client.put(
+            f"/api/v1/user-content/agents/{agent_id}",
+            headers=headers_a,
+            json={"display_text_color": ""},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["display_text_color"] == ""
+
 
 @pytest.mark.integration
 @pytest.mark.asyncio
@@ -481,6 +515,62 @@ class TestUserContentFeedback:
         _, headers_a = await _create_user_headers(db_session, "falist")
         resp = await async_client.get("/api/v1/user-content/feedback", headers=headers_a)
         assert resp.status_code == 200
+
+    async def test_feedback_rejects_inaccessible_or_missing_scenario(
+        self,
+        async_client: AsyncClient,
+        db_session: AsyncSession,
+    ):
+        """Creating or updating feedback validates target scenario existence and ownership."""
+        owner, _ = await _create_user_headers(db_session, "fbowner")
+        intruder, intruder_headers = await _create_user_headers(db_session, "fbintruder")
+        owner_scenario = await _create_local_scenario(db_session, owner.id, "Owner Private FB Scen")
+        intruder_scenario = await _create_local_scenario(db_session, intruder.id, "Intruder FB Scen")
+
+        base_payload = {
+            "feedback_type": FeedbackType.INLINE.value,
+            "objective": "Obj",
+            "instructions": "Inst",
+            "constraints": "Cons",
+            "context": "Ctx",
+            "output_format": "text",
+        }
+
+        create_forbidden = await async_client.post(
+            "/api/v1/user-content/feedback",
+            headers=intruder_headers,
+            json={**base_payload, "scenario_id": owner_scenario.id},
+        )
+        assert create_forbidden.status_code == 403
+
+        create_missing = await async_client.post(
+            "/api/v1/user-content/feedback",
+            headers=intruder_headers,
+            json={**base_payload, "scenario_id": 999999},
+        )
+        assert create_missing.status_code == 404
+
+        created = await async_client.post(
+            "/api/v1/user-content/feedback",
+            headers=intruder_headers,
+            json={**base_payload, "scenario_id": intruder_scenario.id},
+        )
+        assert created.status_code == 200
+        fb_id = created.json()["id"]
+
+        update_forbidden = await async_client.put(
+            f"/api/v1/user-content/feedback/{fb_id}",
+            headers=intruder_headers,
+            json={"scenario_id": owner_scenario.id},
+        )
+        assert update_forbidden.status_code == 403
+
+        update_missing = await async_client.put(
+            f"/api/v1/user-content/feedback/{fb_id}",
+            headers=intruder_headers,
+            json={"scenario_id": 999999},
+        )
+        assert update_missing.status_code == 404
 
     async def test_copy_other_users_private_content_forbidden(
         self,

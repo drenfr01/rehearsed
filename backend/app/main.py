@@ -3,9 +3,6 @@
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import (
-    Any,
-)
 
 from dotenv import load_dotenv
 from fastapi import (
@@ -74,7 +71,8 @@ app.state.limiter = limiter
 
 async def _handle_rate_limit_exceeded(request: Request, exc: Exception) -> Response:
     """Delegate RateLimitExceeded errors to slowapi's default handler."""
-    assert isinstance(exc, RateLimitExceeded)  # noqa: S101
+    if not isinstance(exc, RateLimitExceeded):
+        raise exc
     return _rate_limit_exceeded_handler(request, exc)
 
 

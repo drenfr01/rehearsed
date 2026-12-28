@@ -1,12 +1,13 @@
 """Session database repository (async)."""
 
-from fastapi import HTTPException
-from sqlalchemy import asc
+from sqlalchemy import asc, delete
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.core.logging import logger
 from app.models.session import Session as ChatSession
+from app.services.database.exceptions import EntityNotFoundError
 
 
 class SessionRepository:
@@ -47,14 +48,21 @@ class SessionRepository:
         result = await self._session.execute(statement)
         return list(result.scalars().all())
 
+    async def delete_user_sessions(self, user_id: int) -> int:
+        """Bulk-delete all sessions belonging to a user and return deleted row count."""
+        statement = delete(ChatSession).where(col(ChatSession.user_id) == user_id)
+        result = await self._session.execute(statement)
+        await self._session.flush()
+        deleted = result.rowcount if isinstance(result, CursorResult) and result.rowcount is not None else 0
+        logger.info("user_sessions_deleted", user_id=user_id, count=deleted)
+        return deleted
+
     async def update_session_name(self, session_id: str, name: str) -> ChatSession:
         """Update a session's display name."""
         chat_session = await self._session.get(ChatSession, session_id)
         if not chat_session:
-            raise HTTPException(status_code=404, detail="Session not found")
+            raise EntityNotFoundError("Session not found")
         chat_session.name = name
-        self._session.add(chat_session)
         await self._session.flush()
-        await self._session.refresh(chat_session)
         logger.info("session_name_updated", session_id=session_id, name=name)
         return chat_session

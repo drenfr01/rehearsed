@@ -1,21 +1,33 @@
 """Dependencies for API endpoints.
 
 This module provides dependency injection functions for request-scoped
-database sessions, Units of Work, and shared services across API routes.
+database sessions, Units of Work, shared services, and short-lived auth
+resolution across API routes.
 """
 
 from collections.abc import AsyncGenerator
 
 from fastapi import Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import logger
 from app.models.scenario import Scenario
+from app.models.session import Session
+from app.models.user import User
+from app.services.content_service import ContentService
 from app.services.database import UnitOfWork, database_service
 from app.services.database.base import DatabaseService
+from app.services.database.session import SessionRepository
+from app.services.database.user import UserRepository
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
+from app.utils.auth import TokenType, verify_token, verify_token_any_type
+from app.utils.sanitization import sanitize_string
 
 # Create a singleton instance
 text_to_speech_service = GeminiTextToSpeech()
+bearer_security = HTTPBearer()
+optional_bearer_security = HTTPBearer(auto_error=False)
 
 
 def unauthorized_exception() -> HTTPException:
@@ -56,11 +68,137 @@ def get_uow(session: AsyncSession = Depends(get_db_session)) -> UnitOfWork:
     return UnitOfWork(session, db_service=database_service)
 
 
+def get_content_service(uow: UnitOfWork = Depends(get_uow)) -> ContentService:
+    """Provide a request-scoped ContentService bound to the active UnitOfWork."""
+    return ContentService(uow)
+
+
 def get_database_service() -> DatabaseService:
-    """Get the singleton database service instance (used by WebSockets and health checks)."""
+    """Get the singleton database service instance (used by WebSockets, slow routes, and health checks)."""
     return database_service
 
 
 def get_text_to_speech_service() -> GeminiTextToSpeech:
     """Get the singleton text-to-speech service instance."""
     return text_to_speech_service
+
+
+async def _lookup_user_for_claim(db: DatabaseService, subject: str, token_type: str) -> User | None:
+    """Look up a User from a verified JWT claim inside a short-lived read session."""
+    async with db.session() as db_session:
+        if token_type == TokenType.SESSION:
+            chat_session = await SessionRepository(db_session).get_session(sanitize_string(subject))
+            if chat_session is None:
+                return None
+            return await UserRepository(db_session).get_user(chat_session.user_id)
+        if token_type == TokenType.USER:
+            return await UserRepository(db_session).get_user(int(subject))
+    return None
+
+
+async def _resolve_user_from_token(db: DatabaseService, raw_token: str) -> User | None:
+    """Verify any supported JWT and resolve its User, returning None for invalid tokens."""
+    try:
+        token = sanitize_string(raw_token)
+        result = verify_token_any_type(token)
+        if result is None:
+            return None
+        subject, token_type = result
+        return await _lookup_user_for_claim(db, subject, token_type)
+    except (ValueError, TypeError) as err:
+        logger.error("token_validation_failed", error=str(err), exc_info=True)
+        return None
+
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_security),
+    db: DatabaseService = Depends(get_database_service),
+) -> User:
+    """Resolve the current User from a user-type JWT in a short-lived session."""
+    try:
+        token = sanitize_string(credentials.credentials)
+        user_id = verify_token(token, expected_type=TokenType.USER)
+        if user_id is None:
+            logger.error("invalid_token", token_part=token[:10] + "...")
+            raise unauthorized_exception()
+        user_id_int = int(user_id)
+    except (ValueError, TypeError) as err:
+        logger.error("token_validation_failed", error=str(err), exc_info=True)
+        raise unauthorized_exception() from err
+
+    async with db.session() as db_session:
+        user = await UserRepository(db_session).get_user(user_id_int)
+    if user is None:
+        logger.error("user_not_found", user_id=user_id_int)
+        raise unauthorized_exception()
+    return user
+
+
+async def get_current_session(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_security),
+    db: DatabaseService = Depends(get_database_service),
+) -> Session:
+    """Resolve the current Session from a session-type JWT in a short-lived session."""
+    try:
+        token = sanitize_string(credentials.credentials)
+        session_id = verify_token(token, expected_type=TokenType.SESSION)
+        if session_id is None:
+            logger.error("session_id_not_found", token_part=token[:10] + "...")
+            raise unauthorized_exception()
+        session_id = sanitize_string(session_id)
+    except (ValueError, TypeError) as err:
+        logger.error("token_validation_failed", error=str(err), exc_info=True)
+        raise unauthorized_exception() from err
+
+    async with db.session() as db_session:
+        session = await SessionRepository(db_session).get_session(session_id)
+    if session is None:
+        logger.error("session_not_found", session_id=session_id)
+        raise unauthorized_exception()
+    return session
+
+
+async def get_current_user_from_any_token(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_security),
+    db: DatabaseService = Depends(get_database_service),
+) -> User:
+    """Resolve a User from either a user token or a session token in a short-lived session."""
+    user = await _resolve_user_from_token(db, credentials.credentials)
+    if user is None:
+        raise unauthorized_exception()
+    return user
+
+
+async def get_approved_user(
+    user: User = Depends(get_current_user_from_any_token),
+) -> User:
+    """Require an approved User resolved from either a session or user token."""
+    if not user.is_approved:
+        logger.warning("unapproved_user_access_attempt", user_id=user.id)
+        raise HTTPException(status_code=403, detail="Account pending approval")
+    return user
+
+
+async def get_current_admin_user(
+    session: Session = Depends(get_current_session),
+    db: DatabaseService = Depends(get_database_service),
+) -> User:
+    """Resolve an admin User from a verified session token in a short-lived session."""
+    async with db.session() as db_session:
+        user = await UserRepository(db_session).get_user(session.user_id)
+    if user is None:
+        raise unauthorized_exception()
+    if not user.is_admin:
+        logger.warning("unauthorized_admin_access_attempt", user_id=user.id)
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+
+async def get_optional_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(optional_bearer_security),
+    db: DatabaseService = Depends(get_database_service),
+) -> User | None:
+    """Resolve a User if a valid Bearer token is provided, otherwise return None."""
+    if credentials is None:
+        return None
+    return await _resolve_user_from_token(db, credentials.credentials)

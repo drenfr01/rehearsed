@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime
 
-from fastapi import HTTPException
 from sqlalchemy import asc
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -10,6 +9,7 @@ from sqlmodel import col, select
 from app.core.logging import logger
 from app.models.agent_llm_config import AgentLlmConfig, AgentType
 from app.models.llm_model import LlmModel
+from app.services.database.exceptions import EntityNotFoundError
 
 
 class AgentLlmConfigRepository:
@@ -52,23 +52,34 @@ class AgentLlmConfigRepository:
         result = await self._session.execute(statement)
         return {row[0].value if isinstance(row[0], AgentType) else str(row[0]): row[1] for row in result.all()}
 
+    async def get_all_configs_with_models(self) -> list[tuple[AgentLlmConfig, str]]:
+        """Get all agent-to-LLM configurations paired with model names in a single JOIN query."""
+        statement = (
+            select(AgentLlmConfig, LlmModel.name)
+            .join(LlmModel, col(AgentLlmConfig.llm_model_id) == col(LlmModel.id))
+            .order_by(asc(col(AgentLlmConfig.agent_type)))
+        )
+        result = await self._session.execute(statement)
+        return [(row[0], row[1]) for row in result.all()]
+
     async def update_config(self, agent_type: AgentType | str, llm_model_id: int) -> AgentLlmConfig:
         """Upsert the LLM mapping for an agent type."""
         resolved_type = AgentType(agent_type) if isinstance(agent_type, str) else agent_type
         llm_model = await self._session.get(LlmModel, llm_model_id)
         if not llm_model:
-            raise HTTPException(status_code=404, detail="LLM model not found")
+            raise EntityNotFoundError("LLM model not found")
 
         config = await self.get_config(resolved_type)
         if config:
             config.llm_model_id = llm_model_id
             config.updated_at = datetime.now(UTC)
+            await self._session.flush()
         else:
             config = AgentLlmConfig(agent_type=resolved_type, llm_model_id=llm_model_id)
+            self._session.add(config)
+            await self._session.flush()
+            await self._session.refresh(config)
 
-        self._session.add(config)
-        await self._session.flush()
-        await self._session.refresh(config)
         logger.info(
             "agent_llm_config_updated",
             agent_type=resolved_type.value,

@@ -17,6 +17,7 @@ from langchain_core.messages import (
     convert_to_openai_messages,
 )
 from langfuse import observe, propagate_attributes
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, StateSnapshot
 from psycopg import sql as psycopg_sql
@@ -134,6 +135,7 @@ class LangGraphAgent:
                     },
                 )
                 await self._connection_pool.open()
+                await AsyncPostgresSaver(self._connection_pool).setup()
                 logger.info("connection_pool_created", max_size=max_size, environment=settings.ENVIRONMENT.value)
             except Exception as e:
                 logger.error("connection_pool_creation_failed", error=str(e), environment=settings.ENVIRONMENT.value)

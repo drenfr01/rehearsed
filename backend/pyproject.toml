@@ -111,7 +111,6 @@ exclude = [
     "app/seed_data/scenario_seed_data.py",
     "app/services/feedback_cache.py",
     "app/services/gemini_live.py",
-    "app/services/summary_feedback.py",
     "app/utils/graph.py",
 ]
 

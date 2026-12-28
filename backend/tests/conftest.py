@@ -21,14 +21,10 @@ from sqlalchemy import event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, SQLModel, create_engine
 
 from app.main import app
-from app.models.agent import Agent, AgentPersonality, AgentVoice
-from app.models.agent_llm_config import AgentLlmConfig
-from app.models.avatar import Avatar
-from app.models.feedback import Feedback
-from app.models.llm_model import LlmModel
+from app.models.agent import Agent, AgentPersonality
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
 from app.models.user import User
@@ -48,35 +44,20 @@ def unique_email(prefix: str = "test") -> str:
 
 
 def _cleanup_committed_tables(engine: Engine) -> None:
-    """Wipe committed rows after sync fixtures (seed CLI and WebSocket tests)."""
-    if engine.dialect.name == "postgresql":
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    'TRUNCATE TABLE "agent_llm_config", "llm_model", "session", '
-                    '"agent", "agent_voice", "agent_personality", "avatar", '
-                    '"feedback", "scenario", "thread", "user" '
-                    "RESTART IDENTITY CASCADE"
-                )
-            )
+    """Wipe committed rows dynamically from SQLModel metadata in FK-safe order."""
+    tables = list(reversed(SQLModel.metadata.sorted_tables))
+    if not tables:
         return
 
-    with Session(engine) as session:
-        for model in (
-            AgentLlmConfig,
-            LlmModel,
-            ChatSession,
-            Agent,
-            AgentVoice,
-            AgentPersonality,
-            Avatar,
-            Feedback,
-            Scenario,
-            User,
-        ):
-            for record in session.exec(select(model)).all():
-                session.delete(record)
-        session.commit()
+    if engine.dialect.name == "postgresql":
+        quoted = ", ".join(engine.dialect.identifier_preparer.quote(table.name) for table in tables)
+        with engine.begin() as conn:
+            conn.execute(text(f"TRUNCATE TABLE {quoted} RESTART IDENTITY CASCADE"))
+        return
+
+    with engine.begin() as conn:
+        for table in tables:
+            conn.execute(table.delete())
 
 
 @pytest.fixture(scope="session")
@@ -149,6 +130,7 @@ def async_test_engine(test_engine: Engine, test_database_url: str) -> Generator[
     database_service.set_async_engine(engine)
     yield engine
     database_service.set_async_engine(None)
+    engine.sync_engine.dispose()
 
 
 @pytest.fixture(autouse=True)

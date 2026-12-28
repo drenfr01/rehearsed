@@ -7,7 +7,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent, AgentPersonality, AgentVoice
-from app.models.feedback import Feedback, FeedbackType
+from app.models.feedback import FeedbackType
 from app.models.scenario import Scenario
 from app.models.user import User
 from app.utils.auth import create_access_token
@@ -268,9 +268,7 @@ class TestAdminScenarios:
                 json={"name": "Missing"},
             )
         ).status_code == 404
-        assert (
-            await async_client.delete("/api/v1/admin/scenarios/999999", headers=admin_headers)
-        ).status_code == 404
+        assert (await async_client.delete("/api/v1/admin/scenarios/999999", headers=admin_headers)).status_code == 404
 
 
 @pytest.mark.integration
@@ -339,9 +337,7 @@ class TestAdminAgents:
                 json={"name": "Missing"},
             )
         ).status_code == 404
-        assert (
-            await async_client.delete("/api/v1/admin/agents/missing-id", headers=admin_headers)
-        ).status_code == 404
+        assert (await async_client.delete("/api/v1/admin/agents/missing-id", headers=admin_headers)).status_code == 404
 
 
 @pytest.mark.integration
@@ -400,9 +396,7 @@ class TestAdminFeedback:
                 json={"objective": "Missing"},
             )
         ).status_code == 404
-        assert (
-            await async_client.delete("/api/v1/admin/feedback/999999", headers=admin_headers)
-        ).status_code == 404
+        assert (await async_client.delete("/api/v1/admin/feedback/999999", headers=admin_headers)).status_code == 404
 
     async def test_admin_agent_validation_errors(
         self,

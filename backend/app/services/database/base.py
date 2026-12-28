@@ -28,24 +28,49 @@ if TYPE_CHECKING:
     from app.models.scenario import Scenario
 
 
-def _convert_url_to_async(raw_url: str) -> str:
-    """Convert a sync Postgres or SQLite URL string to its async driver equivalent."""
-    if raw_url.startswith("postgresql+asyncpg://") or raw_url.startswith("sqlite+aiosqlite://"):
-        return raw_url
-    if raw_url.startswith("postgresql+psycopg2://"):
-        return raw_url.replace("postgresql+psycopg2://", "postgresql+asyncpg://", 1)
-    if raw_url.startswith("postgresql://"):
-        return raw_url.replace("postgresql://", "postgresql+asyncpg://", 1)
-    if raw_url.startswith("sqlite://"):
-        return raw_url.replace("sqlite://", "sqlite+aiosqlite://", 1)
-    return raw_url
+def _normalize_url_driver(raw_url: str, *, async_driver: bool) -> str:
+    """Normalize a Postgres or SQLite URL string to the requested sync or async driver."""
+    normalized = raw_url.replace("postgres://", "postgresql://", 1) if raw_url.startswith("postgres://") else raw_url
+    if async_driver:
+        if normalized.startswith(("postgresql+asyncpg://", "sqlite+aiosqlite://")):
+            return normalized
+        if normalized.startswith("postgresql+psycopg2://"):
+            return normalized.replace("postgresql+psycopg2://", "postgresql+asyncpg://", 1)
+        if normalized.startswith("postgresql://"):
+            return normalized.replace("postgresql://", "postgresql+asyncpg://", 1)
+        if normalized.startswith("sqlite://"):
+            return normalized.replace("sqlite://", "sqlite+aiosqlite://", 1)
+        return normalized
+
+    if normalized.startswith("postgresql+asyncpg://"):
+        return normalized.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
+    if normalized.startswith("sqlite+aiosqlite://"):
+        return normalized.replace("sqlite+aiosqlite://", "sqlite://", 1)
+    return normalized
+
+
+def _build_engine_kwargs(url_str: str, *, is_async: bool) -> dict[str, object]:
+    """Build SQLAlchemy engine kwargs for SQLite or PostgreSQL using configured pool settings."""
+    if url_str.startswith("sqlite"):
+        kwargs: dict[str, object] = {"connect_args": {"check_same_thread": False}, "echo": False}
+        if is_async and url_str == "sqlite+aiosqlite:///:memory:":
+            kwargs["poolclass"] = StaticPool
+        return kwargs
+
+    return {
+        "pool_pre_ping": True,
+        "pool_size": settings.POSTGRES_POOL_SIZE,
+        "max_overflow": settings.POSTGRES_MAX_OVERFLOW,
+        "pool_timeout": settings.POSTGRES_POOL_TIMEOUT,
+        "pool_recycle": settings.POSTGRES_POOL_RECYCLE,
+    }
 
 
 def build_database_url(*, async_driver: bool) -> URL | str:
     """Build a SQLAlchemy database URL safely for sync or async drivers."""
     override = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
     if override:
-        return _convert_url_to_async(override) if async_driver else override
+        return _normalize_url_driver(override, async_driver=async_driver)
 
     drivername = "postgresql+asyncpg" if async_driver else "postgresql+psycopg2"
     if settings.ENVIRONMENT == Environment.PRODUCTION:
@@ -83,78 +108,56 @@ class DatabaseService:
     def get_connection_url(self) -> str:
         """Return the sync database connection URL string."""
         url = build_database_url(async_driver=False)
-        return url.render_as_string(hide_password=False) if hasattr(url, "render_as_string") else str(url)
+        return url.render_as_string(hide_password=False) if isinstance(url, URL) else url
 
-    def _initialize_engine(self) -> None:
-        """Initialize the lazy sync engine (used by Alembic and CLI seeders)."""
+    def _initialize_engine(self) -> Engine:
+        """Initialize and return the lazy sync engine (used by Alembic and CLI seeders)."""
         if self._engine is not None:
-            return
+            return self._engine
         try:
             url = build_database_url(async_driver=False)
-            url_str = str(url)
-            if url_str.startswith("sqlite"):
-                self._engine = create_engine(url, connect_args={"check_same_thread": False}, echo=False)
-            else:
-                self._engine = create_engine(
-                    url,
-                    pool_pre_ping=True,
-                    pool_size=settings.POSTGRES_POOL_SIZE,
-                    max_overflow=settings.POSTGRES_MAX_OVERFLOW,
-                    pool_timeout=30,
-                    pool_recycle=1800,
-                )
+            engine = create_engine(url, **_build_engine_kwargs(str(url), is_async=False))
+            self._engine = engine
             logger.info(
                 "database_engine_initialized",
                 environment=settings.ENVIRONMENT.value,
                 pool_size=settings.POSTGRES_POOL_SIZE,
                 max_overflow=settings.POSTGRES_MAX_OVERFLOW,
             )
+            return engine
         except SQLAlchemyError as e:
             logger.error("database_initialization_error", error=str(e), environment=settings.ENVIRONMENT.value)
-            raise SQLAlchemyError(f"Database initialization error: {e}")
+            raise SQLAlchemyError(f"Database initialization error: {e}") from e
 
-    def _initialize_async_engine(self) -> None:
-        """Initialize the lazy async SQLAlchemy engine and session factory."""
+    def _initialize_async_engine(self) -> tuple[AsyncEngine, async_sessionmaker[AsyncSession]]:
+        """Initialize and return the lazy async SQLAlchemy engine and session factory."""
         if self._async_engine is not None and self._async_session_factory is not None:
-            return
+            return self._async_engine, self._async_session_factory
         try:
             url = build_database_url(async_driver=True)
-            url_str = str(url)
-            if url_str.startswith("sqlite"):
-                kwargs: dict[str, object] = {"connect_args": {"check_same_thread": False}, "echo": False}
-                if url_str == "sqlite+aiosqlite:///:memory:":
-                    kwargs["poolclass"] = StaticPool
-                self._async_engine = create_async_engine(url, **kwargs)
-            else:
-                self._async_engine = create_async_engine(
-                    url,
-                    pool_pre_ping=True,
-                    pool_size=settings.POSTGRES_POOL_SIZE,
-                    max_overflow=settings.POSTGRES_MAX_OVERFLOW,
-                    pool_timeout=30,
-                    pool_recycle=1800,
-                )
-            self._async_session_factory = async_sessionmaker(
-                self._async_engine,
+            engine = create_async_engine(url, **_build_engine_kwargs(str(url), is_async=True))
+            factory = async_sessionmaker(
+                engine,
                 class_=AsyncSession,
                 expire_on_commit=False,
             )
+            self._async_engine = engine
+            self._async_session_factory = factory
             logger.info(
                 "async_database_engine_initialized",
                 environment=settings.ENVIRONMENT.value,
                 pool_size=settings.POSTGRES_POOL_SIZE,
                 max_overflow=settings.POSTGRES_MAX_OVERFLOW,
             )
+            return engine, factory
         except SQLAlchemyError as e:
             logger.error("async_database_initialization_error", error=str(e), environment=settings.ENVIRONMENT.value)
-            raise SQLAlchemyError(f"Async database initialization error: {e}")
+            raise SQLAlchemyError(f"Async database initialization error: {e}") from e
 
     @property
     def engine(self) -> Engine:
         """Return or initialize the sync Engine."""
-        self._initialize_engine()
-        assert self._engine is not None  # noqa: S101
-        return self._engine
+        return self._initialize_engine()
 
     @engine.setter
     def engine(self, engine: Engine | None) -> None:
@@ -164,16 +167,14 @@ class DatabaseService:
     @property
     def async_engine(self) -> AsyncEngine:
         """Return or initialize the async Engine."""
-        self._initialize_async_engine()
-        assert self._async_engine is not None  # noqa: S101
-        return self._async_engine
+        engine, _ = self._initialize_async_engine()
+        return engine
 
     @property
     def async_session_factory(self) -> async_sessionmaker[AsyncSession]:
         """Return or initialize the async sessionmaker."""
-        self._initialize_async_engine()
-        assert self._async_session_factory is not None  # noqa: S101
-        return self._async_session_factory
+        _, factory = self._initialize_async_engine()
+        return factory
 
     def set_async_engine(self, engine: AsyncEngine | None) -> None:
         """Override the async Engine and rebuild its sessionmaker (used by tests)."""

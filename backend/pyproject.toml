@@ -117,3 +117,33 @@ convention = "google"
 # Ignore `E402` (import violations) in all `__init__.py` files
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["E402"]
+
+[tool.ty.src]
+# Grandfathered existing files with pre-existing type diagnostics.
+# Remove entries as each file is cleaned up.
+exclude = [
+    "app/api/v1/admin.py",
+    "app/api/v1/chatbot.py",
+    "app/api/v1/user_content.py",
+    "app/core/langgraph/graph.py",
+    "app/core/langgraph/graph_entry.py",
+    "app/core/llm.py",
+    "app/core/logging.py",
+    "app/main.py",
+    "app/schemas/scenario.py",
+    "app/seed_data/agent_personality_seed_data.py",
+    "app/seed_data/agent_seed_data.py",
+    "app/seed_data/feedback_seed_data.py",
+    "app/seed_data/scenario_seed_data.py",
+    "app/services/database/agent.py",
+    "app/services/database/agent_llm_config.py",
+    "app/services/database/base.py",
+    "app/services/database/feedback.py",
+    "app/services/database/scenario.py",
+    "app/services/database/session.py",
+    "app/services/database/user.py",
+    "app/services/feedback_cache.py",
+    "app/services/gemini_live.py",
+    "app/services/summary_feedback.py",
+    "app/utils/graph.py",
+]

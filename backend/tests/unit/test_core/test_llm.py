@@ -57,10 +57,10 @@ class TestCreateChatLlm:
             mock_settings.MAX_TOKENS = 200000
             mock_llm_class.return_value = MagicMock()
 
-            create_chat_llm("gemini-3-flash-preview")
+            create_chat_llm("gemini-4-hydrogen")
 
             mock_llm_class.assert_called_once_with(
-                model="gemini-3-flash-preview",
+                model="gemini-4-hydrogen",
                 temperature=0.2,
                 project="test-project",
                 location="us-central1",
@@ -82,7 +82,7 @@ class TestCreateChatLlm:
             mock_instance = MagicMock()
             mock_llm_class.return_value = mock_instance
 
-            create_chat_llm("gemini-3-flash-preview", bind_tools=True)
+            create_chat_llm("gemini-4-hydrogen", bind_tools=True)
 
             mock_instance.bind_tools.assert_called_once()
 
@@ -99,6 +99,6 @@ class TestCreateChatLlm:
             mock_instance = MagicMock()
             mock_llm_class.return_value = mock_instance
 
-            create_chat_llm("gemini-3-flash-preview")
+            create_chat_llm("gemini-4-hydrogen")
 
             mock_instance.bind_tools.assert_not_called()

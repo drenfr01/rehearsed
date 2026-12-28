@@ -35,7 +35,7 @@ def create_chat_llm(
     """Create a configured ChatGoogleGenerativeAI instance.
 
     Args:
-        model_name: The Gemini model name (e.g. "gemini-3-flash-preview").
+        model_name: The Gemini model name (e.g. "gemini-4-hydrogen").
         bind_tools: If True, bind the LangGraph tool definitions to the model.
 
     Returns:

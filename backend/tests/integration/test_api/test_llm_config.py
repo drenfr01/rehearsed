@@ -10,7 +10,7 @@ from app.models.llm_model import LlmModel
 @pytest.fixture
 def seed_llm_models(db_session: Session):
     """Seed LLM models for testing (idempotent)."""
-    for name in ["gemini-3.1-pro-preview", "gemini-3.1-flash-lite-preview", "gemini-3-flash-preview"]:
+    for name in ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"]:
         existing = db_session.exec(select(LlmModel).where(LlmModel.name == name)).first()
         if not existing:
             db_session.add(LlmModel(name=name))
@@ -24,10 +24,10 @@ def seed_llm_configs(db_session: Session, seed_llm_models):
     """Seed default agent-LLM configs (idempotent)."""
     models_by_name = {m.name: m for m in seed_llm_models}
     mappings = [
-        (AgentType.STUDENT_AGENT, models_by_name["gemini-3-flash-preview"].id),
-        (AgentType.STUDENT_CHOICE_AGENT, models_by_name["gemini-3.1-flash-lite-preview"].id),
-        (AgentType.INLINE_FEEDBACK, models_by_name["gemini-3-flash-preview"].id),
-        (AgentType.SUMMARY_FEEDBACK, models_by_name["gemini-3.1-pro-preview"].id),
+        (AgentType.STUDENT_AGENT, models_by_name["gemini-4-hydrogen"].id),
+        (AgentType.STUDENT_CHOICE_AGENT, models_by_name["gemini-4-hydrogen"].id),
+        (AgentType.INLINE_FEEDBACK, models_by_name["gemini-4-hydrogen"].id),
+        (AgentType.SUMMARY_FEEDBACK, models_by_name["gemini-4-hydrogen"].id),
     ]
     for agent_type, model_id in mappings:
         existing = db_session.exec(
@@ -54,9 +54,9 @@ class TestGetLlmModels:
         data = response.json()
         assert len(data) == 3
         names = [m["name"] for m in data]
-        assert "gemini-3.1-pro-preview" in names
-        assert "gemini-3.1-flash-lite-preview" in names
-        assert "gemini-3-flash-preview" in names
+        assert "gemini-4-carbon" in names
+        assert "gemini-4-neon" in names
+        assert "gemini-4-hydrogen" in names
 
 
 @pytest.mark.integration
@@ -90,19 +90,19 @@ class TestUpdateAgentLlmConfig:
         assert response.status_code == 401
 
     async def test_update_config(self, async_client, admin_headers, seed_llm_configs, seed_llm_models, mock_langgraph_agent):
-        pro_model = next(m for m in seed_llm_models if m.name == "gemini-3.1-pro-preview")
+        carbon_model = next(m for m in seed_llm_models if m.name == "gemini-4-carbon")
         response = await async_client.post(
             "/api/v1/llm-config",
             headers=admin_headers,
             json={
                 "agent_type": "student_agent",
-                "llm_model_id": pro_model.id,
+                "llm_model_id": carbon_model.id,
             },
         )
         assert response.status_code == 200
         data = response.json()
         assert data["agent_type"] == "student_agent"
-        assert data["llm_model_name"] == "gemini-3.1-pro-preview"
+        assert data["llm_model_name"] == "gemini-4-carbon"
 
     async def test_update_nonexistent_model_returns_404(self, async_client, admin_headers, seed_llm_configs, mock_langgraph_agent):
         response = await async_client.post(

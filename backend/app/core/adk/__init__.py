@@ -15,6 +15,7 @@ from app.core.adk.prompts import (
 )
 from app.core.adk.routing import build_router_prompt, fast_path_select_student, route_student_with_llm
 from app.core.adk.session_service import create_adk_session_service
+from app.core.adk.summary_feedback import SessionSummaryRequest, generate_adk_summary_feedback
 from app.core.adk.telemetry import adk_trace_context, setup_adk_telemetry
 from app.core.adk.types import (
     AgentRuntimeConfig,
@@ -38,6 +39,7 @@ __all__ = [
     "InlineFeedbackRequest",
     "RoutingDecision",
     "ScenarioTurnSnapshot",
+    "SessionSummaryRequest",
     "StudentProfile",
     "adk_trace_context",
     "build_inline_feedback_prompt",
@@ -47,6 +49,7 @@ __all__ = [
     "build_vertex_client",
     "create_adk_session_service",
     "fast_path_select_student",
+    "generate_adk_summary_feedback",
     "generate_and_persist_inline_feedback",
     "route_student_with_llm",
     "setup_adk_telemetry",

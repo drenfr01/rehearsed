@@ -65,8 +65,9 @@ async def lifespan(app: FastAPI):
         app.state.adk_engine = None
     yield
     await background_task_registry.drain()
-    if adk_engine is not None:
-        await adk_engine.dispose()
+    active_adk_engine = getattr(app.state, "adk_engine", None)
+    if active_adk_engine is not None:
+        await active_adk_engine.dispose()
     await database_service.dispose_async()
     logger.info("application_shutdown")
 

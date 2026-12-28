@@ -4,7 +4,7 @@ import { type HttpRequest, httpResource } from '@angular/common/http';
 
 import { client } from '../client.gen';
 import type { Options } from '../sdk.gen';
-import type { AdminApproveUserData, AdminApproveUserResponse, AdminCreateAgentData, AdminCreateAgentPersonalityData, AdminCreateAgentPersonalityResponse, AdminCreateAgentResponse, AdminCreateFeedbackData, AdminCreateFeedbackResponse, AdminCreateScenarioData, AdminCreateScenarioResponse, AdminCreateUserData, AdminCreateUserResponse, AdminDeleteAgentData, AdminDeleteAgentPersonalityData, AdminDeleteAgentPersonalityResponse, AdminDeleteAgentResponse, AdminDeleteFeedbackData, AdminDeleteFeedbackResponse, AdminDeleteScenarioData, AdminDeleteScenarioResponse, AdminDeleteUserData, AdminDeleteUserResponse, AdminGetAgentData, AdminGetAgentPersonalityData, AdminGetAgentPersonalityResponse, AdminGetAgentResponse, AdminGetFeedbackData, AdminGetFeedbackResponse, AdminGetScenarioData, AdminGetScenarioResponse, AdminGetUserData, AdminGetUserResponse, AdminListAgentPersonalitiesData, AdminListAgentPersonalitiesResponse, AdminListAgentsData, AdminListAgentsResponse, AdminListFeedbackData, AdminListFeedbackResponse, AdminListPendingUsersData, AdminListPendingUsersResponse, AdminListScenariosData, AdminListScenariosResponse, AdminListUsersData, AdminListUsersResponse, AdminRejectUserData, AdminRejectUserResponse, AdminUpdateAgentData, AdminUpdateAgentPersonalityData, AdminUpdateAgentPersonalityResponse, AdminUpdateAgentResponse, AdminUpdateFeedbackData, AdminUpdateFeedbackResponse, AdminUpdateScenarioData, AdminUpdateScenarioResponse, AdminUpdateUserData, AdminUpdateUserResponse, AuthCreateSessionData, AuthCreateSessionResponse, AuthDeleteSessionData, AuthGetUserSessionsData, AuthGetUserSessionsResponse, AuthLoginData, AuthLoginResponse, AuthRegisterData, AuthRegisterResponse, AuthUpdateSessionNameData, AuthUpdateSessionNameResponse, AvatarsGetAvatarsData, AvatarsGetAvatarsResponse, ChatbotChatData, ChatbotChatResponse, ChatbotChatStreamData, ChatbotClearChatHistoryData, ChatbotGetFeedbackData, ChatbotGetSessionMessagesData, ChatbotGetSessionMessagesResponse, DefaultRootData, GeminiLiveGetSummaryFeedbackData, GeminiLiveGetSummaryFeedbackResponse, LlmConfigGetAgentLlmConfigsData, LlmConfigGetAgentLlmConfigsResponse, LlmConfigUpdateAgentLlmConfigData, LlmConfigUpdateAgentLlmConfigResponse, LlmModelsGetLlmModelsData, LlmModelsGetLlmModelsResponse, ScenarioGetAllScenariosData, ScenarioGetAllScenariosResponse, ScenarioGetScenarioAgentsData, ScenarioGetScenarioAgentsResponse, ScenarioGetScenarioByIdData, ScenarioGetScenarioByIdResponse, ScenarioSetCurrentScenarioByIdData, ScenarioSetCurrentScenarioByIdResponse, SessionsCreateSimulationSessionData, SessionsCreateSimulationSessionResponse, SessionsDeleteSimulationSessionData, SessionsDeleteSimulationSessionResponse, SessionsGetSimulationSessionData, SessionsGetSimulationSessionResponse, SessionsListSimulationSessionsData, SessionsListSimulationSessionsResponse, SystemHealthCheckData, TtsGetTtsAudioData, UserContentCopyAgentPersonalityToLocalData, UserContentCopyAgentPersonalityToLocalResponse, UserContentCopyAgentToLocalData, UserContentCopyAgentToLocalResponse, UserContentCopyFeedbackToLocalData, UserContentCopyFeedbackToLocalResponse, UserContentCopyScenarioToLocalData, UserContentCopyScenarioToLocalResponse, UserContentCreateAgentData, UserContentCreateAgentPersonalityData, UserContentCreateAgentPersonalityResponse, UserContentCreateAgentResponse, UserContentCreateFeedbackData, UserContentCreateFeedbackResponse, UserContentCreateScenarioData, UserContentCreateScenarioResponse, UserContentDeleteAgentData, UserContentDeleteAgentPersonalityData, UserContentDeleteAgentPersonalityResponse, UserContentDeleteAgentResponse, UserContentDeleteFeedbackData, UserContentDeleteFeedbackResponse, UserContentDeleteScenarioData, UserContentDeleteScenarioResponse, UserContentGetAgentVoicesData, UserContentGetAgentVoicesResponse, UserContentListMyAgentPersonalitiesData, UserContentListMyAgentPersonalitiesResponse, UserContentListMyAgentsData, UserContentListMyAgentsResponse, UserContentListMyFeedbackData, UserContentListMyFeedbackResponse, UserContentListMyScenariosData, UserContentListMyScenariosResponse, UserContentUpdateAgentData, UserContentUpdateAgentPersonalityData, UserContentUpdateAgentPersonalityResponse, UserContentUpdateAgentResponse, UserContentUpdateFeedbackData, UserContentUpdateFeedbackResponse, UserContentUpdateScenarioData, UserContentUpdateScenarioResponse, V1HealthCheckData } from '../types.gen';
+import type { AdminApproveUserData, AdminApproveUserResponse, AdminCreateAgentData, AdminCreateAgentPersonalityData, AdminCreateAgentPersonalityResponse, AdminCreateAgentResponse, AdminCreateFeedbackData, AdminCreateFeedbackResponse, AdminCreateScenarioData, AdminCreateScenarioResponse, AdminCreateUserData, AdminCreateUserResponse, AdminDeleteAgentData, AdminDeleteAgentPersonalityData, AdminDeleteAgentPersonalityResponse, AdminDeleteAgentResponse, AdminDeleteFeedbackData, AdminDeleteFeedbackResponse, AdminDeleteScenarioData, AdminDeleteScenarioResponse, AdminDeleteUserData, AdminDeleteUserResponse, AdminGetAgentData, AdminGetAgentPersonalityData, AdminGetAgentPersonalityResponse, AdminGetAgentResponse, AdminGetFeedbackData, AdminGetFeedbackResponse, AdminGetScenarioData, AdminGetScenarioResponse, AdminGetUserData, AdminGetUserResponse, AdminListAgentPersonalitiesData, AdminListAgentPersonalitiesResponse, AdminListAgentsData, AdminListAgentsResponse, AdminListFeedbackData, AdminListFeedbackResponse, AdminListPendingUsersData, AdminListPendingUsersResponse, AdminListScenariosData, AdminListScenariosResponse, AdminListUsersData, AdminListUsersResponse, AdminRejectUserData, AdminRejectUserResponse, AdminUpdateAgentData, AdminUpdateAgentPersonalityData, AdminUpdateAgentPersonalityResponse, AdminUpdateAgentResponse, AdminUpdateFeedbackData, AdminUpdateFeedbackResponse, AdminUpdateScenarioData, AdminUpdateScenarioResponse, AdminUpdateUserData, AdminUpdateUserResponse, AuthCreateSessionData, AuthCreateSessionResponse, AuthDeleteSessionData, AuthGetUserSessionsData, AuthGetUserSessionsResponse, AuthLoginData, AuthLoginResponse, AuthRegisterData, AuthRegisterResponse, AuthUpdateSessionNameData, AuthUpdateSessionNameResponse, AvatarsGetAvatarsData, AvatarsGetAvatarsResponse, ChatbotChatData, ChatbotChatResponse, ChatbotChatStreamData, ChatbotClearChatHistoryData, ChatbotGetFeedbackData, ChatbotGetSessionMessagesData, ChatbotGetSessionMessagesResponse, DefaultRootData, GeminiLiveGetSummaryFeedbackData, GeminiLiveGetSummaryFeedbackResponse, LlmConfigGetAgentLlmConfigsData, LlmConfigGetAgentLlmConfigsResponse, LlmConfigUpdateAgentLlmConfigData, LlmConfigUpdateAgentLlmConfigResponse, LlmModelsGetLlmModelsData, LlmModelsGetLlmModelsResponse, ScenarioGetAllScenariosData, ScenarioGetAllScenariosResponse, ScenarioGetScenarioAgentsData, ScenarioGetScenarioAgentsResponse, ScenarioGetScenarioByIdData, ScenarioGetScenarioByIdResponse, ScenarioSetCurrentScenarioByIdData, ScenarioSetCurrentScenarioByIdResponse, SessionsCreateSessionSummaryFeedbackData, SessionsCreateSessionSummaryFeedbackResponse, SessionsCreateSimulationSessionData, SessionsCreateSimulationSessionResponse, SessionsDeleteSimulationSessionData, SessionsDeleteSimulationSessionResponse, SessionsGetSessionMessagesData, SessionsGetSessionMessagesResponse, SessionsGetSimulationSessionData, SessionsGetSimulationSessionResponse, SessionsListSimulationSessionsData, SessionsListSimulationSessionsResponse, SessionsStreamSessionTurnData, SystemHealthCheckData, TtsGetTtsAudioData, UserContentCopyAgentPersonalityToLocalData, UserContentCopyAgentPersonalityToLocalResponse, UserContentCopyAgentToLocalData, UserContentCopyAgentToLocalResponse, UserContentCopyFeedbackToLocalData, UserContentCopyFeedbackToLocalResponse, UserContentCopyScenarioToLocalData, UserContentCopyScenarioToLocalResponse, UserContentCreateAgentData, UserContentCreateAgentPersonalityData, UserContentCreateAgentPersonalityResponse, UserContentCreateAgentResponse, UserContentCreateFeedbackData, UserContentCreateFeedbackResponse, UserContentCreateScenarioData, UserContentCreateScenarioResponse, UserContentDeleteAgentData, UserContentDeleteAgentPersonalityData, UserContentDeleteAgentPersonalityResponse, UserContentDeleteAgentResponse, UserContentDeleteFeedbackData, UserContentDeleteFeedbackResponse, UserContentDeleteScenarioData, UserContentDeleteScenarioResponse, UserContentGetAgentVoicesData, UserContentGetAgentVoicesResponse, UserContentListMyAgentPersonalitiesData, UserContentListMyAgentPersonalitiesResponse, UserContentListMyAgentsData, UserContentListMyAgentsResponse, UserContentListMyFeedbackData, UserContentListMyFeedbackResponse, UserContentListMyScenariosData, UserContentListMyScenariosResponse, UserContentUpdateAgentData, UserContentUpdateAgentPersonalityData, UserContentUpdateAgentPersonalityResponse, UserContentUpdateAgentResponse, UserContentUpdateFeedbackData, UserContentUpdateFeedbackResponse, UserContentUpdateScenarioData, UserContentUpdateScenarioResponse, V1HealthCheckData } from '../types.gen';
 
 /**
  * Root
@@ -809,6 +809,42 @@ export const sessionsGetSimulationSessionRequest = <ThrowOnError extends boolean
     responseStyle: 'data',
     method: 'GET',
     url: '/api/v1/sessions/{run_id}',
+    ...options
+});
+
+/**
+ * Get Session Messages
+ *
+ * Return ADK conversation messages, inline coaching notes, and board version.
+ */
+export const sessionsGetSessionMessagesRequest = <ThrowOnError extends boolean = false>(options: Options<SessionsGetSessionMessagesData, ThrowOnError>): HttpRequest<SessionsGetSessionMessagesResponse> => (options?.client ?? client).requestOptions<SessionsGetSessionMessagesResponse, ThrowOnError>({
+    responseStyle: 'data',
+    method: 'GET',
+    url: '/api/v1/sessions/{run_id}/messages',
+    ...options
+});
+
+/**
+ * Create Session Summary Feedback
+ *
+ * Generate unified summary feedback reading directly from server-side ADK events.
+ */
+export const sessionsCreateSessionSummaryFeedbackRequest = <ThrowOnError extends boolean = false>(options: Options<SessionsCreateSessionSummaryFeedbackData, ThrowOnError>): HttpRequest<SessionsCreateSessionSummaryFeedbackResponse> => (options?.client ?? client).requestOptions<SessionsCreateSessionSummaryFeedbackResponse, ThrowOnError>({
+    responseStyle: 'data',
+    method: 'POST',
+    url: '/api/v1/sessions/{run_id}/summary-feedback',
+    ...options
+});
+
+/**
+ * Stream Session Turn
+ *
+ * Execute or replay an ADK classroom turn over Server-Sent Events.
+ */
+export const sessionsStreamSessionTurnRequest = <ThrowOnError extends boolean = false>(options: Options<SessionsStreamSessionTurnData, ThrowOnError>): HttpRequest<unknown> => (options?.client ?? client).requestOptions<unknown, ThrowOnError>({
+    responseStyle: 'data',
+    method: 'POST',
+    url: '/api/v1/sessions/{run_id}/turn',
     ...options
 });
 
@@ -1793,6 +1829,36 @@ export const sessionsDeleteSimulationSessionResource = <ThrowOnError extends boo
 export const sessionsGetSimulationSessionResource = <ThrowOnError extends boolean = false>(options: () => Options<SessionsGetSimulationSessionData, ThrowOnError> | undefined) => httpResource<SessionsGetSimulationSessionResponse>(() => {
     const opts = options ? options() : undefined;
     return opts ? sessionsGetSimulationSessionRequest(opts) : undefined;
+});
+
+/**
+ * Get Session Messages
+ *
+ * Return ADK conversation messages, inline coaching notes, and board version.
+ */
+export const sessionsGetSessionMessagesResource = <ThrowOnError extends boolean = false>(options: () => Options<SessionsGetSessionMessagesData, ThrowOnError> | undefined) => httpResource<SessionsGetSessionMessagesResponse>(() => {
+    const opts = options ? options() : undefined;
+    return opts ? sessionsGetSessionMessagesRequest(opts) : undefined;
+});
+
+/**
+ * Create Session Summary Feedback
+ *
+ * Generate unified summary feedback reading directly from server-side ADK events.
+ */
+export const sessionsCreateSessionSummaryFeedbackResource = <ThrowOnError extends boolean = false>(options: () => Options<SessionsCreateSessionSummaryFeedbackData, ThrowOnError> | undefined) => httpResource<SessionsCreateSessionSummaryFeedbackResponse>(() => {
+    const opts = options ? options() : undefined;
+    return opts ? sessionsCreateSessionSummaryFeedbackRequest(opts) : undefined;
+});
+
+/**
+ * Stream Session Turn
+ *
+ * Execute or replay an ADK classroom turn over Server-Sent Events.
+ */
+export const sessionsStreamSessionTurnResource = <ThrowOnError extends boolean = false>(options: () => Options<SessionsStreamSessionTurnData, ThrowOnError> | undefined) => httpResource<unknown>(() => {
+    const opts = options ? options() : undefined;
+    return opts ? sessionsStreamSessionTurnRequest(opts) : undefined;
 });
 
 /**

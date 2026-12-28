@@ -178,6 +178,8 @@ class Settings:
         self.ADK_COMPACTION_OVERLAP = int(os.getenv("ADK_COMPACTION_OVERLAP", "2"))
         self.ADK_POSTGRES_POOL_SIZE = int(os.getenv("ADK_POSTGRES_POOL_SIZE", "5"))
         self.ADK_POSTGRES_MAX_OVERFLOW = int(os.getenv("ADK_POSTGRES_MAX_OVERFLOW", "5"))
+        self.TURN_LEASE_TTL_SECONDS = int(os.getenv("TURN_LEASE_TTL_SECONDS", "120"))
+        self.SSE_HEARTBEAT_INTERVAL_SECONDS = float(os.getenv("SSE_HEARTBEAT_INTERVAL_SECONDS", "15.0"))
 
         # Research, Versioning & Artifact Storage
         self.APP_VERSION = os.getenv("APP_VERSION", "dev")

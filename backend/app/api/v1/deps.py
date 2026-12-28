@@ -4,17 +4,25 @@ This module provides dependency injection functions for request-scoped
 database sessions, Units of Work, and shared services across API routes.
 """
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from google.adk.artifacts import BaseArtifactService, GcsArtifactService, InMemoryArtifactService
+from google.adk.sessions import BaseSessionService, InMemorySessionService
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.adk.orchestrator import ADKClassroomOrchestrator, ADKOrchestratorDeps
+from app.core.adk.session_service import create_adk_session_service
+from app.core.adk.summary_feedback import SessionSummaryRequest, generate_adk_summary_feedback
 from app.core.config import Environment, settings
+from app.core.protocols import ClassroomOrchestrator
 from app.models.scenario import Scenario
+from app.schemas.graph import SummaryFeedbackResponse
 from app.services.database import UnitOfWork, database_service
 from app.services.database.base import DatabaseService
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
+
+SummaryFeedbackGenerator = Callable[..., Awaitable[SummaryFeedbackResponse | str]]
 
 # Create singleton instances
 text_to_speech_service = GeminiTextToSpeech()
@@ -78,3 +86,27 @@ def get_artifact_service() -> BaseArtifactService:
         else:
             _artifact_service = InMemoryArtifactService()
     return _artifact_service
+
+
+def get_classroom_orchestrator(request: Request) -> ClassroomOrchestrator:
+    """Provide an ADK classroom orchestrator reusing the app's session service."""
+    session_service: BaseSessionService | None = getattr(request.app.state, "adk_session_service", None)
+    if session_service is None:
+        if settings.ENVIRONMENT == Environment.TEST:
+            session_service = InMemorySessionService()
+            request.app.state.adk_engine = None
+        else:
+            session_service, adk_engine = create_adk_session_service()
+            request.app.state.adk_engine = adk_engine
+        request.app.state.adk_session_service = session_service
+
+    deps = ADKOrchestratorDeps(
+        database_service=database_service,
+        session_service=session_service,
+    )
+    return ADKClassroomOrchestrator(deps)
+
+
+def get_summary_feedback_generator() -> SummaryFeedbackGenerator:
+    """Provide the server-side ADK summary feedback generator function."""
+    return generate_adk_summary_feedback

@@ -1048,6 +1048,13 @@ export type HttpValidationError = {
 };
 
 /**
+ * InlineFeedbackStatus
+ *
+ * Persistence status for turn-level inline coaching feedback.
+ */
+export type InlineFeedbackStatus = 'ready' | 'failed';
+
+/**
  * Interrupt
  *
  * Information about an interrupt that occurred in a node.
@@ -1606,6 +1613,30 @@ export type ScenarioWithOwnerResponse = {
 };
 
 /**
+ * SessionInlineFeedbackItem
+ *
+ * Persisted turn-level inline coaching feedback record.
+ */
+export type SessionInlineFeedbackItem = {
+    /**
+     * Items
+     *
+     * Coaching notes
+     */
+    items?: Array<string>;
+    /**
+     * Persistence status
+     */
+    status: InlineFeedbackStatus;
+    /**
+     * Turn Id
+     *
+     * Associated turn ID
+     */
+    turn_id: string;
+};
+
+/**
  * SessionListItem
  *
  * Response model for session list items (no token).
@@ -1623,6 +1654,66 @@ export type SessionListItem = {
      * The unique identifier for the chat session
      */
     session_id: string;
+};
+
+/**
+ * SessionMessageItem
+ *
+ * Single message entry returned from a simulation run snapshot.
+ */
+export type SessionMessageItem = {
+    /**
+     * Author
+     *
+     * ADK event author ('user' or student agent ID)
+     */
+    author: string;
+    /**
+     * Metadata
+     *
+     * Turn metadata hooks
+     */
+    metadata?: {
+        [key: string]: unknown;
+    };
+    /**
+     * Text
+     *
+     * Message text content
+     */
+    text: string;
+};
+
+/**
+ * SessionMessagesResponse
+ *
+ * Conversation transcript, inline feedback, and board version for a run.
+ */
+export type SessionMessagesResponse = {
+    /**
+     * Board Version
+     *
+     * Current authoritative whiteboard version
+     */
+    board_version?: number;
+    /**
+     * Inline Feedback
+     *
+     * Persisted inline feedback items
+     */
+    inline_feedback?: Array<SessionInlineFeedbackItem>;
+    /**
+     * Messages
+     *
+     * Ordered ADK messages
+     */
+    messages?: Array<SessionMessageItem>;
+    /**
+     * Run Id
+     *
+     * Simulation run UUID
+     */
+    run_id: string;
 };
 
 /**
@@ -1655,6 +1746,58 @@ export type SessionResponse = {
 };
 
 /**
+ * SessionSummaryFeedbackResponse
+ *
+ * Unified server-side summary feedback generated from ADK session events.
+ */
+export type SessionSummaryFeedbackResponse = {
+    /**
+     * Run Id
+     *
+     * Simulation run UUID
+     */
+    run_id: string;
+    /**
+     * Summary Feedback
+     *
+     * Structured summary feedback or fallback message
+     */
+    summary_feedback: SummaryFeedbackResponse | string;
+};
+
+/**
+ * SessionTurnRequest
+ *
+ * Request body for executing a single ADK classroom turn over SSE.
+ */
+export type SessionTurnRequest = {
+    /**
+     * Include Audio
+     *
+     * Whether to synthesize student TTS audio
+     */
+    include_audio?: boolean;
+    /**
+     * Target Agent Id
+     *
+     * Optional explicit student ID click target
+     */
+    target_agent_id?: string | null;
+    /**
+     * Teacher Text
+     *
+     * Teacher utterance text
+     */
+    teacher_text: string;
+    /**
+     * Turn Id
+     *
+     * Client-generated idempotency turn ID
+     */
+    turn_id: string;
+};
+
+/**
  * SimulationMode
  *
  * Practice run interaction mode.
@@ -1672,9 +1815,9 @@ export type SimulationSessionCreateRequest = {
      */
     mode?: SimulationMode;
     /**
-     * Orchestrator backend pinned at run creation
+     * Optional orchestrator backend override; defaults to server ORCHESTRATOR_BACKEND
      */
-    orchestrator_backend?: OrchestratorBackend;
+    orchestrator_backend?: OrchestratorBackend | null;
     /**
      * Scenario Id
      *
@@ -3416,6 +3559,94 @@ export type SessionsGetSimulationSessionResponses = {
 };
 
 export type SessionsGetSimulationSessionResponse = SessionsGetSimulationSessionResponses[keyof SessionsGetSimulationSessionResponses];
+
+export type SessionsGetSessionMessagesData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: never;
+    url: '/api/v1/sessions/{run_id}/messages';
+};
+
+export type SessionsGetSessionMessagesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SessionsGetSessionMessagesError = SessionsGetSessionMessagesErrors[keyof SessionsGetSessionMessagesErrors];
+
+export type SessionsGetSessionMessagesResponses = {
+    /**
+     * Successful Response
+     */
+    200: SessionMessagesResponse;
+};
+
+export type SessionsGetSessionMessagesResponse = SessionsGetSessionMessagesResponses[keyof SessionsGetSessionMessagesResponses];
+
+export type SessionsCreateSessionSummaryFeedbackData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: never;
+    url: '/api/v1/sessions/{run_id}/summary-feedback';
+};
+
+export type SessionsCreateSessionSummaryFeedbackErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SessionsCreateSessionSummaryFeedbackError = SessionsCreateSessionSummaryFeedbackErrors[keyof SessionsCreateSessionSummaryFeedbackErrors];
+
+export type SessionsCreateSessionSummaryFeedbackResponses = {
+    /**
+     * Successful Response
+     */
+    200: SessionSummaryFeedbackResponse;
+};
+
+export type SessionsCreateSessionSummaryFeedbackResponse = SessionsCreateSessionSummaryFeedbackResponses[keyof SessionsCreateSessionSummaryFeedbackResponses];
+
+export type SessionsStreamSessionTurnData = {
+    body: SessionTurnRequest;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: never;
+    url: '/api/v1/sessions/{run_id}/turn';
+};
+
+export type SessionsStreamSessionTurnErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SessionsStreamSessionTurnError = SessionsStreamSessionTurnErrors[keyof SessionsStreamSessionTurnErrors];
+
+export type SessionsStreamSessionTurnResponses = {
+    /**
+     * Server-Sent Events stream of classroom turn events.
+     */
+    200: unknown;
+};
 
 export type TtsGetTtsAudioData = {
     body?: never;

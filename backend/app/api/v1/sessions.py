@@ -3,19 +3,38 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 
 from app.api.v1.auth import get_current_user_from_any_token
-from app.api.v1.deps import assert_scenario_access, get_uow
+from app.api.v1.deps import (
+    SummaryFeedbackGenerator,
+    assert_scenario_access,
+    get_classroom_orchestrator,
+    get_database_service,
+    get_summary_feedback_generator,
+    get_text_to_speech_service,
+    get_uow,
+)
+from app.core.adk.summary_feedback import SessionSummaryRequest
 from app.core.config import compute_research_subject_id, settings
+from app.core.protocols import ClassroomOrchestrator, TextToSpeech
 from app.models.scenario import Scenario
-from app.models.simulation import SimulationSession
+from app.models.simulation import OrchestratorBackend, SimulationSession
 from app.models.user import User
 from app.schemas.simulation import (
     DeleteSimulationSessionResponse,
+    SessionInlineFeedbackItem,
+    SessionMessageItem,
+    SessionMessagesResponse,
+    SessionSummaryFeedbackResponse,
+    SessionTurnRequest,
     SimulationSessionCreateRequest,
     SimulationSessionResponse,
 )
+from app.services.database.base import DatabaseService
+from app.services.database.simulation_session import TurnLeaseResult, TurnLeaseState
 from app.services.database.uow import UnitOfWork
+from app.services.session_turn import SessionTurnParams, execute_session_turn_events, stream_with_heartbeats
 
 router = APIRouter()
 
@@ -102,6 +121,7 @@ async def create_simulation_session(
 
     snapshot = await _build_scenario_snapshot(uow, scenario)
     llm_snapshot = await uow.agent_llm_config.get_all_configs_with_models()
+    backend = body.orchestrator_backend or OrchestratorBackend(settings.ORCHESTRATOR_BACKEND)
 
     run = SimulationSession(
         id=str(uuid.uuid4()),
@@ -109,7 +129,7 @@ async def create_simulation_session(
         scenario_id=scenario.id,
         mode=body.mode,
         scenario_snapshot=snapshot,
-        orchestrator_backend=body.orchestrator_backend,
+        orchestrator_backend=backend,
         research_subject_id=compute_research_subject_id(user.id),
         app_version=settings.APP_VERSION,
         prompt_template_version=settings.PROMPT_TEMPLATE_VERSION,
@@ -157,3 +177,125 @@ async def delete_simulation_session(
     run = await _get_owned_run(uow, run_id, user.id)
     await uow.simulation_sessions.delete_run(run)
     return DeleteSimulationSessionResponse(message="Simulation session deleted successfully")
+
+
+async def _prepare_turn_lease(
+    database_service: DatabaseService,
+    run_id: str,
+    user_id: int,
+    body: SessionTurnRequest,
+) -> tuple[SimulationSession, int, TurnLeaseResult]:
+    """Run short Tx 1 validating ownership, backend pinning, and turn idempotency lease."""
+    if not body.teacher_text.strip():
+        raise HTTPException(status_code=422, detail="teacher_text must not be empty")
+
+    async with database_service.unit_of_work() as uow:
+        run = await _get_owned_run(uow, run_id, user_id)
+        assert_scenario_access(await uow.scenarios.get_scenario(run.scenario_id), user_id)
+        if str(run.orchestrator_backend) != OrchestratorBackend.ADK.value:
+            raise HTTPException(
+                status_code=409,
+                detail="This simulation session is pinned to a non-ADK orchestrator backend.",
+            )
+        lease = await uow.simulation_sessions.acquire_turn_lease(
+            run_id,
+            body.turn_id,
+            lease_seconds=settings.TURN_LEASE_TTL_SECONDS,
+        )
+        board_version = await uow.simulation_sessions.get_whiteboard_version(run_id)
+
+    if lease.state == TurnLeaseState.IN_PROGRESS:
+        raise HTTPException(status_code=409, detail="Turn is already in progress.")
+    return run, board_version, lease
+
+
+@router.post(
+    "/{run_id}/turn",
+    responses={
+        200: {
+            "description": "Server-Sent Events stream of classroom turn events.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        }
+    },
+)
+async def stream_session_turn(
+    run_id: str,
+    body: SessionTurnRequest,
+    user: User = Depends(get_current_user_from_any_token),
+    database_service: DatabaseService = Depends(get_database_service),
+    orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
+    tts_service: TextToSpeech = Depends(get_text_to_speech_service),
+) -> StreamingResponse:
+    """Execute or replay an ADK classroom turn over Server-Sent Events."""
+    assert user.id is not None  # noqa: S101
+    run, board_version, lease = await _prepare_turn_lease(database_service, run_id, user.id, body)
+    params = SessionTurnParams(
+        run_id=run_id,
+        user_id=user.id,
+        scenario_id=run.scenario_id,
+        body=body,
+        board_version=board_version,
+        lease=lease,
+    )
+    event_source = execute_session_turn_events(
+        params,
+        orchestrator=orchestrator,
+        tts_service=tts_service,
+        database_service=database_service,
+    )
+    return StreamingResponse(
+        stream_with_heartbeats(event_source, heartbeat_interval=settings.SSE_HEARTBEAT_INTERVAL_SECONDS),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/{run_id}/messages", response_model=SessionMessagesResponse)
+async def get_session_messages(
+    run_id: str,
+    user: User = Depends(get_current_user_from_any_token),
+    uow: UnitOfWork = Depends(get_uow),
+    orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
+) -> SessionMessagesResponse:
+    """Return ADK conversation messages, inline coaching notes, and board version."""
+    assert user.id is not None  # noqa: S101
+    run = await _get_owned_run(uow, run_id, user.id)
+    assert_scenario_access(await uow.scenarios.get_scenario(run.scenario_id), user.id)
+    board_version = await uow.simulation_sessions.get_whiteboard_version(run_id)
+    snapshot = await orchestrator.get_session_snapshot(run_id, user.id)
+    return SessionMessagesResponse(
+        run_id=run_id,
+        board_version=board_version,
+        messages=[SessionMessageItem(**msg) for msg in snapshot.get("messages", [])],
+        inline_feedback=[SessionInlineFeedbackItem(**item) for item in snapshot.get("inline_feedback", [])],
+    )
+
+
+@router.post("/{run_id}/summary-feedback", response_model=SessionSummaryFeedbackResponse)
+async def create_session_summary_feedback(
+    run_id: str,
+    user: User = Depends(get_current_user_from_any_token),
+    database_service: DatabaseService = Depends(get_database_service),
+    orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
+    summary_generator: SummaryFeedbackGenerator = Depends(get_summary_feedback_generator),
+) -> SessionSummaryFeedbackResponse:
+    """Generate unified summary feedback reading directly from server-side ADK events."""
+    assert user.id is not None  # noqa: S101
+    async with database_service.unit_of_work() as uow:
+        run = await _get_owned_run(uow, run_id, user.id)
+        assert_scenario_access(await uow.scenarios.get_scenario(run.scenario_id), user.id)
+        scenario_id = run.scenario_id
+
+    snapshot = await orchestrator.get_session_snapshot(run_id, user.id)
+    summary_request = SessionSummaryRequest(
+        run_id=run_id,
+        scenario_id=scenario_id,
+        messages=list(snapshot.get("messages", [])),
+        inline_feedback=list(snapshot.get("inline_feedback", [])),
+    )
+    summary = await summary_generator(summary_request, database_service=database_service)
+    return SessionSummaryFeedbackResponse(run_id=run_id, summary_feedback=summary)

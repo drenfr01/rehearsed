@@ -1207,6 +1207,15 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "InlineFeedbackStatus": {
+        "description": "Persistence status for turn-level inline coaching feedback.",
+        "enum": [
+          "ready",
+          "failed"
+        ],
+        "title": "InlineFeedbackStatus",
+        "type": "string"
+      },
       "Interrupt": {
         "description": "Information about an interrupt that occurred in a node.\n\n!!! version-added \"Added in version 0.2.24\"\n\n!!! version-changed \"Changed in version v0.4.0\"\n    * `interrupt_id` was introduced as a property\n\n!!! version-changed \"Changed in version v0.6.0\"\n\n    The following attributes have been removed:\n\n    * `ns`\n    * `when`\n    * `resumable`\n    * `interrupt_id`, deprecated in favor of `id`",
         "properties": {
@@ -1848,6 +1857,34 @@
         "title": "ScenarioWithOwnerResponse",
         "type": "object"
       },
+      "SessionInlineFeedbackItem": {
+        "description": "Persisted turn-level inline coaching feedback record.",
+        "properties": {
+          "items": {
+            "description": "Coaching notes",
+            "items": {
+              "type": "string"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InlineFeedbackStatus",
+            "description": "Persistence status"
+          },
+          "turn_id": {
+            "description": "Associated turn ID",
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "status"
+        ],
+        "title": "SessionInlineFeedbackItem",
+        "type": "object"
+      },
       "SessionListItem": {
         "description": "Response model for session list items (no token).",
         "properties": {
@@ -1868,6 +1905,70 @@
           "session_id"
         ],
         "title": "SessionListItem",
+        "type": "object"
+      },
+      "SessionMessageItem": {
+        "description": "Single message entry returned from a simulation run snapshot.",
+        "properties": {
+          "author": {
+            "description": "ADK event author ('user' or student agent ID)",
+            "title": "Author",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "description": "Turn metadata hooks",
+            "title": "Metadata",
+            "type": "object"
+          },
+          "text": {
+            "description": "Message text content",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "text"
+        ],
+        "title": "SessionMessageItem",
+        "type": "object"
+      },
+      "SessionMessagesResponse": {
+        "description": "Conversation transcript, inline feedback, and board version for a run.",
+        "properties": {
+          "board_version": {
+            "default": 0,
+            "description": "Current authoritative whiteboard version",
+            "title": "Board Version",
+            "type": "integer"
+          },
+          "inline_feedback": {
+            "description": "Persisted inline feedback items",
+            "items": {
+              "$ref": "#/components/schemas/SessionInlineFeedbackItem"
+            },
+            "title": "Inline Feedback",
+            "type": "array"
+          },
+          "messages": {
+            "description": "Ordered ADK messages",
+            "items": {
+              "$ref": "#/components/schemas/SessionMessageItem"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "run_id": {
+            "description": "Simulation run UUID",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "title": "SessionMessagesResponse",
         "type": "object"
       },
       "SessionResponse": {
@@ -1897,6 +1998,77 @@
         "title": "SessionResponse",
         "type": "object"
       },
+      "SessionSummaryFeedbackResponse": {
+        "description": "Unified server-side summary feedback generated from ADK session events.",
+        "properties": {
+          "run_id": {
+            "description": "Simulation run UUID",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "summary_feedback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SummaryFeedbackResponse"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Structured summary feedback or fallback message",
+            "title": "Summary Feedback"
+          }
+        },
+        "required": [
+          "run_id",
+          "summary_feedback"
+        ],
+        "title": "SessionSummaryFeedbackResponse",
+        "type": "object"
+      },
+      "SessionTurnRequest": {
+        "description": "Request body for executing a single ADK classroom turn over SSE.",
+        "properties": {
+          "include_audio": {
+            "default": true,
+            "description": "Whether to synthesize student TTS audio",
+            "title": "Include Audio",
+            "type": "boolean"
+          },
+          "target_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit student ID click target",
+            "title": "Target Agent Id"
+          },
+          "teacher_text": {
+            "description": "Teacher utterance text",
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Teacher Text",
+            "type": "string"
+          },
+          "turn_id": {
+            "description": "Client-generated idempotency turn ID",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "teacher_text"
+        ],
+        "title": "SessionTurnRequest",
+        "type": "object"
+      },
       "SimulationMode": {
         "description": "Practice run interaction mode.",
         "enum": [
@@ -1915,9 +2087,15 @@
             "description": "Interaction mode (classroom or one_on_one)"
           },
           "orchestrator_backend": {
-            "$ref": "#/components/schemas/OrchestratorBackend",
-            "default": "langgraph",
-            "description": "Orchestrator backend pinned at run creation"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrchestratorBackend"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional orchestrator backend override; defaults to server ORCHESTRATOR_BACKEND"
           },
           "scenario_id": {
             "description": "Scenario ID for the practice run",
@@ -4635,6 +4813,163 @@
           }
         ],
         "summary": "Get Simulation Session",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{run_id}/messages": {
+      "get": {
+        "description": "Return ADK conversation messages, inline coaching notes, and board version.",
+        "operationId": "sessions_get_session_messages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionMessagesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Session Messages",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{run_id}/summary-feedback": {
+      "post": {
+        "description": "Generate unified summary feedback reading directly from server-side ADK events.",
+        "operationId": "sessions_create_session_summary_feedback",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSummaryFeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Session Summary Feedback",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{run_id}/turn": {
+      "post": {
+        "description": "Execute or replay an ADK classroom turn over Server-Sent Events.",
+        "operationId": "sessions_stream_session_turn",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionTurnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Server-Sent Events stream of classroom turn events."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stream Session Turn",
         "tags": [
           "sessions"
         ]

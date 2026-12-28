@@ -1,7 +1,8 @@
 import { Component, DestroyRef, inject, signal, OnInit } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router, RouterModule } from '@angular/router';
+import { finalize } from 'rxjs';
 import { ChatGraphService } from '../../core/services/chat-graph.service';
-import { Message } from '../../core/models/chat-graph.model';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatChipsModule } from '@angular/material/chips';
@@ -79,40 +80,25 @@ export class ScenarioOverview implements OnInit {
   }
 
   onBeginSimulation() {
-    if (!this.scenario()) return;
+    const activeScenario = this.scenario();
+    if (!activeScenario) return;
 
     this.isLoading.set(true);
     this.error.set('');
 
-    const newMessage: Message = {
-      role: 'user',
-      content: this.scenario()!.initial_prompt,
-    };
-
-    // Sending initial graph request, hence the true flag
-    const subscription = this.chatGraphService
-      .sendGraphRequest(
-        {
-          messages: [newMessage],
-          is_resumption: false,
-          resumption_text: '',
-          resumption_approved: false,
-        },
-        true,
+    this.chatGraphService
+      .startClassroomRun(activeScenario.id, activeScenario.initial_prompt)
+      .pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.isLoading.set(false)),
       )
       .subscribe({
         error: (error: Error) => {
           this.error.set(error.message);
-          this.isLoading.set(false);
         },
         complete: () => {
-          this.isLoading.set(false);
-          this.router.navigate(['/app/classroom']);
+          void this.router.navigate(['/app/classroom']);
         },
       });
-
-    this.destroyRef.onDestroy(() => {
-      subscription.unsubscribe();
-    });
   }
 }

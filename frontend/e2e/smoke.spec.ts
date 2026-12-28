@@ -101,88 +101,66 @@ async function loginThroughUi(page: Page) {
   await expect(page).toHaveURL(/\/app\/scenario-selection/);
 }
 
-test('Classroom smoke flow: login, select scenario, chat turn, feedback, and end scenario', async ({
+test('Classroom smoke flow: login, select scenario, SSE chat turn, feedback, and end session', async ({
   page,
 }) => {
   await mockAuthAndScenarios(page);
 
-  await page.route('**/api/v1/chatbot/chat', async (route) => {
-    const body = route.request().postDataJSON() as {
-      is_resumption?: boolean;
-      resumption_text?: string;
-    };
+  await page.route('**/api/v1/sessions', async (route) => {
+    await route.fulfill({
+      status: 201,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 'mock-run-1',
+        scenario_id: 1,
+        mode: 'classroom',
+        orchestrator_backend: 'adk',
+      }),
+    });
+  });
 
-    if (!body.is_resumption) {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          messages: [
-            { role: 'assistant', content: 'I put 3 fish in each tank!', student_name: 'Maya' },
-          ],
-          student_responses: [
-            {
-              student_response: 'I put 3 fish in each tank!',
-              student_details: MOCK_AGENT,
-              student_personality: MOCK_AGENT.agent_personality,
-              audio_base64: '',
-            },
-          ],
-          inline_feedback: [],
-          interrupt_task: 'student_response',
-          interrupt_value: 'I put 3 fish in each tank!',
-          interrupt_value_type: 'text',
-        }),
-      });
-      return;
-    }
+  await page.route('**/api/v1/sessions/mock-run-1/turn', async (route) => {
+    const body = route.request().postDataJSON() as { turn_id: string; teacher_text: string };
+    const isInitial = body.teacher_text === 'How many fish go in each tank?';
+    const text = isInitial
+      ? 'I put 3 fish in each tank!'
+      : 'Because 4 tanks times 3 fish equals 12 fish!';
+    const feedback = isInitial ? [] : ['Nice move asking Maya to justify her grouping.'];
 
-    if (body.resumption_text === 'goals achieved') {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          messages: [],
-          student_responses: [],
-          inline_feedback: [],
-          summary_feedback: {
-            lesson_summary: 'Great division discussion with equal groups.',
-            key_moments: 'Students justified their tank counts clearly.',
-            overall_feedback: 'Strong questioning moves throughout.',
-            your_strengths: 'Open-ended prompts',
-            areas_for_growth: 'Invite peer critique',
-            next_steps: 'Ask another student to compare strategies.',
-            celebration: 'Awesome rehearsal!',
-          },
-          learning_goals_achieved: true,
-        }),
-      });
-      return;
-    }
+    const sseBody = [
+      ': keep-alive\n\n',
+      `event: student_text_delta\ndata: ${JSON.stringify({ turn_id: body.turn_id, delta: text })}\n\n`,
+      `event: student_response\ndata: ${JSON.stringify({ turn_id: body.turn_id, student_id: 'agent-maya', student_name: 'Maya', text })}\n\n`,
+      ...(feedback.length > 0
+        ? [
+            `event: inline_feedback\ndata: ${JSON.stringify({ turn_id: body.turn_id, items: feedback })}\n\n`,
+          ]
+        : []),
+      `event: done\ndata: ${JSON.stringify({ turn_id: body.turn_id, status: 'completed', board_version: 0 })}\n\n`,
+    ].join('');
 
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: sseBody,
+    });
+  });
+
+  await page.route('**/api/v1/sessions/mock-run-1/summary-feedback', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        messages: [
-          {
-            role: 'assistant',
-            content: 'Because 4 tanks times 3 fish equals 12 fish!',
-            student_name: 'Maya',
-          },
-        ],
-        student_responses: [
-          {
-            student_response: 'Because 4 tanks times 3 fish equals 12 fish!',
-            student_details: MOCK_AGENT,
-            student_personality: MOCK_AGENT.agent_personality,
-            audio_base64: '',
-          },
-        ],
-        inline_feedback: ['Nice move asking Maya to justify her grouping.'],
-        interrupt_task: 'student_response',
-        interrupt_value: 'Because 4 tanks times 3 fish equals 12 fish!',
-        interrupt_value_type: 'text',
+        run_id: 'mock-run-1',
+        summary_feedback: {
+          lesson_summary: 'Great division discussion with equal groups.',
+          key_moments: 'Students justified their tank counts clearly.',
+          overall_feedback: 'Strong questioning moves throughout.',
+          your_strengths: 'Open-ended prompts',
+          areas_for_growth: 'Invite peer critique',
+          next_steps: 'Ask another student to compare strategies.',
+          celebration: 'Awesome rehearsal!',
+        },
       }),
     });
   });
@@ -204,7 +182,7 @@ test('Classroom smoke flow: login, select scenario, chat turn, feedback, and end
   await expect(page.getByText('Because 4 tanks times 3 fish equals 12 fish!')).toBeVisible();
   await expect(page.getByText('Nice move asking Maya to justify her grouping.')).toBeVisible();
 
-  await page.getByRole('button', { name: /^end$/i }).click();
+  await page.getByRole('button', { name: /^end session$/i }).click();
   await expect(page.getByText('Great division discussion with equal groups.')).toBeVisible();
 });
 

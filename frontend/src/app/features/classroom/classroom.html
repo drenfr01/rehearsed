@@ -3,7 +3,7 @@
     <mat-card-content>
       <!-- Student Panel - Centered at top -->
       <div class="student-panel-container">
-        <app-classroom-status [messages]="messages()"></app-classroom-status>
+        <app-classroom-status [messages]="messages()" />
       </div>
 
       <div class="two-column-layout">
@@ -12,8 +12,18 @@
           <!-- Chat Input Area - At top of column -->
           <div class="chat-input-area">
             @if (error()) {
-              <div class="error-message">
+              <div class="error-message" role="alert">
                 {{ error() }}
+              </div>
+            }
+            @if (warnings().length > 0) {
+              <div class="warning-banner" role="status" aria-live="polite">
+                @for (warning of warnings(); track $index) {
+                  <div class="warning-item">
+                    <mat-icon>warning_amber</mat-icon>
+                    <span>{{ warning }}</span>
+                  </div>
+                }
               </div>
             }
 
@@ -69,7 +79,7 @@
                   [disabled]="isLoading()"
                   class="end-scenario-button"
                 >
-                  End
+                  End Session
                 </button>
               </div>
 
@@ -146,20 +156,13 @@
                           @if (hasAudioForMessage(message)) {
                             <button
                               mat-icon-button
-                              (click)="
-                                togglePlayPauseForMessage(
-                                  $index,
-                                  message.audio_base64,
-                                  message.audio_id
-                                )
-                              "
+                              (click)="togglePlayPauseForMessage($index, message.audio_base64)"
                               class="inline-audio-button"
                               [class.playing]="isMessagePlaying($index)"
-                              [disabled]="isAudioButtonDisabled(message)"
-                              [matTooltip]="getAudioTooltip($index, message)"
+                              [matTooltip]="getAudioTooltip($index)"
                               aria-label="Play or pause audio"
                             >
-                              <mat-icon>{{ getAudioIcon($index, message) }}</mat-icon>
+                              <mat-icon>{{ getAudioIcon($index) }}</mat-icon>
                             </button>
                           }
                         </div>

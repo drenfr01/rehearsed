@@ -1,10 +1,10 @@
 import { Component, DestroyRef, inject, signal, OnInit } from '@angular/core';
-import { Router } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { finalize } from 'rxjs';
 import { ChatGraphService } from '../../core/services/chat-graph.service';
 import { ScenarioService } from '../../core/services/scenario.service';
-import { ChatRequest } from '../../core/models/chat-graph.model';
+import { SseClient } from '../../core/services/sse-client.service';
 import { Agent } from '../../core/models/agent.model';
-import { firstValueFrom } from 'rxjs';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -13,11 +13,20 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatDialog } from '@angular/material/dialog';
-import { CommonModule } from '@angular/common';
+import { NgClass } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ClassroomStatus } from './classroom-status/classroom-status';
 import { ScenarioFeedbackDialog } from './scenario-feedback-dialog/scenario-feedback-dialog';
 import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
+
+const AGENT_COLOR_CLASSES: Record<string, string> = {
+  teal: 'agent-teal',
+  'light purple': 'agent-light-purple',
+  'dark purple': 'agent-dark-purple',
+  mustard: 'agent-mustard',
+  'light blue': 'agent-light-blue',
+  coral: 'agent-coral',
+};
 
 @Component({
   selector: 'app-classroom',
@@ -29,7 +38,7 @@ import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
     MatIconModule,
     MatSlideToggleModule,
     MatTooltipModule,
-    CommonModule,
+    NgClass,
     FormsModule,
     ClassroomStatus,
   ],
@@ -37,48 +46,40 @@ import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
   styleUrl: './classroom.css',
 })
 export class Classroom implements OnInit {
-  protected isLoading = signal(false);
-  protected error = signal<string>('');
-  private chatGraphService = inject(ChatGraphService);
-  private scenarioService = inject(ScenarioService);
-  private destroyRef = inject(DestroyRef);
-  private router = inject(Router);
-  private dialog = inject(MatDialog);
+  private readonly chatGraphService = inject(ChatGraphService);
+  private readonly scenarioService = inject(ScenarioService);
+  private readonly sseClient = inject(SseClient);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly dialog = inject(MatDialog);
 
-  // Map of agent name to their display_text_color
-  private agentColorMap = signal<Map<string, string>>(new Map());
+  protected readonly isLoading = signal(false);
+  protected readonly error = signal<string>('');
+  protected readonly userInput = signal<string>('');
 
-  // Map of agent name to Agent object for avatar access
-  private agentMap = signal<Map<string, Agent>>(new Map());
+  private readonly agentColorMap = signal<Map<string, string>>(new Map());
+  private readonly agentMap = signal<Map<string, Agent>>(new Map());
 
-  protected userInput = signal<string>('');
-  protected isApproved = signal<boolean>(false);
-
-  // Audio playback state - track by message index
-  protected playingMessageIndex = signal<number | null>(null);
-  protected isPlaying = signal<boolean>(false);
+  protected readonly playingMessageIndex = signal<number | null>(null);
+  protected readonly isPlaying = signal<boolean>(false);
   private audioElement: HTMLAudioElement | null = null;
-  private loadedAudioUrls: Map<number, string> = new Map();
+  private readonly loadedAudioUrls = new Map<number, string>();
 
-  // Audio recording state
-  protected isRecording = signal<boolean>(false);
+  protected readonly isRecording = signal<boolean>(false);
   private mediaRecorder: MediaRecorder | null = null;
   private recordedChunks: Blob[] = [];
 
-  // Recorded audio playback state
-  protected recordedAudioUrl = signal<string | null>(null);
-  protected isPlayingRecordedAudio = signal<boolean>(false);
+  protected readonly recordedAudioUrl = signal<string | null>(null);
+  protected readonly isPlayingRecordedAudio = signal<boolean>(false);
   private recordedAudioElement: HTMLAudioElement | null = null;
 
-  // Expose readonly signals from the service
-  protected messages = this.chatGraphService.loadedGraphMessages;
-  protected inlineFeedback = this.chatGraphService.loadedInlineFeedback;
-  protected feedbackStatus = this.chatGraphService.loadedFeedbackStatus;
-  protected studentResponses = this.chatGraphService.loadedStudentResponses;
-  protected transcribedText = this.chatGraphService.loadedTranscribedText;
+  protected readonly messages = this.chatGraphService.loadedGraphMessages;
+  protected readonly inlineFeedback = this.chatGraphService.loadedInlineFeedback;
+  protected readonly feedbackStatus = this.chatGraphService.loadedFeedbackStatus;
+  protected readonly transcribedText = this.chatGraphService.loadedTranscribedText;
+  protected readonly warnings = this.chatGraphService.loadedWarnings;
+  protected readonly isStreaming = this.chatGraphService.loadedIsStreaming;
 
   constructor() {
-    // Cleanup audio element on destroy
     this.destroyRef.onDestroy(() => {
       this.cleanupAllAudio();
       this.cleanupRecordedAudio();
@@ -86,96 +87,69 @@ export class Classroom implements OnInit {
     });
   }
 
-  ngOnInit() {
+  ngOnInit(): void {
     this.loadAgentColors();
   }
 
-  private loadAgentColors() {
+  private loadAgentColors(): void {
     const currentScenario = this.scenarioService.loadedCurrentScenario();
     if (!currentScenario) return;
 
-    const subscription = this.scenarioService.getAgentsByScenario(currentScenario.id).subscribe({
-      next: (agents) => {
-        const colorMap = new Map<string, string>();
-        const agentNameMap = new Map<string, Agent>();
-        agents.forEach((agent) => {
-          if (agent.display_text_color) {
-            colorMap.set(agent.name, agent.display_text_color);
-          }
-          agentNameMap.set(agent.name, agent);
-        });
-        this.agentColorMap.set(colorMap);
-        this.agentMap.set(agentNameMap);
-      },
-      error: (err) => {
-        console.error('Failed to load agent colors:', err);
-      },
-    });
-
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
+    this.scenarioService
+      .getAgentsByScenario(currentScenario.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (agents) => {
+          const colorMap = new Map<string, string>();
+          const agentNameMap = new Map<string, Agent>();
+          agents.forEach((agent) => {
+            if (agent.display_text_color) {
+              colorMap.set(agent.name, agent.display_text_color);
+            }
+            agentNameMap.set(agent.name, agent);
+          });
+          this.agentColorMap.set(colorMap);
+          this.agentMap.set(agentNameMap);
+        },
+        error: (err: unknown) => {
+          console.error('Failed to load agent colors:', err);
+        },
+      });
   }
 
-  // Get avatar URL for a student by name
   getStudentAvatarUrl(studentName: string | undefined): string {
     if (!studentName) return '';
     const agent = this.agentMap().get(studentName);
-    if (agent && agent.avatar_gcs_uri) {
-      // If it's a GCS URI (starts with gs://), convert it to HTTP URL
-      if (agent.avatar_gcs_uri.startsWith('gs://')) {
-        return gcsUriToHttpUrl(agent.avatar_gcs_uri);
-      }
-      // Otherwise, treat it as a public filename and prepend /
-      return `/${agent.avatar_gcs_uri}`;
+    if (!agent?.avatar_gcs_uri) return '';
+    if (agent.avatar_gcs_uri.startsWith('gs://')) {
+      return gcsUriToHttpUrl(agent.avatar_gcs_uri);
     }
-    return '';
+    return `/${agent.avatar_gcs_uri}`;
   }
 
-  // Get color class for an agent by name
   getAgentColorClass(studentName: string | undefined): string {
     if (!studentName) return 'agent-teal';
-
     const color = this.agentColorMap().get(studentName);
     if (!color) return 'agent-teal';
-
-    const colorMap: Record<string, string> = {
-      teal: 'agent-teal',
-      'light purple': 'agent-light-purple',
-      'dark purple': 'agent-dark-purple',
-      mustard: 'agent-mustard',
-      'light blue': 'agent-light-blue',
-      coral: 'agent-coral',
-    };
-
-    return colorMap[color.toLowerCase()] || 'agent-teal';
+    return AGENT_COLOR_CLASSES[color.toLowerCase()] || 'agent-teal';
   }
 
   private async getOrCreateAudioUrl(
     messageIndex: number,
     base64Audio: string,
   ): Promise<string | null> {
-    // Check if we already have a URL for this message
-    if (this.loadedAudioUrls.has(messageIndex)) {
-      return this.loadedAudioUrls.get(messageIndex)!;
-    }
-
-    if (!base64Audio || base64Audio.trim().length === 0) {
-      return null;
-    }
+    const existing = this.loadedAudioUrls.get(messageIndex);
+    if (existing) return existing;
+    if (!base64Audio || base64Audio.trim().length === 0) return null;
 
     try {
-      // Convert base64 to blob
       const binaryString = atob(base64Audio);
-      const len = binaryString.length;
-      const bytes = new Uint8Array(len);
-
-      for (let i = 0; i < len; i++) {
+      const bytes = new Uint8Array(binaryString.length);
+      for (let i = 0; i < binaryString.length; i++) {
         bytes[i] = binaryString.charCodeAt(i);
       }
-
       const blob = new Blob([bytes], { type: 'audio/mp3' });
       const audioUrl = URL.createObjectURL(blob);
-
-      // Cache the URL
       this.loadedAudioUrls.set(messageIndex, audioUrl);
       return audioUrl;
     } catch (error) {
@@ -184,12 +158,11 @@ export class Classroom implements OnInit {
     }
   }
 
-  private cleanupAllAudio() {
+  private cleanupAllAudio(): void {
     if (this.audioElement) {
       this.audioElement.pause();
       this.audioElement = null;
     }
-    // Revoke all cached URLs
     this.loadedAudioUrls.forEach((url) => URL.revokeObjectURL(url));
     this.loadedAudioUrls.clear();
     this.isPlaying.set(false);
@@ -199,59 +172,41 @@ export class Classroom implements OnInit {
   async togglePlayPauseForMessage(
     messageIndex: number,
     audioBase64: string | undefined,
-    audioId: string | undefined,
-  ) {
-    const currentlyPlaying = this.playingMessageIndex();
-
-    // If clicking on the same message that's playing, toggle pause/play
-    if (currentlyPlaying === messageIndex && this.audioElement) {
-      if (this.isPlaying()) {
-        this.audioElement.pause();
-        this.isPlaying.set(false);
-      } else {
-        this.audioElement.play();
-        this.isPlaying.set(true);
-      }
+  ): Promise<void> {
+    if (this.playingMessageIndex() === messageIndex && this.audioElement) {
+      this.toggleCurrentAudioElement();
       return;
     }
 
-    // Stop any currently playing audio
-    if (this.audioElement) {
-      this.audioElement.pause();
-    }
+    this.audioElement?.pause();
 
-    let resolvedAudioBase64 = audioBase64;
-    // If audio hasn't arrived yet, fetch/poll for it on demand.
-    if ((!resolvedAudioBase64 || resolvedAudioBase64.trim().length === 0) && audioId) {
-      try {
-        resolvedAudioBase64 = await firstValueFrom(this.chatGraphService.ensureTtsAudio(audioId), {
-          defaultValue: '',
-        });
-      } catch (error) {
-        console.error('Audio not ready or failed to fetch:', error);
-        return;
-      }
-      if (!resolvedAudioBase64) {
-        console.warn('Audio still not ready after polling.');
-        return;
-      }
-    }
-
-    // Get or create the audio URL for this message
-    const audioUrl = await this.getOrCreateAudioUrl(messageIndex, resolvedAudioBase64 || '');
+    const audioUrl = await this.getOrCreateAudioUrl(messageIndex, audioBase64 || '');
     if (!audioUrl) {
       console.error('Could not load audio for message', messageIndex);
       return;
     }
 
-    // Create new audio element
+    await this.playAudioUrl(messageIndex, audioUrl);
+  }
+
+  private toggleCurrentAudioElement(): void {
+    if (!this.audioElement) return;
+    if (this.isPlaying()) {
+      this.audioElement.pause();
+      this.isPlaying.set(false);
+    } else {
+      void this.audioElement.play();
+      this.isPlaying.set(true);
+    }
+  }
+
+  private async playAudioUrl(messageIndex: number, audioUrl: string): Promise<void> {
     this.audioElement = new Audio(audioUrl);
     this.audioElement.onended = () => {
       this.isPlaying.set(false);
       this.playingMessageIndex.set(null);
     };
 
-    // Play the audio
     try {
       await this.audioElement.play();
       this.isPlaying.set(true);
@@ -267,48 +222,23 @@ export class Classroom implements OnInit {
     return this.playingMessageIndex() === messageIndex && this.isPlaying();
   }
 
-  getAudioState(message: {
-    audio_base64?: string;
-    audio_id?: string;
-  }): 'ready' | 'pending' | 'failed' | 'none' {
-    if (message.audio_base64 && message.audio_base64.length > 0) return 'ready';
-    if (!message.audio_id) return 'none';
-    return this.chatGraphService.getTtsStatus(message.audio_id) || 'pending';
+  getAudioState(message: { audio_base64?: string }): 'ready' | 'none' {
+    return message.audio_base64 && message.audio_base64.length > 0 ? 'ready' : 'none';
   }
 
-  isAudioButtonDisabled(message: { audio_base64?: string; audio_id?: string }): boolean {
-    return this.getAudioState(message) === 'pending';
+  hasAudioForMessage(message: { audio_base64?: string }): boolean {
+    return this.getAudioState(message) === 'ready';
   }
 
-  getAudioIcon(
-    messageIndex: number,
-    message: { audio_base64?: string; audio_id?: string },
-  ): string {
-    const state = this.getAudioState(message);
-    if (state === 'pending') return 'hourglass_empty';
-    if (state === 'failed') return 'error_outline';
+  getAudioIcon(messageIndex: number): string {
     return this.isMessagePlaying(messageIndex) ? 'pause_circle' : 'play_circle';
   }
 
-  getAudioTooltip(
-    messageIndex: number,
-    message: { audio_base64?: string; audio_id?: string },
-  ): string {
-    const state = this.getAudioState(message);
-    if (state === 'pending') return 'Generating audio...';
-    if (state === 'failed') return 'Audio not ready. Click to retry.';
+  getAudioTooltip(messageIndex: number): string {
     return this.isMessagePlaying(messageIndex) ? 'Pause' : 'Play';
   }
 
-  hasAudioForMessage(message: { audio_base64?: string; audio_id?: string }): boolean {
-    return !!(
-      (message.audio_base64 && message.audio_base64.length > 0) ||
-      (message.audio_id && message.audio_id.length > 0)
-    );
-  }
-
-  // Audio recording methods
-  async toggleRecording() {
+  async toggleRecording(): Promise<void> {
     if (this.isRecording()) {
       this.stopRecording();
     } else {
@@ -316,11 +246,9 @@ export class Classroom implements OnInit {
     }
   }
 
-  private async startRecording() {
+  private async startRecording(): Promise<void> {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-
-      // Use webm format with opus codec for best compatibility
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
         : 'audio/webm';
@@ -335,17 +263,11 @@ export class Classroom implements OnInit {
       };
 
       this.mediaRecorder.onstop = async () => {
-        // Stop all tracks to release the microphone
         stream.getTracks().forEach((track) => track.stop());
-
         if (this.recordedChunks.length > 0) {
           const audioBlob = new Blob(this.recordedChunks, { type: mimeType });
-
-          // Store the recorded audio URL for playback
           this.cleanupRecordedAudio();
-          const audioUrl = URL.createObjectURL(audioBlob);
-          this.recordedAudioUrl.set(audioUrl);
-
+          this.recordedAudioUrl.set(URL.createObjectURL(audioBlob));
           await this.sendAudioMessage(audioBlob);
         }
       };
@@ -358,14 +280,14 @@ export class Classroom implements OnInit {
     }
   }
 
-  private stopRecording() {
+  private stopRecording(): void {
     if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
       this.mediaRecorder.stop();
     }
     this.isRecording.set(false);
   }
 
-  private cleanupRecordedAudio() {
+  private cleanupRecordedAudio(): void {
     if (this.recordedAudioElement) {
       this.recordedAudioElement.pause();
       this.recordedAudioElement = null;
@@ -378,7 +300,7 @@ export class Classroom implements OnInit {
     this.isPlayingRecordedAudio.set(false);
   }
 
-  togglePlayRecordedAudio() {
+  togglePlayRecordedAudio(): void {
     const audioUrl = this.recordedAudioUrl();
     if (!audioUrl) return;
 
@@ -395,16 +317,15 @@ export class Classroom implements OnInit {
       };
     }
 
-    this.recordedAudioElement.play();
+    void this.recordedAudioElement.play();
     this.isPlayingRecordedAudio.set(true);
   }
 
-  clearRecordedAudio() {
+  clearRecordedAudio(): void {
     this.cleanupRecordedAudio();
   }
 
-  private async sendAudioMessage(audioBlob: Blob) {
-    // Convert blob to base64
+  private async sendAudioMessage(audioBlob: Blob): Promise<void> {
     const arrayBuffer = await audioBlob.arrayBuffer();
     if (this.destroyRef.destroyed) return;
     const uint8Array = new Uint8Array(arrayBuffer);
@@ -417,96 +338,70 @@ export class Classroom implements OnInit {
     this.isLoading.set(true);
     this.error.set('');
 
-    const newChatRequest: ChatRequest = {
-      is_resumption: true,
-      resumption_text: '', // Will be filled by speech-to-text on backend
-      resumption_approved: this.isApproved(),
-      messages: [],
-      audio_base64: audioBase64,
-    };
-
-    const subscription = this.chatGraphService.sendGraphRequest(newChatRequest, false).subscribe({
-      error: (error: Error) => {
-        this.error.set(error.message);
-        this.isLoading.set(false);
-      },
-      complete: () => {
-        this.isLoading.set(false);
-      },
-    });
-
-    this.destroyRef.onDestroy(() => {
-      subscription.unsubscribe();
-    });
-  }
-
-  onSubmit() {
-    this.isLoading.set(true);
-    this.error.set('');
-    const newChatRequest: ChatRequest = {
-      is_resumption: true,
-      resumption_text: this.userInput()!,
-      resumption_approved: this.isApproved()!,
-      messages: [],
-    };
-    const subscription = this.chatGraphService.sendGraphRequest(newChatRequest, false).subscribe({
-      error: (error: Error) => {
-        this.error.set(error.message);
-        this.isLoading.set(false);
-      },
-      complete: () => {
-        this.isLoading.set(false);
-        this.userInput.set('');
-      },
-    });
-
-    this.destroyRef.onDestroy(() => {
-      subscription.unsubscribe();
-    });
-  }
-
-  onEndScenario() {
-    this.isLoading.set(true);
-    this.error.set('');
-    const endScenarioRequest: ChatRequest = {
-      is_resumption: true,
-      resumption_text: 'goals achieved',
-      resumption_approved: this.isApproved()!,
-      messages: [],
-    };
-    const subscription = this.chatGraphService
-      .sendGraphRequest(endScenarioRequest, false)
+    const scenarioId = this.scenarioService.loadedCurrentScenario()?.id;
+    this.chatGraphService
+      .sendLegacyAudioMessage(audioBase64, scenarioId)
+      .pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.isLoading.set(false)),
+      )
       .subscribe({
-        next: () => {
-          // Wait a bit for summary feedback to be set, then check and open dialog
-          setTimeout(() => {
-            const summaryFeedback = this.chatGraphService.loadedSummaryFeedback();
-            if (summaryFeedback) {
-              const hasFeedback =
-                typeof summaryFeedback === 'string'
-                  ? summaryFeedback.trim().length > 0
-                  : summaryFeedback !== null;
-              if (hasFeedback) {
-                this.openFeedbackDialog();
-              }
-            }
-          }, 500);
+        error: (error: Error) => {
+          this.error.set(error.message);
+        },
+      });
+  }
+
+  onSubmit(): void {
+    const text = this.userInput().trim();
+    if (!text) return;
+
+    this.sseClient.unlockAudioPlayback();
+    this.isLoading.set(true);
+    this.error.set('');
+    this.userInput.set('');
+
+    const scenarioId = this.scenarioService.loadedCurrentScenario()?.id;
+    this.chatGraphService
+      .sendTurn(text, null, scenarioId)
+      .pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.isLoading.set(false)),
+      )
+      .subscribe({
+        error: (error: Error) => {
+          this.error.set(error.message);
+        },
+      });
+  }
+
+  onEndScenario(): void {
+    this.isLoading.set(true);
+    this.error.set('');
+
+    this.chatGraphService
+      .endSessionAndFetchSummary()
+      .pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.isLoading.set(false)),
+      )
+      .subscribe({
+        next: (summaryFeedback) => {
+          const hasFeedback =
+            typeof summaryFeedback === 'string'
+              ? summaryFeedback.trim().length > 0
+              : summaryFeedback !== null;
+          if (hasFeedback) {
+            this.openFeedbackDialog();
+          }
         },
         error: (error: Error) => {
           this.error.set(error.message);
-          this.isLoading.set(false);
-        },
-        complete: () => {
-          this.isLoading.set(false);
         },
       });
-
-    this.destroyRef.onDestroy(() => {
-      subscription.unsubscribe();
-    });
   }
 
-  private openFeedbackDialog() {
+  private openFeedbackDialog(): void {
     this.dialog.open(ScenarioFeedbackDialog, {
       width: '90vw',
       maxWidth: '1200px',

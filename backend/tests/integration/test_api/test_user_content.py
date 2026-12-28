@@ -1,48 +1,19 @@
 """Integration tests for user-content CRUD, copy, and cross-tenant isolation."""
 
-import uuid
-
 import pytest
 from httpx import AsyncClient
 from sqlmodel import Session
 
-from app.models.agent import Agent, AgentPersonality, AgentVoice
+from app.models.agent import Agent, AgentPersonality
 from app.models.feedback import Feedback, FeedbackType
 from app.models.scenario import Scenario
-from app.models.user import User
-from app.utils.auth import create_access_token
-
-
-def _create_user_headers(db_session: Session, prefix: str, *, is_approved: bool = True) -> tuple[User, dict[str, str]]:
-    """Create a user and return (user, bearer headers with user token)."""
-    user = User(
-        email=f"{prefix}-{uuid.uuid4().hex[:8]}@example.com",
-        hashed_password=User.hash_password("ValidPassword123!"),
-        is_approved=is_approved,
-        is_admin=False,
-    )
-    db_session.add(user)
-    db_session.commit()
-    db_session.refresh(user)
-    token = create_access_token(str(user.id), token_type="user")
-    return user, {"Authorization": f"Bearer {token.access_token}"}
-
-
-def _create_local_scenario(db_session: Session, owner_id: int, name: str = "Local Scenario") -> Scenario:
-    """Persist a user-local scenario."""
-    scenario = Scenario(
-        name=name,
-        description="Local description for testing.",
-        overview="Local overview for testing.",
-        system_instructions="Local instructions for testing.",
-        initial_prompt="Hello class!",
-        teaching_objectives="Practice math discourse",
-        owner_id=owner_id,
-    )
-    db_session.add(scenario)
-    db_session.commit()
-    db_session.refresh(scenario)
-    return scenario
+from tests.integration.test_api.helpers import (
+    create_agent_voice,
+    create_feedback,
+    create_scenario,
+    create_user_with_headers,
+    unique_id,
+)
 
 
 @pytest.mark.integration
@@ -51,23 +22,23 @@ class TestUserContentAuthAndVoices:
     """Verify authZ and voices listing for user content."""
 
     async def test_unauthenticated_rejected(self, async_client: AsyncClient):
-        """Missing bearer token is rejected."""
+        """Missing bearer token is rejected with 401."""
         resp = await async_client.get("/api/v1/user-content/scenarios")
-        assert resp.status_code in (401, 403)
+        assert resp.status_code == 401
 
-    async def test_invalid_token_and_unapproved_user_rejected(
+    async def test_malformed_token_and_unapproved_user_rejected(
         self,
         async_client: AsyncClient,
         db_session: Session,
     ):
-        """Malformed/invalid tokens return 401/422 and unapproved users get 403."""
+        """Malformed tokens return 401 and unapproved users get 403."""
         bad = await async_client.get(
             "/api/v1/user-content/scenarios",
             headers={"Authorization": "Bearer not.a.jwt"},
         )
-        assert bad.status_code in (401, 422)
+        assert bad.status_code == 401
 
-        _, unapproved_headers = _create_user_headers(db_session, "unapp", is_approved=False)
+        _, unapproved_headers = create_user_with_headers(db_session, "unapp", is_approved=False)
         forbidden = await async_client.get("/api/v1/user-content/scenarios", headers=unapproved_headers)
         assert forbidden.status_code == 403
 
@@ -78,9 +49,7 @@ class TestUserContentAuthAndVoices:
         db_session: Session,
     ):
         """Authenticated user can list available agent voices."""
-        voice = AgentVoice(voice_name="Zephyr")
-        db_session.add(voice)
-        db_session.commit()
+        create_agent_voice(db_session, "Zephyr")
 
         resp = await async_client.get("/api/v1/user-content/agent-voices", headers=authenticated_headers)
         assert resp.status_code == 200
@@ -92,16 +61,13 @@ class TestUserContentAuthAndVoices:
 class TestUserContentScenarios:
     """Test user-local scenarios CRUD, copy, and cross-tenant isolation."""
 
-    async def test_scenario_create_update_copy_delete_and_isolation(
+    async def test_create_update_delete_own_scenario(
         self,
         async_client: AsyncClient,
         db_session: Session,
-        test_scenario: Scenario,
     ):
-        """User A creates/updates/deletes own scenario and copies global; User B cannot modify."""
-        user_a, headers_a = _create_user_headers(db_session, "ua")
-        _, headers_b = _create_user_headers(db_session, "ub")
-
+        """Owner can create, update, and delete their own local scenario."""
+        user_a, headers_a = create_user_with_headers(db_session, "ua")
         create_resp = await async_client.post(
             "/api/v1/user-content/scenarios",
             headers=headers_a,
@@ -121,17 +87,6 @@ class TestUserContentScenarios:
         assert stored is not None
         assert stored.owner_id == user_a.id
 
-        assert (
-            await async_client.put(
-                f"/api/v1/user-content/scenarios/{sid}",
-                headers=headers_b,
-                json={"name": "Tampered"},
-            )
-        ).status_code in (403, 404)
-        assert (
-            await async_client.delete(f"/api/v1/user-content/scenarios/{sid}", headers=headers_b)
-        ).status_code in (403, 404)
-
         update_resp = await async_client.put(
             f"/api/v1/user-content/scenarios/{sid}",
             headers=headers_a,
@@ -140,8 +95,32 @@ class TestUserContentScenarios:
         assert update_resp.status_code == 200
         assert update_resp.json()["name"] == "My Updated Scenario"
 
-        del_resp = await async_client.delete(f"/api/v1/user-content/scenarios/{sid}", headers=headers_a)
-        assert del_resp.status_code == 200
+        assert (
+            await async_client.delete(f"/api/v1/user-content/scenarios/{sid}", headers=headers_a)
+        ).status_code == 200
+
+    async def test_cross_tenant_scenario_mutation_blocked(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+    ):
+        """Another user cannot update or delete a user's private scenario."""
+        user_a, _ = create_user_with_headers(db_session, "ua-iso")
+        _, headers_b = create_user_with_headers(db_session, "ub-iso")
+        local_scenario = create_scenario(db_session, "User A Scenario", owner_id=user_a.id)
+
+        upd = await async_client.put(
+            f"/api/v1/user-content/scenarios/{local_scenario.id}",
+            headers=headers_b,
+            json={"name": "Tampered"},
+        )
+        assert upd.status_code == 403
+
+        delete = await async_client.delete(
+            f"/api/v1/user-content/scenarios/{local_scenario.id}",
+            headers=headers_b,
+        )
+        assert delete.status_code == 403
 
     @pytest.mark.xfail(
         strict=True,
@@ -154,7 +133,7 @@ class TestUserContentScenarios:
         test_scenario: Scenario,
     ):
         """POST /user-content/scenarios/{id}/copy should return 200."""
-        _, headers_a = _create_user_headers(db_session, "uacopy")
+        _, headers_a = create_user_with_headers(db_session, "uacopy")
         copy_resp = await async_client.post(
             f"/api/v1/user-content/scenarios/{test_scenario.id}/copy",
             headers=headers_a,
@@ -167,7 +146,7 @@ class TestUserContentScenarios:
     )
     async def test_list_my_scenarios_succeeds(self, async_client: AsyncClient, db_session: Session):
         """GET /user-content/scenarios should return 200."""
-        _, headers_a = _create_user_headers(db_session, "ualist")
+        _, headers_a = create_user_with_headers(db_session, "ualist")
         resp = await async_client.get("/api/v1/user-content/scenarios", headers=headers_a)
         assert resp.status_code == 200
 
@@ -181,7 +160,7 @@ class TestUserContentScenarios:
         db_session: Session,
     ):
         """POST /user-content/scenarios should return the caller's owner_id."""
-        user_a, headers_a = _create_user_headers(db_session, "uaown")
+        user_a, headers_a = create_user_with_headers(db_session, "uaown")
         create_resp = await async_client.post(
             "/api/v1/user-content/scenarios",
             headers=headers_a,
@@ -203,16 +182,13 @@ class TestUserContentScenarios:
 class TestUserContentPersonalities:
     """Test user-local agent personalities CRUD, copy, and cross-tenant isolation."""
 
-    async def test_personality_create_update_copy_delete_and_isolation(
+    async def test_create_update_delete_own_personality(
         self,
         async_client: AsyncClient,
         db_session: Session,
-        test_agent_personality: AgentPersonality,
     ):
-        """User A manages own personalities and copies global; User B cannot mutate."""
-        user_a, headers_a = _create_user_headers(db_session, "pa")
-        _, headers_b = _create_user_headers(db_session, "pb")
-
+        """Owner can create, update, and delete their own local personality."""
+        user_a, headers_a = create_user_with_headers(db_session, "pa")
         create_resp = await async_client.post(
             "/api/v1/user-content/agent-personalities",
             headers=headers_a,
@@ -228,17 +204,6 @@ class TestUserContentPersonalities:
         assert stored is not None
         assert stored.owner_id == user_a.id
 
-        assert (
-            await async_client.put(
-                f"/api/v1/user-content/agent-personalities/{pid}",
-                headers=headers_b,
-                json={"name": "Hack"},
-            )
-        ).status_code in (403, 404)
-        assert (
-            await async_client.delete(f"/api/v1/user-content/agent-personalities/{pid}", headers=headers_b)
-        ).status_code in (403, 404)
-
         update_resp = await async_client.put(
             f"/api/v1/user-content/agent-personalities/{pid}",
             headers=headers_a,
@@ -247,15 +212,53 @@ class TestUserContentPersonalities:
         assert update_resp.status_code == 200
         assert update_resp.json()["name"] == "Bold Thinker"
 
+        assert (
+            await async_client.delete(f"/api/v1/user-content/agent-personalities/{pid}", headers=headers_a)
+        ).status_code == 200
+
+    async def test_copy_global_personality(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+        test_agent_personality: AgentPersonality,
+    ):
+        """Authenticated user can copy a global agent personality."""
+        _, headers_a = create_user_with_headers(db_session, "pa-copy")
         copy_resp = await async_client.post(
             f"/api/v1/user-content/agent-personalities/{test_agent_personality.id}/copy",
             headers=headers_a,
         )
         assert copy_resp.status_code == 200
 
-        assert (
-            await async_client.delete(f"/api/v1/user-content/agent-personalities/{pid}", headers=headers_a)
-        ).status_code == 200
+    async def test_cross_tenant_personality_mutation_blocked(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+    ):
+        """Another user cannot update or delete a user's private personality."""
+        user_a, _ = create_user_with_headers(db_session, "pa-iso")
+        _, headers_b = create_user_with_headers(db_session, "pb-iso")
+        personality = AgentPersonality(
+            name="Private Personality",
+            personality_description="Owned by user A.",
+            owner_id=user_a.id,
+        )
+        db_session.add(personality)
+        db_session.commit()
+        db_session.refresh(personality)
+
+        upd = await async_client.put(
+            f"/api/v1/user-content/agent-personalities/{personality.id}",
+            headers=headers_b,
+            json={"name": "Hack"},
+        )
+        assert upd.status_code == 403
+
+        delete = await async_client.delete(
+            f"/api/v1/user-content/agent-personalities/{personality.id}",
+            headers=headers_b,
+        )
+        assert delete.status_code == 403
 
     @pytest.mark.xfail(
         strict=True,
@@ -263,7 +266,7 @@ class TestUserContentPersonalities:
     )
     async def test_list_my_personalities_succeeds(self, async_client: AsyncClient, db_session: Session):
         """GET /user-content/agent-personalities should return 200."""
-        _, headers_a = _create_user_headers(db_session, "palist")
+        _, headers_a = create_user_with_headers(db_session, "palist")
         resp = await async_client.get("/api/v1/user-content/agent-personalities", headers=headers_a)
         assert resp.status_code == 200
 
@@ -277,7 +280,7 @@ class TestUserContentPersonalities:
         db_session: Session,
     ):
         """POST /user-content/agent-personalities should return the caller's owner_id."""
-        user_a, headers_a = _create_user_headers(db_session, "paown")
+        user_a, headers_a = create_user_with_headers(db_session, "paown")
         create_resp = await async_client.post(
             "/api/v1/user-content/agent-personalities",
             headers=headers_a,
@@ -295,24 +298,18 @@ class TestUserContentPersonalities:
 class TestUserContentAgents:
     """Test user-local agents CRUD, copy, and cross-tenant isolation."""
 
-    async def test_agent_update_copy_delete_and_isolation(
+    async def test_update_and_delete_own_agent(
         self,
         async_client: AsyncClient,
         db_session: Session,
-        test_agent: Agent,
         test_agent_personality: AgentPersonality,
     ):
-        """User A updates, copies, and deletes local agent; User B blocked."""
-        user_a, headers_a = _create_user_headers(db_session, "aa")
-        _, headers_b = _create_user_headers(db_session, "ab")
-        local_scenario = _create_local_scenario(db_session, user_a.id, "Agent Scenario")
-        voice = AgentVoice(voice_name="Kore")
-        db_session.add(voice)
-        db_session.commit()
-        db_session.refresh(voice)
-
+        """Owner can update and delete their own local agent."""
+        user_a, headers_a = create_user_with_headers(db_session, "aa")
+        local_scenario = create_scenario(db_session, "Agent Scenario", owner_id=user_a.id)
+        voice = create_agent_voice(db_session, "Kore")
         local_agent = Agent(
-            id=f"ua-{uuid.uuid4().hex[:8]}",
+            id=unique_id("ua"),
             name="Sam",
             scenario_id=local_scenario.id,
             agent_personality_id=test_agent_personality.id,
@@ -322,17 +319,6 @@ class TestUserContentAgents:
         )
         db_session.add(local_agent)
         db_session.commit()
-
-        assert (
-            await async_client.put(
-                f"/api/v1/user-content/agents/{local_agent.id}",
-                headers=headers_b,
-                json={"name": "Stolen"},
-            )
-        ).status_code in (403, 404)
-        assert (
-            await async_client.delete(f"/api/v1/user-content/agents/{local_agent.id}", headers=headers_b)
-        ).status_code in (403, 404)
 
         upd_agent = await async_client.put(
             f"/api/v1/user-content/agents/{local_agent.id}",
@@ -346,6 +332,39 @@ class TestUserContentAgents:
             await async_client.delete(f"/api/v1/user-content/agents/{local_agent.id}", headers=headers_a)
         ).status_code == 200
 
+    async def test_cross_tenant_agent_mutation_blocked(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+        test_agent_personality: AgentPersonality,
+    ):
+        """Another user cannot update or delete a user's private agent."""
+        user_a, _ = create_user_with_headers(db_session, "aa-iso")
+        _, headers_b = create_user_with_headers(db_session, "ab-iso")
+        local_scenario = create_scenario(db_session, "Agent Iso Scenario", owner_id=user_a.id)
+        local_agent = Agent(
+            id=unique_id("ua-iso"),
+            name="Sam",
+            scenario_id=local_scenario.id,
+            agent_personality_id=test_agent_personality.id,
+            owner_id=user_a.id,
+        )
+        db_session.add(local_agent)
+        db_session.commit()
+
+        upd = await async_client.put(
+            f"/api/v1/user-content/agents/{local_agent.id}",
+            headers=headers_b,
+            json={"name": "Stolen"},
+        )
+        assert upd.status_code == 403
+
+        delete = await async_client.delete(
+            f"/api/v1/user-content/agents/{local_agent.id}",
+            headers=headers_b,
+        )
+        assert delete.status_code == 403
+
     @pytest.mark.xfail(
         strict=True,
         reason="Pre-existing bug at user_content.py:912: DetachedInstanceError accessing new_agent.voice; fix in PR 4a",
@@ -357,8 +376,8 @@ class TestUserContentAgents:
         test_agent: Agent,
     ):
         """POST /user-content/agents/{id}/copy should return 200."""
-        user_a, headers_a = _create_user_headers(db_session, "aacopy")
-        local_scenario = _create_local_scenario(db_session, user_a.id, "Copy Agent Scenario")
+        user_a, headers_a = create_user_with_headers(db_session, "aacopy")
+        local_scenario = create_scenario(db_session, "Copy Agent Scenario", owner_id=user_a.id)
         copy_agent = await async_client.post(
             f"/api/v1/user-content/agents/{test_agent.id}/copy",
             headers=headers_a,
@@ -372,7 +391,7 @@ class TestUserContentAgents:
     )
     async def test_list_my_agents_succeeds(self, async_client: AsyncClient, db_session: Session):
         """GET /user-content/agents should return 200."""
-        _, headers_a = _create_user_headers(db_session, "aalist")
+        _, headers_a = create_user_with_headers(db_session, "aalist")
         resp = await async_client.get("/api/v1/user-content/agents", headers=headers_a)
         assert resp.status_code == 200
 
@@ -387,16 +406,15 @@ class TestUserContentAgents:
         test_agent_personality: AgentPersonality,
     ):
         """POST /user-content/agents with voice should return 200."""
-        user_a, headers_a = _create_user_headers(db_session, "ac")
-        local_scenario = _create_local_scenario(db_session, user_a.id, "Create Agent Scenario")
-        db_session.add(AgentVoice(voice_name="Aoede"))
-        db_session.commit()
+        user_a, headers_a = create_user_with_headers(db_session, "ac")
+        local_scenario = create_scenario(db_session, "Create Agent Scenario", owner_id=user_a.id)
+        create_agent_voice(db_session, "Aoede")
 
         resp = await async_client.post(
             "/api/v1/user-content/agents",
             headers=headers_a,
             json={
-                "id": f"uac-{uuid.uuid4().hex[:8]}",
+                "id": unique_id("uac"),
                 "name": "Maya",
                 "scenario_id": local_scenario.id,
                 "agent_personality_id": test_agent_personality.id,
@@ -412,30 +430,14 @@ class TestUserContentAgents:
 class TestUserContentFeedback:
     """Test user-local feedback CRUD, copy, and cross-tenant isolation."""
 
-    async def test_feedback_create_update_copy_delete_and_isolation(
+    async def test_create_update_delete_own_feedback(
         self,
         async_client: AsyncClient,
         db_session: Session,
-        test_scenario: Scenario,
     ):
-        """User A manages own feedback and copies global; User B blocked."""
-        user_a, headers_a = _create_user_headers(db_session, "fa")
-        _, headers_b = _create_user_headers(db_session, "fb")
-        local_scenario = _create_local_scenario(db_session, user_a.id, "Feedback Scenario")
-
-        global_feedback = Feedback(
-            feedback_type=FeedbackType.INLINE,
-            scenario_id=test_scenario.id,
-            objective="Global obj",
-            instructions="Global inst",
-            constraints="Global cons",
-            context="Global ctx",
-            output_format="text",
-            owner_id=None,
-        )
-        db_session.add(global_feedback)
-        db_session.commit()
-        db_session.refresh(global_feedback)
+        """Owner can create, update, and delete their own local feedback."""
+        user_a, headers_a = create_user_with_headers(db_session, "fa")
+        local_scenario = create_scenario(db_session, "Feedback Scenario", owner_id=user_a.id)
 
         create_fb = await async_client.post(
             "/api/v1/user-content/feedback",
@@ -457,17 +459,6 @@ class TestUserContentFeedback:
         assert stored is not None
         assert stored.owner_id == user_a.id
 
-        assert (
-            await async_client.put(
-                f"/api/v1/user-content/feedback/{fb_id}",
-                headers=headers_b,
-                json={"objective": "Tamper"},
-            )
-        ).status_code in (403, 404)
-        assert (
-            await async_client.delete(f"/api/v1/user-content/feedback/{fb_id}", headers=headers_b)
-        ).status_code in (403, 404)
-
         upd_fb = await async_client.put(
             f"/api/v1/user-content/feedback/{fb_id}",
             headers=headers_a,
@@ -476,15 +467,49 @@ class TestUserContentFeedback:
         assert upd_fb.status_code == 200
         assert upd_fb.json()["objective"] == "Updated obj"
 
+        assert (
+            await async_client.delete(f"/api/v1/user-content/feedback/{fb_id}", headers=headers_a)
+        ).status_code == 200
+
+    async def test_copy_global_feedback(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+        test_scenario: Scenario,
+    ):
+        """Authenticated user can copy a global feedback configuration."""
+        _, headers_a = create_user_with_headers(db_session, "fa-copy")
+        global_feedback = create_feedback(db_session, test_scenario.id, owner_id=None)
+
         copy_fb = await async_client.post(
             f"/api/v1/user-content/feedback/{global_feedback.id}/copy",
             headers=headers_a,
         )
         assert copy_fb.status_code == 200
 
-        assert (
-            await async_client.delete(f"/api/v1/user-content/feedback/{fb_id}", headers=headers_a)
-        ).status_code == 200
+    async def test_cross_tenant_feedback_mutation_blocked(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+    ):
+        """Another user cannot update or delete a user's private feedback."""
+        user_a, _ = create_user_with_headers(db_session, "fa-iso")
+        _, headers_b = create_user_with_headers(db_session, "fb-iso")
+        local_scenario = create_scenario(db_session, "Feedback Iso Scenario", owner_id=user_a.id)
+        local_feedback = create_feedback(db_session, local_scenario.id, owner_id=user_a.id)
+
+        upd = await async_client.put(
+            f"/api/v1/user-content/feedback/{local_feedback.id}",
+            headers=headers_b,
+            json={"objective": "Tamper"},
+        )
+        assert upd.status_code == 403
+
+        delete = await async_client.delete(
+            f"/api/v1/user-content/feedback/{local_feedback.id}",
+            headers=headers_b,
+        )
+        assert delete.status_code == 403
 
     @pytest.mark.xfail(
         strict=True,
@@ -492,6 +517,6 @@ class TestUserContentFeedback:
     )
     async def test_list_my_feedback_succeeds(self, async_client: AsyncClient, db_session: Session):
         """GET /user-content/feedback should return 200."""
-        _, headers_a = _create_user_headers(db_session, "falist")
+        _, headers_a = create_user_with_headers(db_session, "falist")
         resp = await async_client.get("/api/v1/user-content/feedback", headers=headers_a)
         assert resp.status_code == 200

@@ -10,12 +10,7 @@ from sqlmodel import Session
 from app.models.session import Session as ChatSession
 from app.models.user import User
 from app.utils.auth import create_access_token
-
-
-def unique_email(prefix: str = "test") -> str:
-    """Generate a unique email address for testing."""
-    unique_id = str(uuid.uuid4()).replace("-", "")[:8]
-    return f"{prefix}-{unique_id}@example.com"
+from tests.integration.test_api.helpers import unique_email
 
 
 @pytest.mark.integration
@@ -246,7 +241,7 @@ class TestSessions:
             "/api/v1/auth/sessions",
             headers={"Authorization": f"Bearer {missing_sess_tok.access_token}"},
         )
-        assert missing_sess.status_code in (401, 404)
+        assert missing_sess.status_code == 401
 
     @pytest.mark.xfail(
         strict=True,

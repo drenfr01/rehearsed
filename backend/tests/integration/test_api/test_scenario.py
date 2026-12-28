@@ -9,39 +9,7 @@ from sqlmodel import Session
 from app.models.agent import Agent, AgentPersonality, AgentVoice
 from app.models.scenario import Scenario
 from app.models.user import User
-from app.utils.auth import create_access_token
-
-
-def _create_user_with_token(db_session: Session, prefix: str = "scenuser") -> tuple[User, dict[str, str]]:
-    """Persist an approved user and return (user, user-token auth headers)."""
-    user = User(
-        email=f"{prefix}-{uuid.uuid4().hex[:8]}@example.com",
-        hashed_password=User.hash_password("ValidPassword123!"),
-        is_approved=True,
-        is_admin=False,
-    )
-    db_session.add(user)
-    db_session.commit()
-    db_session.refresh(user)
-    token = create_access_token(str(user.id), token_type="user")
-    return user, {"Authorization": f"Bearer {token.access_token}"}
-
-
-def _create_scenario(db_session: Session, name: str, owner_id: int | None = None) -> Scenario:
-    """Persist a global or user-local scenario."""
-    scenario = Scenario(
-        name=name,
-        description=f"Description for {name}",
-        overview=f"Overview for {name}",
-        system_instructions=f"Instructions for {name}",
-        initial_prompt="Hello class!",
-        teaching_objectives="Teach fractions",
-        owner_id=owner_id,
-    )
-    db_session.add(scenario)
-    db_session.commit()
-    db_session.refresh(scenario)
-    return scenario
+from tests.integration.test_api.helpers import create_scenario, create_user_with_headers
 
 
 @pytest.mark.integration
@@ -60,8 +28,8 @@ class TestGetAllScenarios:
         test_user: User,
     ):
         """Unauthenticated callers see global scenarios without other users' private scenarios."""
-        global_s = _create_scenario(db_session, "Global Math", owner_id=None)
-        private_s = _create_scenario(db_session, "Private Math", owner_id=test_user.id)
+        global_s = create_scenario(db_session, "Global Math", owner_id=None)
+        private_s = create_scenario(db_session, "Private Math", owner_id=test_user.id)
 
         response = await async_client.get("/api/v1/scenario/get-all")
 
@@ -78,10 +46,10 @@ class TestGetAllScenarios:
         test_user: User,
     ):
         """Authenticated session token receives global + own scenarios, excluding other users'."""
-        other_user, _ = _create_user_with_token(db_session, "other")
-        global_s = _create_scenario(db_session, "Global Scenario", owner_id=None)
-        own_s = _create_scenario(db_session, "Own Scenario", owner_id=test_user.id)
-        other_s = _create_scenario(db_session, "Other Scenario", owner_id=other_user.id)
+        other_user, _ = create_user_with_headers(db_session, "other")
+        global_s = create_scenario(db_session, "Global Scenario", owner_id=None)
+        own_s = create_scenario(db_session, "Own Scenario", owner_id=test_user.id)
+        other_s = create_scenario(db_session, "Other Scenario", owner_id=other_user.id)
 
         response = await async_client.get("/api/v1/scenario/get-all", headers=authenticated_headers)
 
@@ -97,8 +65,8 @@ class TestGetAllScenarios:
         db_session: Session,
     ):
         """User token works identically to session token on get-all."""
-        user, headers = _create_user_with_token(db_session, "utok")
-        own_s = _create_scenario(db_session, "User Token Scenario", owner_id=user.id)
+        user, headers = create_user_with_headers(db_session, "utok")
+        own_s = create_scenario(db_session, "User Token Scenario", owner_id=user.id)
 
         response = await async_client.get("/api/v1/scenario/get-all", headers=headers)
 
@@ -112,7 +80,7 @@ class TestGetAllScenarios:
         db_session: Session,
     ):
         """Baseline: unauthenticated get-all returns 200 including global scenarios."""
-        global_s = _create_scenario(db_session, "Baseline Global", owner_id=None)
+        global_s = create_scenario(db_session, "Baseline Global", owner_id=None)
 
         response = await async_client.get("/api/v1/scenario/get-all")
 
@@ -130,8 +98,8 @@ class TestGetAllScenarios:
         test_user: User,
     ):
         """Malformed/invalid bearer tokens fall back to unauthenticated global view."""
-        global_s = _create_scenario(db_session, "Global Fallback", owner_id=None)
-        private_s = _create_scenario(db_session, "Private Hidden", owner_id=test_user.id)
+        global_s = create_scenario(db_session, "Global Fallback", owner_id=None)
+        private_s = create_scenario(db_session, "Private Hidden", owner_id=test_user.id)
 
         response = await async_client.get(
             "/api/v1/scenario/get-all",
@@ -225,9 +193,9 @@ class TestGetScenarioAgents:
         test_agent_personality: AgentPersonality,
     ):
         """Owner can read local scenario agents; other users and unauthenticated get 403."""
-        owner, owner_headers = _create_user_with_token(db_session, "owner")
-        _, other_headers = _create_user_with_token(db_session, "stranger")
-        local_s = _create_scenario(db_session, "Owner Local", owner_id=owner.id)
+        owner, owner_headers = create_user_with_headers(db_session, "owner")
+        _, other_headers = create_user_with_headers(db_session, "stranger")
+        local_s = create_scenario(db_session, "Owner Local", owner_id=owner.id)
         agent = Agent(
             id=f"local-agent-{uuid.uuid4().hex[:8]}",
             name="Leo",

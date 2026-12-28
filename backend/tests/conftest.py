@@ -109,12 +109,17 @@ def test_engine():
 
 @pytest.fixture(autouse=True)
 def isolate_database(test_engine) -> Generator[None]:
-    """Bind database_service to test_engine and truncate all tables after each test."""
+    """Bind database_service to test_engine, truncate tables, and clear in-memory caches after each test."""
     from app.services.database import database_service
+    from app.services.feedback_cache import feedback_cache
+    from app.services.tts_audio_cache import tts_audio_cache
 
     database_service.engine = test_engine
     yield
     _truncate_all_tables(test_engine)
+    database_service.scenarios.current_scenario = None
+    feedback_cache._entries.clear()
+    tts_audio_cache._entries.clear()
 
 
 @pytest.fixture

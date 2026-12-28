@@ -397,8 +397,10 @@ class TestChatbotErrorPaths:
     ):
         """Student response with audio_id and voice schedules background TTS prewarm."""
         from app.models.agent import AgentVoice
+        from app.schemas.chat import ChatResponse, Message
         from app.schemas.graph import StudentResponse
         from app.services.database import database_service
+        from app.services.tts_audio_cache import tts_audio_cache
 
         database_service.scenarios.set_scenario(test_scenario.id)
         test_agent.voice = AgentVoice(voice_name="Aoede")
@@ -423,6 +425,11 @@ class TestChatbotErrorPaths:
             json={"messages": [{"role": "user", "content": "What do you think?"}]},
         )
         assert response.status_code == 200
+        mock_text_to_speech_service.synthesize_async.assert_awaited_once()
+        entry = tts_audio_cache.get("audio-prewarm-1")
+        assert entry is not None
+        assert entry.status == "ready"
+        assert entry.audio_bytes == b"fake audio bytes"
 
     async def test_get_messages_when_no_current_scenario_returns_400(
         self,
@@ -461,6 +468,7 @@ class TestChatbotErrorPaths:
         mock_text_to_speech_service,
     ):
         """Exception inside stream generator emits done=True SSE event with error message."""
+
         async def failing_stream(*args, **kwargs):
             raise RuntimeError("stream boom")
             yield ""  # pragma: no cover

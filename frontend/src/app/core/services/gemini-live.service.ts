@@ -1,4 +1,6 @@
+import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { SummaryFeedbackResponse } from '../models/chat-graph.model';
 import { PcmAudioPlayerService } from './pcm-audio-player.service';
@@ -9,20 +11,30 @@ export interface TranscriptEntry {
   timestamp: Date;
 }
 
-type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
+export type LiveConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 type GeminiLiveServerMessage =
-  | { type: 'setup_complete'; initial_prompt?: string }
+  | { type: 'setup_complete'; run_id?: string; initial_prompt?: string }
   | { type: 'audio'; data: string }
   | { type: 'transcript_user'; text: string }
   | { type: 'transcript_agent'; text: string }
+  | { type: 'interrupted' }
   | { type: 'turn_complete' }
-  | { type: 'error'; message: string };
+  | { type: 'resumption_update'; resumable: boolean }
+  | { type: 'go_away'; time_left: string }
+  | { type: 'session_ended'; reason: string }
+  | { type: 'error'; message: string; code?: string };
+
+interface SessionSummaryFeedbackApiResponse {
+  run_id: string;
+  summary_feedback: SummaryFeedbackResponse | string;
+}
 
 @Injectable({
   providedIn: 'root',
 })
 export class GeminiLiveService {
+  private readonly http = inject(HttpClient);
   private readonly pcmPlayer = inject(PcmAudioPlayerService);
   private ws: WebSocket | null = null;
   private audioContext: AudioContext | null = null;
@@ -33,65 +45,112 @@ export class GeminiLiveService {
   private readonly SAMPLE_RATE_INPUT = 16000;
   private readonly SAMPLE_RATE_OUTPUT = 24000;
   private readonly NATIVE_SAMPLE_RATE = 48000;
+  private readonly UPLINK_CHUNK_MS = 30;
 
-  readonly connectionState = signal<ConnectionState>('disconnected');
-  readonly transcript = signal<TranscriptEntry[]>([]);
-  readonly isRecording = signal(false);
-  readonly error = signal<string>('');
+  private readonly _connectionState = signal<LiveConnectionState>('disconnected');
+  private readonly _transcript = signal<TranscriptEntry[]>([]);
+  private readonly _isRecording = signal(false);
+  private readonly _error = signal<string>('');
+  private readonly _runId = signal<string | null>(null);
+
+  readonly connectionState = this._connectionState.asReadonly();
+  readonly transcript = this._transcript.asReadonly();
+  readonly isRecording = this._isRecording.asReadonly();
+  readonly error = this._error.asReadonly();
+  readonly runId = this._runId.asReadonly();
 
   private currentUserUtterance = '';
   private currentAgentUtterance = '';
 
-  async connect(scenarioId: number, agentId: string): Promise<void> {
-    this.connectionState.set('connecting');
-    this.error.set('');
-    this.transcript.set([]);
+  async connect(scenarioId: number, agentId: string, runId?: string): Promise<void> {
+    this._connectionState.set('connecting');
+    this._error.set('');
+    this._transcript.set([]);
+    this._runId.set(runId ?? null);
 
     const token = localStorage.getItem('token');
     if (!token) {
-      this.error.set('Not authenticated');
-      this.connectionState.set('error');
+      this._error.set('Not authenticated');
+      this._connectionState.set('error');
       return;
     }
 
+    this.pcmPlayer.unlock(this.SAMPLE_RATE_OUTPUT);
+
     const wsBase = environment.baseUrl.replace(/^http/, 'ws');
-    const wsUrl = `${wsBase}/api/v1/gemini-live/ws?token=${encodeURIComponent(token)}`;
+    const wsUrl = `${wsBase}/api/v1/gemini-live/ws`;
 
     return new Promise<void>((resolve, reject) => {
-      this.ws = new WebSocket(wsUrl);
+      const socket = new WebSocket(wsUrl);
+      socket.binaryType = 'arraybuffer';
+      this.ws = socket;
 
-      this.ws.onopen = () => {
-        this.ws!.send(
+      socket.onopen = () => {
+        socket.send(
           JSON.stringify({
             type: 'setup',
+            token,
             scenario_id: scenarioId,
             agent_id: agentId,
+            ...(runId ? { run_id: runId } : {}),
           }),
         );
       };
 
-      this.ws.onmessage = (event) => {
-        const msg = JSON.parse(event.data);
-        this.handleServerMessage(msg, resolve);
+      socket.onmessage = (event: MessageEvent) => {
+        this.handleIncomingFrame(event.data, resolve);
       };
 
-      this.ws.onerror = () => {
-        this.error.set('WebSocket connection failed');
-        this.connectionState.set('error');
+      socket.onerror = () => {
+        this._error.set('WebSocket connection failed');
+        this._connectionState.set('error');
         reject(new Error('WebSocket connection failed'));
       };
 
-      this.ws.onclose = () => {
+      socket.onclose = () => {
         this.stopRecording();
-        this.connectionState.set('disconnected');
+        this.pcmPlayer.stop();
+        if (this._connectionState() !== 'error') {
+          this._connectionState.set('disconnected');
+        }
       };
     });
   }
 
-  private handleServerMessage(msg: GeminiLiveServerMessage, setupResolve?: (value: void) => void) {
+  private handleIncomingFrame(data: unknown, setupResolve?: (value: void) => void): void {
+    if (data instanceof ArrayBuffer) {
+      this.pcmPlayer.enqueuePcmBytes(new Uint8Array(data), this.SAMPLE_RATE_OUTPUT);
+      return;
+    }
+    if (typeof Blob !== 'undefined' && data instanceof Blob) {
+      void data
+        .arrayBuffer()
+        .then((buf) =>
+          this.pcmPlayer.enqueuePcmBytes(new Uint8Array(buf), this.SAMPLE_RATE_OUTPUT),
+        );
+      return;
+    }
+    if (typeof data !== 'string') {
+      return;
+    }
+    try {
+      const msg = JSON.parse(data) as GeminiLiveServerMessage;
+      this.handleServerMessage(msg, setupResolve);
+    } catch {
+      this._error.set('Received malformed message from live server');
+    }
+  }
+
+  private handleServerMessage(
+    msg: GeminiLiveServerMessage,
+    setupResolve?: (value: void) => void,
+  ): void {
     switch (msg.type) {
       case 'setup_complete':
-        this.connectionState.set('connected');
+        if (msg.run_id) {
+          this._runId.set(msg.run_id);
+        }
+        this._connectionState.set('connected');
         if (msg.initial_prompt) {
           this.appendTranscript('user', msg.initial_prompt);
         }
@@ -99,7 +158,12 @@ export class GeminiLiveService {
         break;
 
       case 'audio':
-        this.enqueueAudioPlayback(msg.data);
+        this.pcmPlayer.enqueueBase64Pcm(msg.data, this.SAMPLE_RATE_OUTPUT);
+        break;
+
+      case 'interrupted':
+        this.pcmPlayer.stop();
+        this.currentAgentUtterance = '';
         break;
 
       case 'transcript_user':
@@ -118,44 +182,59 @@ export class GeminiLiveService {
         this.currentUserUtterance = '';
         break;
 
+      case 'session_ended':
+        this.stopRecording();
+        this.pcmPlayer.stop();
+        this._error.set(
+          msg.reason === 'idle_timeout'
+            ? 'Session ended due to inactivity'
+            : 'Session reached maximum duration',
+        );
+        this._connectionState.set('disconnected');
+        break;
+
+      case 'resumption_update':
+      case 'go_away':
+        break;
+
       case 'error':
-        this.error.set(msg.message);
+        this._error.set(msg.message);
         break;
     }
   }
 
-  private flushUserUtterance() {
+  private flushUserUtterance(): void {
     const text = this.currentUserUtterance.trim();
     if (!text) return;
 
-    const entries = this.transcript();
+    const entries = this._transcript();
     const last = entries[entries.length - 1];
     if (last && last.role === 'user') {
-      this.transcript.set([...entries.slice(0, -1), { ...last, text }]);
+      this._transcript.set([...entries.slice(0, -1), { ...last, text }]);
     } else {
       this.appendTranscript('user', text);
     }
   }
 
-  private flushAgentUtterance() {
+  private flushAgentUtterance(): void {
     const text = this.currentAgentUtterance.trim();
     if (!text) return;
 
-    const entries = this.transcript();
+    const entries = this._transcript();
     const last = entries[entries.length - 1];
     if (last && last.role === 'agent') {
-      this.transcript.set([...entries.slice(0, -1), { ...last, text }]);
+      this._transcript.set([...entries.slice(0, -1), { ...last, text }]);
     } else {
       this.appendTranscript('agent', text);
     }
   }
 
-  private appendTranscript(role: 'user' | 'agent', text: string) {
-    this.transcript.set([...this.transcript(), { role, text, timestamp: new Date() }]);
+  private appendTranscript(role: 'user' | 'agent', text: string): void {
+    this._transcript.set([...this._transcript(), { role, text, timestamp: new Date() }]);
   }
 
   async startRecording(): Promise<void> {
-    if (this.isRecording()) return;
+    if (this._isRecording()) return;
 
     try {
       this.mediaStream = await navigator.mediaDevices.getUserMedia({
@@ -168,26 +247,21 @@ export class GeminiLiveService {
 
       this.audioContext = new AudioContext({ sampleRate: this.NATIVE_SAMPLE_RATE });
       const nativeSampleRate = this.audioContext.sampleRate;
-      console.log(
-        `[GeminiLive] AudioContext sample rate: ${nativeSampleRate}, target: ${this.SAMPLE_RATE_INPUT}`,
-      );
 
       this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
-
       await this.audioContext.audioWorklet.addModule('/worklets/pcm-processor.js');
 
       this.audioWorkletNode = new AudioWorkletNode(this.audioContext, 'pcm-processor', {
         processorOptions: {
           nativeSampleRate,
           targetSampleRate: this.SAMPLE_RATE_INPUT,
+          chunkMs: this.UPLINK_CHUNK_MS,
         },
       });
-      this.audioWorkletNode.port.onmessage = (event: MessageEvent) => {
+      this.audioWorkletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
         if (this.ws?.readyState === WebSocket.OPEN) {
-          const pcmData: Float32Array = event.data;
-          const int16 = this.float32ToInt16(pcmData);
-          const b64 = this.arrayBufferToBase64(int16.buffer as ArrayBuffer);
-          this.ws.send(JSON.stringify({ type: 'audio', data: b64 }));
+          const int16 = this.float32ToInt16(event.data);
+          this.ws.send(int16.buffer as ArrayBuffer);
         }
       };
 
@@ -195,14 +269,14 @@ export class GeminiLiveService {
       this.audioWorkletNode.connect(this.audioContext.destination);
 
       this.currentUserUtterance = '';
-      this.isRecording.set(true);
+      this._isRecording.set(true);
     } catch (err) {
-      this.error.set('Microphone access denied');
+      this._error.set('Microphone access denied');
       throw err;
     }
   }
 
-  stopRecording() {
+  stopRecording(): void {
     if (this.audioWorkletNode) {
       this.audioWorkletNode.disconnect();
       this.audioWorkletNode = null;
@@ -212,24 +286,24 @@ export class GeminiLiveService {
       this.sourceNode = null;
     }
     if (this.audioContext) {
-      this.audioContext.close();
+      void this.audioContext.close();
       this.audioContext = null;
     }
     if (this.mediaStream) {
       this.mediaStream.getTracks().forEach((t) => t.stop());
       this.mediaStream = null;
     }
-    this.isRecording.set(false);
+    this._isRecording.set(false);
   }
 
-  sendText(content: string) {
+  sendText(content: string): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'text', content }));
       this.appendTranscript('user', content);
     }
   }
 
-  disconnect() {
+  disconnect(): void {
     this.stopRecording();
     if (this.ws) {
       try {
@@ -241,37 +315,21 @@ export class GeminiLiveService {
       this.ws = null;
     }
     this.pcmPlayer.dispose();
-    this.connectionState.set('disconnected');
+    this._connectionState.set('disconnected');
   }
 
-  async generateSummaryFeedback(scenarioId: number): Promise<SummaryFeedbackResponse | string> {
-    const token = localStorage.getItem('token');
-    const transcriptMessages = this.transcript()
-      .filter((e) => e.text.trim())
-      .map((e) => ({ role: e.role, text: e.text }));
-
-    const res = await fetch(`${environment.baseUrl}/api/v1/gemini-live/summary-feedback`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({
-        scenario_id: scenarioId,
-        transcript: transcriptMessages,
-      }),
-    });
-
-    if (!res.ok) {
-      throw new Error(`Feedback request failed: ${res.status}`);
+  async generateSummaryFeedback(): Promise<SummaryFeedbackResponse | string> {
+    const runId = this._runId();
+    if (!runId) {
+      throw new Error('No active live simulation run');
     }
-
-    const data = await res.json();
-    return data.summary_feedback;
-  }
-
-  private enqueueAudioPlayback(base64Pcm: string) {
-    this.pcmPlayer.enqueueBase64Pcm(base64Pcm, this.SAMPLE_RATE_OUTPUT);
+    const response = await firstValueFrom(
+      this.http.post<SessionSummaryFeedbackApiResponse>(
+        `${environment.baseUrl}/api/v1/sessions/${encodeURIComponent(runId)}/summary-feedback`,
+        {},
+      ),
+    );
+    return response.summary_feedback;
   }
 
   private float32ToInt16(float32: Float32Array): Int16Array {
@@ -281,14 +339,5 @@ export class GeminiLiveService {
       int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
     }
     return int16;
-  }
-
-  private arrayBufferToBase64(buffer: ArrayBuffer): string {
-    const bytes = new Uint8Array(buffer);
-    let binary = '';
-    for (let i = 0; i < bytes.length; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    return btoa(binary);
   }
 }

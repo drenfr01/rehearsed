@@ -6,8 +6,9 @@ class PcmProcessor extends AudioWorkletProcessor {
     this.targetRate = opts.targetSampleRate || 16000;
     this.ratio = this.nativeRate / this.targetRate;
 
-    // Buffer to accumulate resampled output (~100ms chunks at target rate)
-    this.bufferSize = Math.floor(this.targetRate * 0.1);
+    // Buffer to accumulate resampled output (default 30ms chunks at target rate)
+    const chunkMs = Number(opts.chunkMs) > 0 ? Number(opts.chunkMs) : 30;
+    this.bufferSize = Math.max(1, Math.floor((this.targetRate * chunkMs) / 1000));
     this.buffer = new Float32Array(this.bufferSize);
     this.bufferOffset = 0;
 

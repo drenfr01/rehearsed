@@ -6,6 +6,7 @@ from app.services.database.agent import AgentRepository
 from app.services.database.agent_llm_config import AgentLlmConfigRepository
 from app.services.database.avatar import AvatarRepository
 from app.services.database.feedback import FeedbackRepository
+from app.services.database.live_connection import LiveConnectionRepository
 from app.services.database.llm_model import LlmModelRepository
 from app.services.database.scenario import ScenarioRepository
 from app.services.database.session import SessionRepository
@@ -22,6 +23,7 @@ class UnitOfWork:
         self.users = UserRepository(session)
         self.sessions = SessionRepository(session)
         self.simulation_sessions = SimulationSessionRepository(session)
+        self.live_connections = LiveConnectionRepository(session)
         self.scenarios = ScenarioRepository(session)
         self.agents = AgentRepository(session)
         self.avatars = AvatarRepository(session)

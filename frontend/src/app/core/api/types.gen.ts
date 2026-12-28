@@ -1596,34 +1596,6 @@ export type SimulationSessionResponse = {
 };
 
 /**
- * SummaryFeedbackApiResponse
- *
- * Response model for summary feedback endpoint.
- */
-export type SummaryFeedbackApiResponse = {
-    /**
-     * Summary Feedback
-     */
-    summary_feedback: SummaryFeedbackResponse | string;
-};
-
-/**
- * SummaryFeedbackRequest
- *
- * Request model for summary feedback endpoint.
- */
-export type SummaryFeedbackRequest = {
-    /**
-     * Scenario Id
-     */
-    scenario_id: number;
-    /**
-     * Transcript
-     */
-    transcript: Array<TranscriptMessage>;
-};
-
-/**
  * SummaryFeedbackResponse
  *
  * Structured coaching summary returned at the end of a practice session.
@@ -1747,24 +1719,6 @@ export type TokenResponse = {
      * The type of token
      */
     token_type?: string;
-};
-
-/**
- * TranscriptMessage
- *
- * Message model for Gemini Live conversation transcript.
- */
-export type TranscriptMessage = {
-    /**
-     * Role
-     *
-     * 'user' or 'agent'
-     */
-    role: string;
-    /**
-     * Text
-     */
-    text: string;
 };
 
 /**
@@ -2812,31 +2766,6 @@ export type AvatarsGetAvatarsResponses = {
 };
 
 export type AvatarsGetAvatarsResponse = AvatarsGetAvatarsResponses[keyof AvatarsGetAvatarsResponses];
-
-export type GeminiLiveGetSummaryFeedbackData = {
-    body: SummaryFeedbackRequest;
-    path?: never;
-    query?: never;
-    url: '/api/v1/gemini-live/summary-feedback';
-};
-
-export type GeminiLiveGetSummaryFeedbackErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type GeminiLiveGetSummaryFeedbackError = GeminiLiveGetSummaryFeedbackErrors[keyof GeminiLiveGetSummaryFeedbackErrors];
-
-export type GeminiLiveGetSummaryFeedbackResponses = {
-    /**
-     * Successful Response
-     */
-    200: SummaryFeedbackApiResponse;
-};
-
-export type GeminiLiveGetSummaryFeedbackResponse = GeminiLiveGetSummaryFeedbackResponses[keyof GeminiLiveGetSummaryFeedbackResponses];
 
 export type V1HealthCheckData = {
     body?: never;

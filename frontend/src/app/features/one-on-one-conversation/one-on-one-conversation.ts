@@ -148,14 +148,14 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   async endConversation() {
     this.geminiLive.disconnect();
 
-    if (!this.scenarioId || this.transcript().length === 0) {
+    if (!this.geminiLive.runId() || this.transcript().length === 0) {
       this.router.navigate(['/app/one-on-one-setup']);
       return;
     }
 
     this.isGeneratingFeedback.set(true);
     try {
-      const feedback = await this.geminiLive.generateSummaryFeedback(this.scenarioId);
+      const feedback = await this.geminiLive.generateSummaryFeedback();
       this.isGeneratingFeedback.set(false);
       this.openFeedbackDialog(feedback);
     } catch {

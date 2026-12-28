@@ -6,10 +6,19 @@ from app.core.adk.inline_feedback import (
     InlineFeedbackRequest,
     generate_and_persist_inline_feedback,
 )
-from app.core.adk.models import ConfiguredGemini, build_thinking_config, build_vertex_client
+from app.core.adk.live_orchestrator import (
+    ADKLiveOrchestrator,
+    LiveOutboundFrame,
+    LiveSessionSpec,
+    build_live_run_config,
+    translate_live_event,
+)
+from app.core.adk.models import ConfiguredGemini, build_live_client, build_thinking_config, build_vertex_client
 from app.core.adk.orchestrator import ADK_APP_NAME, ADKClassroomOrchestrator, ADKOrchestratorDeps
 from app.core.adk.prompts import (
+    OneOnOnePromptParams,
     build_inline_feedback_prompt,
+    build_one_on_one_system_prompt,
     build_student_system_instruction,
     strip_historical_images_callback,
 )
@@ -35,6 +44,7 @@ from app.core.adk.voice_ingress import (
 __all__ = [
     "ADK_APP_NAME",
     "ADKClassroomOrchestrator",
+    "ADKLiveOrchestrator",
     "ADKOrchestratorDeps",
     "AgentRuntimeConfig",
     "ClassroomTurnAgent",
@@ -43,6 +53,9 @@ __all__ = [
     "InlineFeedbackConfig",
     "InlineFeedbackPayload",
     "InlineFeedbackRequest",
+    "LiveOutboundFrame",
+    "LiveSessionSpec",
+    "OneOnOnePromptParams",
     "RoutingDecision",
     "ScenarioTurnSnapshot",
     "SessionSummaryRequest",
@@ -52,6 +65,9 @@ __all__ = [
     "VoiceIngressResult",
     "adk_trace_context",
     "build_inline_feedback_prompt",
+    "build_live_client",
+    "build_live_run_config",
+    "build_one_on_one_system_prompt",
     "build_router_prompt",
     "build_student_system_instruction",
     "build_thinking_config",
@@ -64,4 +80,5 @@ __all__ = [
     "setup_adk_telemetry",
     "strip_historical_images_callback",
     "transcribe_and_route_audio",
+    "translate_live_event",
 ]

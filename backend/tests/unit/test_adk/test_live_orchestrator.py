@@ -1,0 +1,252 @@
+"""Unit tests for ADK Live orchestration, ConfiguredGemini Live client, and RunConfig."""
+
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+from google import genai
+from google.adk.agents import LiveRequestQueue
+from google.adk.agents.run_config import StreamingMode
+from google.adk.events import Event
+from google.adk.models.base_llm import BaseLlm
+from google.adk.models.llm_request import LlmRequest
+from google.adk.models.llm_response import LlmResponse
+from google.adk.sessions import InMemorySessionService
+from google.genai import types
+
+from app.core.adk.live_orchestrator import (
+    ADKLiveOrchestrator,
+    LiveSessionSpec,
+    build_live_run_config,
+    translate_live_event,
+)
+from app.core.adk.models import ConfiguredGemini, build_live_client
+from app.core.adk.orchestrator import ADK_APP_NAME, _extract_event_messages
+from app.core.adk.prompts import OneOnOnePromptParams, build_one_on_one_system_prompt
+from app.core.config import GeminiLiveBackend, settings
+
+
+class _DummyLiveLlm(BaseLlm):
+    """Minimal ``BaseLlm`` stub satisfying ADK ``LlmAgent`` validation."""
+
+    model: str = "gemini-live-1"
+    client: object = None
+
+    async def generate_content_async(
+        self,
+        llm_request: LlmRequest,
+        stream: bool = False,
+    ) -> AsyncIterator[LlmResponse]:
+        del llm_request, stream
+        if False:
+            yield LlmResponse()
+
+
+def _sample_spec() -> LiveSessionSpec:
+    return LiveSessionSpec(
+        run_id="run-live-1",
+        user_id=7,
+        research_subject_id="subj_abc123",
+        scenario_id=1,
+        scenario_name="Fish Tank",
+        agent_id="agent-maya",
+        agent_name="Maya!",
+        system_prompt="You are Maya.",
+        voice_name="Aoede",
+        initial_prompt="Introduce yourself.",
+        resumption_handle="handle-prev",
+    )
+
+
+@pytest.mark.unit
+class TestBuildOneOnOneSystemPrompt:
+    """Verify 1-on-1 persona prompt rendering."""
+
+    def test_renders_all_sections(self) -> None:
+        prompt = build_one_on_one_system_prompt(
+            OneOnOnePromptParams(
+                scenario_name="Math Class",
+                scenario_overview="Fractions discussion",
+                scenario_instructions="Guide gently",
+                agent_name="Alex",
+                agent_personality="Curious",
+                agent_objective="Learn fractions",
+                agent_instructions="Ask questions",
+                agent_constraints="Stay in character",
+                agent_context="Grade 5",
+            )
+        )
+        assert "You are Alex" in prompt
+        assert "Math Class" in prompt
+        assert "## Scenario Instructions" in prompt
+        assert "## Conversation Guidelines" in prompt
+
+
+@pytest.mark.unit
+class TestLiveClientAndRunConfig:
+    """Verify mixed AI Studio vs Vertex AI client isolation and Live RunConfig tuning."""
+
+    def test_build_live_client_ai_studio_uses_api_key_and_optional_version(self) -> None:
+        with patch("app.core.adk.models.genai.Client") as mock_client_cls:
+            build_live_client(
+                backend=GeminiLiveBackend.AI_STUDIO,
+                api_key="paid-ai-studio-key",
+                api_version="v1alpha",
+            )
+            call_kwargs = mock_client_cls.call_args.kwargs
+            assert call_kwargs["api_key"] == "paid-ai-studio-key"
+            assert "vertexai" not in call_kwargs
+            assert call_kwargs["http_options"].api_version == "v1alpha"
+
+    def test_build_live_client_vertexai_uses_separate_live_location(self) -> None:
+        with (
+            patch.object(settings, "GOOGLE_CLOUD_PROJECT", "proj-1"),
+            patch.object(settings, "GOOGLE_CLOUD_LOCATION", "global"),
+            patch.object(settings, "GEMINI_LIVE_LOCATION", "us-central1"),
+            patch("app.core.adk.models.genai.Client") as mock_client_cls,
+        ):
+            build_live_client(backend=GeminiLiveBackend.VERTEXAI, api_version="")
+            call_kwargs = mock_client_cls.call_args.kwargs
+            assert call_kwargs["vertexai"] is True
+            assert call_kwargs["project"] == "proj-1"
+            assert call_kwargs["location"] == "us-central1"
+            assert call_kwargs["http_options"] is None
+
+    def test_configured_gemini_for_live_injects_client_and_model(self) -> None:
+        fake_client = MagicMock(spec=genai.Client)
+        model = ConfiguredGemini.for_live(model="gemini-live-1", client=fake_client)
+        assert model.model == "gemini-live-1"
+        assert model.client is fake_client
+
+    def test_build_live_run_config_respects_ai_studio_vs_vertexai_resumption(self) -> None:
+        ai_cfg = build_live_run_config("Aoede", is_vertexai=False, resumption_handle="h1")
+        assert ai_cfg.streaming_mode == StreamingMode.BIDI
+        assert ai_cfg.response_modalities == [types.Modality.AUDIO]
+        assert ai_cfg.speech_config is not None
+        assert ai_cfg.speech_config.language_code == settings.GEMINI_LIVE_LANGUAGE_CODE
+        assert ai_cfg.realtime_input_config is not None
+        vad = ai_cfg.realtime_input_config.automatic_activity_detection
+        assert vad is not None
+        assert vad.silence_duration_ms == settings.GEMINI_LIVE_VAD_SILENCE_MS
+        assert ai_cfg.context_window_compression is not None
+        assert ai_cfg.session_resumption is not None
+        assert ai_cfg.session_resumption.handle == "h1"
+        assert ai_cfg.session_resumption.transparent is None
+
+        vx_cfg = build_live_run_config("Aoede", is_vertexai=True, resumption_handle="h2")
+        assert vx_cfg.session_resumption is not None
+        assert vx_cfg.session_resumption.handle == "h2"
+        assert vx_cfg.session_resumption.transparent is True
+
+
+@pytest.mark.unit
+class TestTranslateLiveEvent:
+    """Verify ADK Live Event -> binary/JSON outbound frame translation."""
+
+    def test_translates_audio_transcriptions_interrupted_resumption_go_away_error(self) -> None:
+        event = Event(
+            author="maya",
+            content=types.Content(
+                role="model",
+                parts=[
+                    types.Part(inline_data=types.Blob(data=b"\x01\x02\x03\x04", mime_type="audio/pcm")),
+                    types.Part(text="duplicate text skipped"),
+                ],
+            ),
+            input_transcription=types.Transcription(text="Hello Maya"),
+            output_transcription=types.Transcription(text="Hi teacher!"),
+            interrupted=True,
+            turn_complete=True,
+            live_session_resumption_update=types.LiveServerSessionResumptionUpdate(
+                new_handle="handle-2",
+                resumable=True,
+            ),
+            go_away=types.LiveServerGoAway(time_left="30s"),
+            error_message="minor warning",
+        )
+        frames = translate_live_event(event)
+        assert frames[0].audio_bytes == b"\x01\x02\x03\x04"
+        payloads = [f.json_payload for f in frames if f.json_payload is not None]
+        assert payloads == [
+            {"type": "transcript_user", "text": "Hello Maya"},
+            {"type": "transcript_agent", "text": "Hi teacher!"},
+            {"type": "interrupted"},
+            {"type": "turn_complete"},
+            {"type": "resumption_update", "resumable": True},
+            {"type": "go_away", "time_left": "30s"},
+            {"type": "error", "message": "minor warning"},
+        ]
+        assert any(f.resumption_handle == "handle-2" for f in frames)
+
+    def test_extracts_non_thought_text_when_no_output_transcription(self) -> None:
+        event = Event(
+            author="maya",
+            content=types.Content(
+                role="model",
+                parts=[
+                    types.Part(text="thinking...", thought=True),
+                    types.Part(text="Spoken fallback"),
+                ],
+            ),
+        )
+        frames = translate_live_event(event)
+        assert len(frames) == 1
+        assert frames[0].json_payload == {"type": "transcript_agent", "text": "Spoken fallback"}
+
+    def test_extract_event_messages_skips_partial_and_reads_live_transcriptions(self) -> None:
+        partial_ev = Event(
+            author="maya",
+            partial=True,
+            input_transcription=types.Transcription(text="Hel"),
+        )
+        assert _extract_event_messages(partial_ev) == []
+
+        live_ev = Event(
+            author="maya",
+            input_transcription=types.Transcription(text="What is 12 / 4?", finished=True),
+            output_transcription=types.Transcription(text="3!", finished=True),
+        )
+        msgs = _extract_event_messages(live_ev)
+        assert msgs == [
+            {"author": "user", "text": "What is 12 / 4?", "metadata": {}},
+            {"author": "maya", "text": "3!", "metadata": {}},
+        ]
+
+
+@pytest.mark.unit
+class TestADKLiveOrchestrator:
+    """Verify ``ADKLiveOrchestrator`` session creation, tracing, and event streaming."""
+
+    async def test_open_live_stream_creates_session_and_yields_frames(self) -> None:
+        session_service = InMemorySessionService()
+        orchestrator = ADKLiveOrchestrator(
+            session_service=session_service,
+            model_factory=lambda: _DummyLiveLlm(client=SimpleNamespace(vertexai=False)),
+        )
+        spec = _sample_spec()
+        queue = LiveRequestQueue()
+
+        async def _fake_run_live(**_kwargs):
+            yield Event(
+                author="maya",
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(inline_data=types.Blob(data=b"\x00\x01", mime_type="audio/pcm"))],
+                ),
+            )
+            yield Event(author="maya", turn_complete=True)
+
+        with patch("app.core.adk.live_orchestrator.Runner.run_live", side_effect=_fake_run_live):
+            frames = [frame async for frame in orchestrator.open_live_stream(spec, queue)]
+
+        assert len(frames) == 2
+        assert frames[0].audio_bytes == b"\x00\x01"
+        assert frames[1].json_payload == {"type": "turn_complete"}
+
+        stored = await session_service.get_session(
+            app_name=ADK_APP_NAME,
+            user_id=str(spec.user_id),
+            session_id=spec.run_id,
+        )
+        assert stored is not None

@@ -74,6 +74,27 @@ def _event_text(event: Event) -> str:
     return "".join(part.text for part in event.content.parts if part.text)
 
 
+def _extract_event_messages(event: Event) -> list[dict[str, Any]]:
+    """Extract finalized text or Live voice transcription entries from an ADK event."""
+    if event.partial is True:
+        return []
+    metadata = dict(event.custom_metadata or {})
+    entries: list[dict[str, Any]] = []
+
+    input_tx = getattr(event, "input_transcription", None)
+    if input_tx and input_tx.text and getattr(input_tx, "finished", True) is not False:
+        entries.append({"author": "user", "text": input_tx.text, "metadata": metadata})
+
+    output_tx = getattr(event, "output_transcription", None)
+    if output_tx and output_tx.text and getattr(output_tx, "finished", True) is not False:
+        entries.append({"author": event.author, "text": output_tx.text, "metadata": metadata})
+    elif not entries:
+        text = _event_text(event)
+        if text:
+            entries.append({"author": event.author, "text": text, "metadata": metadata})
+    return entries
+
+
 def _build_user_content(request: TurnRequest) -> types.Content:
     """Construct the multimodal GenAI ``Content`` for a teacher turn."""
     parts: list[types.Part] = []
@@ -534,16 +555,7 @@ class ADKClassroomOrchestrator:
         messages: list[dict[str, Any]] = []
         if session is not None:
             for event in session.events:
-                text = _event_text(event)
-                if not text:
-                    continue
-                messages.append(
-                    {
-                        "author": event.author,
-                        "text": text,
-                        "metadata": dict(event.custom_metadata or {}),
-                    }
-                )
+                messages.extend(_extract_event_messages(event))
         async with self._db.unit_of_work() as uow:
             feedback_rows = await uow.simulation_sessions.list_inline_feedback(run_id)
         return {

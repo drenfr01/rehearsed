@@ -65,6 +65,10 @@ async def lifespan(app: FastAPI):
         app.state.adk_engine = None
     yield
     await background_task_registry.drain()
+    try:
+        langfuse.flush()
+    except (RuntimeError, OSError, ValueError) as exc:
+        logger.debug("langfuse_shutdown_flush_skipped", error=str(exc))
     active_adk_engine = getattr(app.state, "adk_engine", None)
     if active_adk_engine is not None:
         await active_adk_engine.dispose()

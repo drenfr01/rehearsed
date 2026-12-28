@@ -4,7 +4,7 @@ import base64
 import binascii
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
 from app.api.v1.auth import get_current_user_from_any_token
@@ -19,6 +19,7 @@ from app.api.v1.deps import (
 )
 from app.core.adk.summary_feedback import SessionSummaryRequest
 from app.core.config import compute_research_subject_id, settings
+from app.core.limiter import limiter
 from app.core.protocols import ClassroomOrchestrator, TextToSpeech
 from app.models.scenario import Scenario
 from app.models.simulation import OrchestratorBackend, SimulationSession
@@ -298,7 +299,9 @@ async def get_session_messages(
 
 
 @router.post("/{run_id}/summary-feedback", response_model=SessionSummaryFeedbackResponse)
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["summary_feedback"][0])
 async def create_session_summary_feedback(
+    request: Request,
     run_id: str,
     user: User = Depends(get_current_user_from_any_token),
     database_service: DatabaseService = Depends(get_database_service),
@@ -306,6 +309,7 @@ async def create_session_summary_feedback(
     summary_generator: SummaryFeedbackGenerator = Depends(get_summary_feedback_generator),
 ) -> SessionSummaryFeedbackResponse:
     """Generate unified summary feedback reading directly from server-side ADK events."""
+    del request
     assert user.id is not None  # noqa: S101
     async with database_service.unit_of_work() as uow:
         run = await _get_owned_run(uow, run_id, user.id)

@@ -192,13 +192,16 @@ test('1-on-1 Live smoke flow: setup, WS connect, text turn, and summary feedback
 }) => {
   await mockAuthAndScenarios(page);
 
-  await page.routeWebSocket('**/api/v1/gemini-live/ws**', (ws) => {
+  await page.routeWebSocket('**/api/v1/gemini-live/ws', (ws) => {
+    expect(ws.url()).not.toContain('token=');
     ws.onMessage((raw) => {
-      const msg = JSON.parse(String(raw)) as { type: string; content?: string };
+      const msg = JSON.parse(String(raw)) as { type: string; token?: string; content?: string };
       if (msg.type === 'setup') {
+        expect(msg.token).toBe('mock-session-token');
         ws.send(
           JSON.stringify({
             type: 'setup_complete',
+            run_id: 'mock-live-run-1',
             initial_prompt: 'How many fish go in each tank?',
           }),
         );
@@ -214,11 +217,12 @@ test('1-on-1 Live smoke flow: setup, WS connect, text turn, and summary feedback
     });
   });
 
-  await page.route('**/api/v1/gemini-live/summary-feedback', async (route) => {
+  await page.route('**/api/v1/sessions/mock-live-run-1/summary-feedback', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
+        run_id: 'mock-live-run-1',
         summary_feedback: {
           lesson_summary: 'Focused 1-on-1 rehearsal with Maya.',
           key_moments: 'Maya explained her dealing strategy.',

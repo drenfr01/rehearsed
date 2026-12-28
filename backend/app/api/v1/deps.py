@@ -5,12 +5,14 @@ database sessions, Units of Work, and shared services across API routes.
 """
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from typing import Any
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, WebSocket
 from google.adk.artifacts import BaseArtifactService, GcsArtifactService, InMemoryArtifactService
 from google.adk.sessions import BaseSessionService, InMemorySessionService
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.adk.live_orchestrator import ADKLiveOrchestrator
 from app.core.adk.orchestrator import ADKClassroomOrchestrator, ADKOrchestratorDeps
 from app.core.adk.session_service import create_adk_session_service
 from app.core.adk.summary_feedback import SessionSummaryRequest, generate_adk_summary_feedback
@@ -88,23 +90,34 @@ def get_artifact_service() -> BaseArtifactService:
     return _artifact_service
 
 
-def get_classroom_orchestrator(request: Request) -> ClassroomOrchestrator:
-    """Provide an ADK classroom orchestrator reusing the app's session service."""
-    session_service: BaseSessionService | None = getattr(request.app.state, "adk_session_service", None)
+def _get_or_create_adk_session_service(app_state: Any) -> BaseSessionService:
+    """Return the shared app-state ADK session service across HTTP and WebSocket routes."""
+    session_service: BaseSessionService | None = getattr(app_state, "adk_session_service", None)
     if session_service is None:
         if settings.ENVIRONMENT == Environment.TEST:
             session_service = InMemorySessionService()
-            request.app.state.adk_engine = None
+            app_state.adk_engine = None
         else:
             session_service, adk_engine = create_adk_session_service()
-            request.app.state.adk_engine = adk_engine
-        request.app.state.adk_session_service = session_service
+            app_state.adk_engine = adk_engine
+        app_state.adk_session_service = session_service
+    return session_service
 
+
+def get_classroom_orchestrator(request: Request) -> ClassroomOrchestrator:
+    """Provide an ADK classroom orchestrator reusing the app's session service."""
+    session_service = _get_or_create_adk_session_service(request.app.state)
     deps = ADKOrchestratorDeps(
         database_service=database_service,
         session_service=session_service,
     )
     return ADKClassroomOrchestrator(deps)
+
+
+def get_live_orchestrator(websocket: WebSocket) -> ADKLiveOrchestrator:
+    """Provide an ADK Live orchestrator sharing the app's session service."""
+    session_service = _get_or_create_adk_session_service(websocket.app.state)
+    return ADKLiveOrchestrator(session_service=session_service)
 
 
 def get_summary_feedback_generator() -> SummaryFeedbackGenerator:

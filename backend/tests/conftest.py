@@ -32,6 +32,7 @@ from app.models.llm_model import LlmModel
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
 from app.models.simulation import (
+    ActiveLiveConnection,
     InlineFeedbackRecord,
     SimulationSession,
     TurnIdempotency,
@@ -61,7 +62,7 @@ def _cleanup_committed_tables(engine: Engine) -> None:
         with engine.begin() as conn:
             conn.execute(
                 text(
-                    'TRUNCATE TABLE "whiteboard_history", "whiteboard_state", '
+                    'TRUNCATE TABLE "active_live_connection", "whiteboard_history", "whiteboard_state", '
                     '"inline_feedback", "turn_idempotency", "simulation_session", '
                     '"agent_llm_config", "llm_model", "session", '
                     '"agent", "agent_voice", "agent_personality", "avatar", '
@@ -73,6 +74,7 @@ def _cleanup_committed_tables(engine: Engine) -> None:
 
     with Session(engine) as session:
         for model in (
+            ActiveLiveConnection,
             WhiteboardHistory,
             WhiteboardState,
             InlineFeedbackRecord,

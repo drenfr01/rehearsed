@@ -8,13 +8,23 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.core.domain import TurnRequest, TurnStreamEvent
+from google.adk.artifacts import BaseArtifactService
+
+from app.core.domain import TurnRequest, TurnStreamEvent, WhiteboardContext
 from app.core.logging import logger
 from app.core.protocols import ClassroomOrchestrator, TextToSpeech
+from app.core.whiteboard.artifacts import save_whiteboard_snapshot
+from app.core.whiteboard.narrator import narrate_board
+from app.core.whiteboard.schemas import WhiteboardAction
 from app.models.simulation import TurnStatus
 from app.schemas.simulation import SessionTurnRequest
 from app.services.database.base import DatabaseService
-from app.services.database.simulation_session import TurnLeaseResult, TurnLeaseState
+from app.services.database.simulation_session import (
+    StudentBoardUpdate,
+    TeacherBoardUpdate,
+    TurnLeaseResult,
+    TurnLeaseState,
+)
 from app.services.gemini_text_to_speech import PCM_SAMPLE_RATE_HZ
 
 SSE_HEARTBEAT = ": keep-alive\n\n"
@@ -33,6 +43,9 @@ class SessionTurnParams:
     board_version: int
     lease: TurnLeaseResult
     audio_bytes: bytes | None = None
+    snapshot_bytes: bytes | None = None
+    whiteboard_context: WhiteboardContext | None = None
+    artifact_service: BaseArtifactService | None = None
 
 
 @dataclass(slots=True)
@@ -41,10 +54,12 @@ class _ReplayCapture:
 
     utterance_transcribed: dict[str, Any] | None = None
     student_response: dict[str, Any] | None = None
+    whiteboard_update: dict[str, Any] | None = None
     inline_feedback: list[str] | None = None
     audio_payload: dict[str, Any] | None = None
     warnings: list[dict[str, Any]] = field(default_factory=list)
     tts_ttfa_ms: float | None = None
+    committed_board_version: int = 0
 
     def to_payload(self, board_version: int) -> dict[str, Any]:
         """Serialize captured fields into a JSON-safe replay dictionary."""
@@ -52,6 +67,7 @@ class _ReplayCapture:
             "board_version": board_version,
             "utterance_transcribed": self.utterance_transcribed,
             "student_response": self.student_response,
+            "whiteboard_update": self.whiteboard_update,
             "inline_feedback": self.inline_feedback,
             "audio": self.audio_payload,
             "warnings": self.warnings,
@@ -136,6 +152,8 @@ def _build_replay_events(params: SessionTurnParams) -> list[TurnStreamEvent]:
         )
     if payload.get("student_response") is not None:
         events.append(TurnStreamEvent(type="student_response", turn_id=turn_id, payload=payload["student_response"]))
+    if payload.get("whiteboard_update") is not None:
+        events.append(TurnStreamEvent(type="whiteboard_update", turn_id=turn_id, payload=payload["whiteboard_update"]))
     audio = payload.get("audio")
     if audio is not None:
         event_type = "student_audio_chunk" if audio.get("mime_type") == "audio/pcm" else "student_audio"
@@ -316,58 +334,213 @@ async def _handle_blocked_turn(
     )
 
 
-async def _route_orchestrator_event(
-    event: TurnStreamEvent,
+def _has_teacher_board_delta(body: SessionTurnRequest) -> bool:
+    """Return True when the teacher submitted any whiteboard mutation this turn."""
+    return bool(
+        body.board_diff or body.freehand_strokes is not None or body.focused_element_id or body.snapshot_base64
+    )
+
+
+def _spawn_artifact_upload(params: SessionTurnParams) -> asyncio.Task[str | None] | None:
+    """Upload downscaled snapshot bytes concurrently when freehand or primitives changed."""
+    should_upload = bool(
+        params.snapshot_bytes
+        and params.artifact_service is not None
+        and (params.body.freehand_changed or params.body.board_diff)
+    )
+    if not should_upload or params.artifact_service is None or params.snapshot_bytes is None:
+        return None
+    return asyncio.create_task(
+        save_whiteboard_snapshot(
+            params.artifact_service,
+            user_id=params.user_id,
+            run_id=params.run_id,
+            turn_id=params.body.turn_id,
+            image_bytes=params.snapshot_bytes,
+            mime_type=params.body.snapshot_mime_type,
+        )
+    )
+
+
+async def _await_artifact_upload(
+    upload_task: asyncio.Task[str | None] | None,
+    *,
+    turn_id: str,
+    capture: _ReplayCapture,
+    out_queue: asyncio.Queue[TurnStreamEvent | object],
+) -> str | None:
+    """Await optional snapshot upload, emitting a non-fatal warning on failure."""
+    if upload_task is None:
+        return None
+    artifact_key = await upload_task
+    if artifact_key is None:
+        warn_payload = {
+            "code": "artifact_upload_unavailable",
+            "message": "Whiteboard snapshot could not be archived; continuing with narrated state.",
+        }
+        capture.warnings.append(warn_payload)
+        await out_queue.put(TurnStreamEvent(type="warning", turn_id=turn_id, payload=warn_payload))
+    return artifact_key
+
+
+def _build_teacher_board_update(
+    params: SessionTurnParams,
+    artifact_key: str | None,
+) -> TeacherBoardUpdate | None:
+    """Build a ``TeacherBoardUpdate`` bundle when the teacher changed board state or ink."""
+    if not _has_teacher_board_delta(params.body) and not artifact_key:
+        return None
+    base_ver = params.body.base_version if params.body.base_version is not None else params.board_version
+    strokes = (
+        [s.model_dump(mode="json") for s in params.body.freehand_strokes]
+        if params.body.freehand_strokes is not None
+        else None
+    )
+    return TeacherBoardUpdate(
+        turn_id=params.body.turn_id,
+        base_version=base_ver,
+        board_diff=list(params.body.board_diff),
+        freehand_strokes=strokes,
+        focused_element_id=params.body.focused_element_id,
+        artifact_key=artifact_key,
+    )
+
+
+async def _commit_whiteboard_post_llm(
     *,
     params: SessionTurnParams,
     database_service: DatabaseService,
-    tts: _StreamingTtsCoordinator,
+    student_payload: dict[str, Any],
+    upload_task: asyncio.Task[str | None] | None,
     capture: _ReplayCapture,
     out_queue: asyncio.Queue[TurnStreamEvent | object],
-) -> bool:
+) -> None:
+    """Await optional artifact upload and run short Tx 2 persisting teacher+student board ops."""
+    raw_student_actions = student_payload.get("whiteboard_actions")
+    has_student_meta = raw_student_actions is not None or bool(student_payload.get("fallback_triggered"))
+    if not _has_teacher_board_delta(params.body) and not has_student_meta:
+        return
+
+    artifact_key = await _await_artifact_upload(
+        upload_task,
+        turn_id=params.body.turn_id,
+        capture=capture,
+        out_queue=out_queue,
+    )
+    teacher_update = _build_teacher_board_update(params, artifact_key)
+    student_actions = [WhiteboardAction.model_validate(item) for item in (raw_student_actions or [])]
+    student_update = StudentBoardUpdate(
+        turn_id=params.body.turn_id,
+        student_id=str(student_payload.get("student_id") or "student"),
+        actions=student_actions,
+        focused_element_id=student_payload.get("focused_element_id"),
+        fallback_triggered=bool(student_payload.get("fallback_triggered", False)),
+    )
+    async with database_service.unit_of_work() as uow:
+        commit_result = await uow.simulation_sessions.commit_board_turn(
+            params.run_id,
+            teacher_update=teacher_update,
+            student_update=student_update,
+        )
+
+    state = commit_result.state
+    capture.committed_board_version = state.board_version
+    action_dicts = [a.model_dump(mode="json", exclude_none=True) for a in student_actions]
+    update_payload: dict[str, Any] = {
+        "board_version": state.board_version,
+        "elements": list(state.elements or []),
+        "freehand_strokes": list(state.freehand_strokes or []),
+        "narrated_board": narrate_board(
+            state.elements or [],
+            current_turn_diff=action_dicts,
+            focused_element_id=student_update.focused_element_id or params.body.focused_element_id,
+            freehand_stroke_count=len(state.freehand_strokes or []),
+        ),
+        "student_actions": action_dicts,
+        "focused_element_id": student_update.focused_element_id,
+        "fallback_triggered": student_update.fallback_triggered,
+        "snapshot_file": artifact_key,
+        "conflict": commit_result.conflict,
+    }
+    capture.whiteboard_update = update_payload
+    await out_queue.put(TurnStreamEvent(type="whiteboard_update", turn_id=params.body.turn_id, payload=update_payload))
+
+
+async def _cancel_upload_task(upload_task: asyncio.Task[str | None] | None) -> None:
+    """Cancel an in-flight artifact upload task safely."""
+    if upload_task is not None and not upload_task.done():
+        upload_task.cancel()
+        await asyncio.gather(upload_task, return_exceptions=True)
+
+
+@dataclass(slots=True)
+class _RouteContext:
+    """Shared per-turn routing dependencies passed to ``_route_orchestrator_event``."""
+
+    params: SessionTurnParams
+    database_service: DatabaseService
+    tts: _StreamingTtsCoordinator
+    capture: _ReplayCapture
+    out_queue: asyncio.Queue[TurnStreamEvent | object]
+    upload_task: asyncio.Task[str | None] | None
+
+
+async def _route_orchestrator_event(event: TurnStreamEvent, ctx: _RouteContext) -> bool:
     """Handle a single orchestrator event and return True when the turn terminates."""
     if event.type == "guardrail_blocked":
+        await _cancel_upload_task(ctx.upload_task)
         await _handle_blocked_turn(
             event,
-            params=params,
-            database_service=database_service,
-            tts=tts,
-            out_queue=out_queue,
+            params=ctx.params,
+            database_service=ctx.database_service,
+            tts=ctx.tts,
+            out_queue=ctx.out_queue,
         )
         return True
     if event.type == "utterance_transcribed":
-        capture.utterance_transcribed = event.payload
+        ctx.capture.utterance_transcribed = event.payload
     elif event.type == "student_text_delta":
-        tts.feed(
+        ctx.tts.feed(
             str(event.payload.get("delta", "")),
             student_id=event.payload.get("student_id"),
             voice_name=str(event.payload.get("voice_name", "")),
         )
     elif event.type == "student_response":
-        capture.student_response = event.payload
-        tts.ensure_final_text(
+        ctx.capture.student_response = event.payload
+        await ctx.out_queue.put(event)
+        await _commit_whiteboard_post_llm(
+            params=ctx.params,
+            database_service=ctx.database_service,
+            student_payload=event.payload,
+            upload_task=ctx.upload_task,
+            capture=ctx.capture,
+            out_queue=ctx.out_queue,
+        )
+        ctx.tts.ensure_final_text(
             str(event.payload.get("text", "")),
             student_id=event.payload.get("student_id"),
             voice_name=str(event.payload.get("voice_name", "")),
         )
+        return False
     elif event.type == "inline_feedback":
-        capture.inline_feedback = list(event.payload.get("items", []))
+        ctx.capture.inline_feedback = list(event.payload.get("items", []))
     elif event.type == "warning":
-        capture.warnings.append(event.payload)
+        ctx.capture.warnings.append(event.payload)
     elif event.type == "done":
-        await tts.finish(capture)
+        await ctx.tts.finish(ctx.capture)
+        final_version = ctx.capture.committed_board_version
         await _finalize_turn(
-            database_service,
-            params,
+            ctx.database_service,
+            ctx.params,
             TurnStatus.COMPLETED,
-            capture.to_payload(params.board_version),
+            ctx.capture.to_payload(final_version),
         )
-        done_payload: dict[str, Any] = {**event.payload, "board_version": params.board_version}
-        if tts.tts_ttfa_ms is not None:
-            done_payload["tts_ttfa_ms"] = tts.tts_ttfa_ms
-        await out_queue.put(TurnStreamEvent(type="done", turn_id=params.body.turn_id, payload=done_payload))
+        done_payload: dict[str, Any] = {**event.payload, "board_version": final_version}
+        if ctx.tts.tts_ttfa_ms is not None:
+            done_payload["tts_ttfa_ms"] = ctx.tts.tts_ttfa_ms
+        await ctx.out_queue.put(TurnStreamEvent(type="done", turn_id=ctx.params.body.turn_id, payload=done_payload))
         return True
-    await out_queue.put(event)
+    await ctx.out_queue.put(event)
     return False
 
 
@@ -380,7 +553,16 @@ async def _produce_orchestrator_events(
     out_queue: asyncio.Queue[TurnStreamEvent | object],
 ) -> None:
     """Run the orchestrator, pipeline text deltas into TTS, and publish SSE events."""
-    capture = _ReplayCapture()
+    capture = _ReplayCapture(committed_board_version=params.board_version)
+    upload_task = _spawn_artifact_upload(params)
+    ctx = _RouteContext(
+        params=params,
+        database_service=database_service,
+        tts=tts,
+        capture=capture,
+        out_queue=out_queue,
+        upload_task=upload_task,
+    )
     turn_request = TurnRequest(
         run_id=params.run_id,
         user_id=params.user_id,
@@ -390,20 +572,14 @@ async def _produce_orchestrator_events(
         teacher_audio=params.audio_bytes,
         teacher_audio_mime_type=params.body.audio_mime_type,
         target_agent_id=params.body.target_agent_id,
+        whiteboard=params.whiteboard_context,
     )
     try:
         async for event in orchestrator.stream_turn(turn_request):
-            done = await _route_orchestrator_event(
-                event,
-                params=params,
-                database_service=database_service,
-                tts=tts,
-                capture=capture,
-                out_queue=out_queue,
-            )
-            if done:
+            if await _route_orchestrator_event(event, ctx):
                 return
     except Exception as exc:  # noqa: BLE001
+        await _cancel_upload_task(upload_task)
         await tts.abort()
         logger.error("session_turn_failed", run_id=params.run_id, turn_id=params.body.turn_id, error=str(exc))
         await _finalize_turn(database_service, params, TurnStatus.FAILED)
@@ -422,6 +598,7 @@ async def _produce_orchestrator_events(
             )
         )
     finally:
+        await _cancel_upload_task(upload_task)
         await tts.abort()
         await out_queue.put(_STREAM_END)
 

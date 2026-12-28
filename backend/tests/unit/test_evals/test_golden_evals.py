@@ -77,16 +77,20 @@ async def test_dry_run_golden_evals_scores_all_turns_and_serializes():
     report = await run_golden_evals(backend="dry-run")
 
     assert report.backend == "dry-run"
-    assert report.total_turns == 13
+    assert report.total_turns == 15
     assert report.routing_accuracy == 1.0
     assert report.guardrail_accuracy == 1.0
     assert report.brevity_rate == 1.0
     assert report.persona_keyword_avg == 1.0
     assert "student_total_ms" in report.latencies
 
+    wb_turns = [t for t in report.turns if t.whiteboard_score is not None]
+    assert len(wb_turns) == 2
+    assert all(t.whiteboard_score == 1.0 and t.whiteboard_error_categories == () for t in wb_turns)
+
     serialized = json.loads(json.dumps(report.to_dict()))
-    assert serialized["total_turns"] == 13
-    assert len(serialized["turns"]) == 13
+    assert serialized["total_turns"] == 15
+    assert len(serialized["turns"]) == 15
 
 
 @pytest.mark.unit

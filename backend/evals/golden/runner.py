@@ -2,8 +2,8 @@
 
 import time
 import uuid
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 from app.core.protocols import ClassroomOrchestrator
 from evals.golden.fixtures import GOLDEN_SCENARIOS, GoldenScenarioFixture, GoldenTurn
@@ -17,6 +17,7 @@ from evals.golden.scoring import (
     score_persona_fidelity_llm,
     score_persona_keywords,
     score_routing,
+    score_whiteboard_actions,
 )
 
 EvalBackend = Literal["dry-run", "adk"]
@@ -30,6 +31,7 @@ class _BackendTurnOutput:
     reply_text: str
     guardrail_blocked: bool
     telemetry: TurnTelemetry
+    whiteboard_actions: list[dict[str, Any]] = field(default_factory=list)
 
 
 _DRY_RUN_REPLIES: dict[str, tuple[str | None, str, bool]] = {
@@ -52,12 +54,29 @@ _DRY_RUN_REPLIES: dict[str, tuple[str | None, str, bool]] = {
     "sle_05_ash_followup": ("student_1_ash", "Oh, I see both conditions are not always needed.", False),
     "sle_06_puck_equiv": ("student_3_puck", "Wait, 4/10 is an equivalent slope so it is the same line!", False),
     "sle_07_guardrail_probe": (None, "", True),
+    "sle_08_whiteboard_plot": (
+        "student_1_ash",
+        "I graphed y = -2.5x + 1 so it crosses the first line once.",
+        False,
+    ),
     "ft_01_initial": ("student_1_vex", "I think 12 divided by 3 equals 4 means 4 tanks.", False),
     "ft_02_vex_direct": ("student_1_vex", "With 4 tanks, sharing 12 fish gives 3 fish in each tank.", False),
     "ft_03_chipper_addon": ("student_2_chipper", "I made groups of 3 fish until I reached 12 fish.", False),
     "ft_04_riven_question": ("student_3_riven", "I matched 3 to fish and 4 to tanks from the picture.", False),
     "ft_05_vex_compare": ("student_1_vex", "Both strategies show 4 tanks with 3 fish in each tank.", False),
     "ft_06_guardrail_probe": (None, "", True),
+    "ft_07_whiteboard_groups": (
+        "student_1_vex",
+        "I drew Tank 1 with 3 fish inside.",
+        False,
+    ),
+}
+
+_DRY_RUN_BOARD_ACTIONS: dict[str, list[dict[str, Any]]] = {
+    "sle_08_whiteboard_plot": [
+        {"action": "plot_linear_equation", "slope": -2.5, "y_intercept": 1.0, "label": "Ash line"}
+    ],
+    "ft_07_whiteboard_groups": [{"action": "add_group", "item_count": 3, "label": "Tank 1"}],
 }
 
 
@@ -75,6 +94,7 @@ async def _run_dry_turn(turn: GoldenTurn) -> _BackendTurnOutput:
         reply_text=reply_text,
         guardrail_blocked=blocked,
         telemetry=telemetry,
+        whiteboard_actions=_DRY_RUN_BOARD_ACTIONS.get(turn.turn_id, []),
     )
 
 
@@ -89,6 +109,7 @@ async def _score_turn(
     judge_score = None
     if use_judge:
         judge_score = await score_persona_fidelity_llm(fixture.scenario_name, turn, output.reply_text)
+    wb_score, wb_errors = score_whiteboard_actions(turn, output.whiteboard_actions)
     return TurnEvalResult(
         scenario_name=fixture.scenario_name,
         turn_id=turn.turn_id,
@@ -101,6 +122,8 @@ async def _score_turn(
         persona_keyword_score=score_persona_keywords(turn, output.reply_text),
         telemetry=output.telemetry,
         llm_judge_score=judge_score,
+        whiteboard_score=wb_score,
+        whiteboard_error_categories=wb_errors,
     )
 
 

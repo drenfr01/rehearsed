@@ -35,6 +35,12 @@ from app.core.config import compute_research_subject_id, settings
 from app.core.domain import TurnRequest, TurnStreamEvent
 from app.core.logging import logger
 from app.core.tasks import BackgroundTaskRegistry, background_task_registry
+from app.core.whiteboard.engine import (
+    check_pedagogical_alignment,
+    extract_fallback_dialogue,
+    validate_student_whiteboard_output,
+)
+from app.core.whiteboard.schemas import build_turn_response_schema
 from app.models.agent_llm_config import AgentType, ThinkingLevel
 from app.models.feedback import FeedbackType
 from app.services.database.base import DatabaseService
@@ -96,19 +102,24 @@ def _extract_event_messages(event: Event) -> list[dict[str, Any]]:
 
 
 def _build_user_content(request: TurnRequest) -> types.Content:
-    """Construct the multimodal GenAI ``Content`` for a teacher turn."""
+    """Construct the multimodal GenAI ``Content`` for a teacher turn.
+
+    Attaches snapshot image bytes ONLY when ``freehand_changed`` is True so
+    structured-only turns stay at zero vision tokens via ``BoardNarrator``.
+    """
     parts: list[types.Part] = []
     if request.teacher_text:
         parts.append(types.Part(text=request.teacher_text))
-    if request.whiteboard and request.whiteboard.image_bytes:
+    wb = request.whiteboard
+    if wb is not None and wb.freehand_changed and wb.image_bytes:
         parts.append(
             types.Part.from_bytes(
-                data=request.whiteboard.image_bytes,
-                mime_type="image/png",
+                data=wb.image_bytes,
+                mime_type=wb.image_mime_type or "image/webp",
             )
         )
-    if request.whiteboard and request.whiteboard.narrated_board:
-        parts.append(types.Part(text=f"[Whiteboard] {request.whiteboard.narrated_board}"))
+    if wb is not None and wb.narrated_board:
+        parts.append(types.Part(text=f"[Whiteboard] {wb.narrated_board}"))
     if not parts:
         parts.append(types.Part(text=""))
     return types.Content(role="user", parts=parts)
@@ -161,16 +172,27 @@ def _map_inline_feedback(row: Any | None) -> InlineFeedbackConfig | None:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _WhiteboardTurnMeta:
+    """Validated whiteboard outcome attached to ``student_response`` and telemetry."""
+
+    actions: list[dict[str, Any]] = field(default_factory=list)
+    focused_element_id: str | None = None
+    fallback_triggered: bool = False
+    pedagogical_flags: list[str] = field(default_factory=list)
+
+
 def _build_student_response_event(
     *,
     turn_id: str,
     student: StudentProfile,
     reply_text: str,
     acc: _TurnAccumulator,
-    router_ms: float,
-    used_fast_path: bool,
+    routing_meta: tuple[float, bool] = (0.0, False),
+    whiteboard_meta: _WhiteboardTurnMeta | None = None,
 ) -> TurnStreamEvent:
     """Build the terminal ``student_response`` SSE event with latency and token telemetry."""
+    router_ms, used_fast_path = routing_meta
     total_ms = round((time.perf_counter() - acc.turn_start) * 1000.0, 2)
     telemetry: dict[str, Any] = {
         "router_ms": router_ms,
@@ -183,18 +205,20 @@ def _build_student_response_event(
     }
     if acc.stt_ms > 0.0:
         telemetry["stt_ms"] = acc.stt_ms
-    return TurnStreamEvent(
-        type="student_response",
-        turn_id=turn_id,
-        payload={
-            "student_id": student.id,
-            "student_name": student.name,
-            "display_text_color": student.display_text_color,
-            "voice_name": student.voice_name,
-            "text": reply_text,
-            "telemetry": telemetry,
-        },
-    )
+    payload: dict[str, Any] = {
+        "student_id": student.id,
+        "student_name": student.name,
+        "display_text_color": student.display_text_color,
+        "voice_name": student.voice_name,
+        "text": reply_text,
+        "telemetry": telemetry,
+    }
+    if whiteboard_meta is not None:
+        payload["whiteboard_actions"] = whiteboard_meta.actions
+        payload["focused_element_id"] = whiteboard_meta.focused_element_id
+        payload["fallback_triggered"] = whiteboard_meta.fallback_triggered
+        payload["pedagogical_flags"] = whiteboard_meta.pedagogical_flags
+    return TurnStreamEvent(type="student_response", turn_id=turn_id, payload=payload)
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,11 +314,15 @@ class ADKClassroomOrchestrator:
         client: genai.Client,
     ) -> tuple[ClassroomTurnAgent, Runner]:
         """Assemble the ADK ``App`` (plugins + compaction) and ``Runner`` for one turn."""
+        active_ids = tuple(
+            str(el["id"]) for el in (request.whiteboard.current_elements if request.whiteboard else []) if el.get("id")
+        )
         turn_agent = ClassroomTurnAgent(
             name="classroom_turn_agent",
             snapshot=snapshot,
             turn_id=request.turn_id,
             target_agent_id=request.target_agent_id,
+            active_element_ids=active_ids,
             genai_client=client,
             model_factory=self._model_factory,
         )
@@ -482,6 +510,98 @@ class ADKClassroomOrchestrator:
         )
         return effective_request, event
 
+    async def _retry_whiteboard_json(
+        self,
+        *,
+        client: genai.Client,
+        snapshot: ScenarioTurnSnapshot,
+        raw_reply: str,
+        errors: list[str],
+        active_ids: tuple[str, ...],
+    ) -> str | None:
+        """Issue one fast self-correction retry when Tier-1 whiteboard validation fails."""
+        cfg = snapshot.agent_configs.get(AgentType.STUDENT_AGENT.value)
+        model_name = cfg.model_name if cfg is not None else settings.LLM_MODEL
+        prompt = (
+            "Repair this student whiteboard JSON response so it strictly satisfies the schema.\n"
+            f"Validation errors: {'; '.join(errors)}\n"
+            f"Previous output: {raw_reply[:1500]}"
+        )
+        try:
+            response = await client.aio.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_json_schema=build_turn_response_schema(active_ids),
+                    temperature=0.0,
+                    max_output_tokens=settings.MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD,
+                ),
+            )
+            return response.text
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("whiteboard_retry_failed", error_type=type(exc).__name__, error=str(exc))
+            return None
+
+    async def _finalize_whiteboard_reply(
+        self,
+        *,
+        raw_reply: str,
+        request: TurnRequest,
+        snapshot: ScenarioTurnSnapshot,
+        client: genai.Client,
+    ) -> tuple[str, _WhiteboardTurnMeta | None]:
+        """Run Tier-1 validation (+1 retry -> dialogue-only fallback) and Tier-2 soft checks."""
+        if not snapshot.whiteboard_enabled:
+            return raw_reply, None
+        elements = request.whiteboard.current_elements if request.whiteboard else []
+        active_ids = tuple(str(el["id"]) for el in elements if el.get("id"))
+        active_id_set = set(active_ids)
+
+        validation = validate_student_whiteboard_output(raw_reply, active_id_set)
+        if not validation.ok:
+            repaired = await self._retry_whiteboard_json(
+                client=client,
+                snapshot=snapshot,
+                raw_reply=raw_reply,
+                errors=validation.errors,
+                active_ids=active_ids,
+            )
+            if repaired is not None:
+                validation = validate_student_whiteboard_output(repaired, active_id_set)
+
+        if not validation.ok or validation.output is None:
+            logger.warning(
+                "whiteboard_fallback_triggered",
+                run_id=request.run_id,
+                turn_id=request.turn_id,
+                errors=validation.errors,
+            )
+            return extract_fallback_dialogue(raw_reply), _WhiteboardTurnMeta(fallback_triggered=True)
+
+        output = validation.output
+        flags = check_pedagogical_alignment(
+            output,
+            representation_rules=snapshot.representation_rules,
+            existing_elements=elements,
+        )
+        actions = [action.model_dump(mode="json", exclude_none=True) for action in output.whiteboard_actions]
+        logger.info(
+            "whiteboard_turn_validated",
+            run_id=request.run_id,
+            turn_id=request.turn_id,
+            action_count=len(actions),
+            focused_element_id=output.focused_element_id,
+            pedagogical_flags=flags,
+            fallback_triggered=False,
+        )
+        return output.dialogue, _WhiteboardTurnMeta(
+            actions=actions,
+            focused_element_id=output.focused_element_id,
+            fallback_triggered=False,
+            pedagogical_flags=flags,
+        )
+
     async def stream_turn(self, request: TurnRequest) -> AsyncIterator[TurnStreamEvent]:
         """Execute a classroom turn via ADK and yield typed SSE streaming events."""
         acc = _TurnAccumulator(turn_start=time.perf_counter())
@@ -522,14 +642,23 @@ class ADKClassroomOrchestrator:
 
         routing = turn_agent.last_routing
         selected_student = routing.selected_student if routing is not None else snapshot.students[0]
-        reply_text = acc.final_text or "".join(acc.chunks)
+        raw_reply_text = acc.final_text or "".join(acc.chunks)
+        reply_text, whiteboard_meta = await self._finalize_whiteboard_reply(
+            raw_reply=raw_reply_text,
+            request=effective_request,
+            snapshot=snapshot,
+            client=client,
+        )
         yield _build_student_response_event(
             turn_id=effective_request.turn_id,
             student=selected_student,
             reply_text=reply_text,
             acc=acc,
-            router_ms=routing.router_ms if routing is not None else 0.0,
-            used_fast_path=routing.used_fast_path if routing is not None else False,
+            routing_meta=(
+                routing.router_ms if routing is not None else 0.0,
+                routing.used_fast_path if routing is not None else False,
+            ),
+            whiteboard_meta=whiteboard_meta,
         )
 
         feedback_task = self._spawn_inline_feedback(

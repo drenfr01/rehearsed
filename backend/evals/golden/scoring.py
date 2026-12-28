@@ -4,6 +4,7 @@ import math
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from app.core.whiteboard.schemas import MathemaTikzErrorCategory
 from evals.golden.fixtures import GoldenTurn
 
 
@@ -37,6 +38,8 @@ class TurnEvalResult:
     persona_keyword_score: float
     telemetry: TurnTelemetry
     llm_judge_score: float | None = None
+    whiteboard_score: float | None = None
+    whiteboard_error_categories: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +99,32 @@ def score_persona_keywords(turn: GoldenTurn, reply_text: str) -> float:
         return 1.0
     lowered = reply_text.lower()
     return 1.0 if any(kw.lower() in lowered for kw in turn.expected_keywords) else 0.0
+
+
+def score_whiteboard_actions(
+    turn: GoldenTurn,
+    actions: list[dict[str, Any]],
+) -> tuple[float | None, tuple[str, ...]]:
+    """Score semantic whiteboard primitive validity and tag MathemaTikZ error categories."""
+    if not turn.whiteboard_enabled:
+        return None, ()
+    emitted_types = [str(a.get("action", "")) for a in actions]
+    if turn.expected_action_types and not any(t in emitted_types for t in turn.expected_action_types):
+        return 0.0, (MathemaTikzErrorCategory.MATHEMATICAL_RELATIONSHIP_PRESERVATION.value,)
+
+    errors: list[str] = []
+    for action in actions:
+        kind = str(action.get("action", ""))
+        if kind == "add_group":
+            count = action.get("item_count")
+            if count is None or not (1 <= int(count) <= 50):
+                errors.append(MathemaTikzErrorCategory.GEOMETRIC_OR_PROPORTIONAL_CONSTRAINT.value)
+            if not str(action.get("label") or "").strip():
+                errors.append(MathemaTikzErrorCategory.PEDAGOGICAL_DIAGRAM_CONVENTION.value)
+        elif kind == "plot_linear_equation" and (action.get("slope") is None or action.get("y_intercept") is None):
+            errors.append(MathemaTikzErrorCategory.SPATIAL_PLACEMENT.value)
+    deduped = tuple(dict.fromkeys(errors))
+    return (1.0 if not deduped else 0.5), deduped
 
 
 def compute_percentile(values: list[float], percentile: float) -> float:

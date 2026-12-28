@@ -24,6 +24,7 @@ from app.core.adk.types import (
 )
 from app.core.config import settings
 from app.core.logging import logger
+from app.core.whiteboard.schemas import build_turn_response_schema
 from app.models.agent_llm_config import AgentType, ThinkingLevel
 from app.models.simulation import TurnStatus
 
@@ -95,6 +96,7 @@ class ClassroomTurnAgent(BaseAgent):
     snapshot: ScenarioTurnSnapshot
     turn_id: str
     target_agent_id: str | None = None
+    active_element_ids: tuple[str, ...] = ()
     genai_client: genai.Client
     model_factory: GeminiModelFactory = Field(default=_default_model_factory)
     last_routing: RoutingDecision | None = None
@@ -137,6 +139,13 @@ class ClassroomTurnAgent(BaseAgent):
             thinking_config=build_thinking_config(student_cfg.thinking_level, include_thoughts=False)
         )
         model = self.model_factory(student_cfg.model_name, self.genai_client)
+        gen_config_kwargs: dict[str, Any] = {
+            "temperature": settings.DEFAULT_LLM_TEMPERATURE,
+            "max_output_tokens": max_output_tokens,
+        }
+        if self.snapshot.whiteboard_enabled:
+            gen_config_kwargs["response_mime_type"] = "application/json"
+            gen_config_kwargs["response_json_schema"] = build_turn_response_schema(self.active_element_ids)
         return LlmAgent(
             name=_student_agent_name(student),
             model=model,
@@ -145,10 +154,7 @@ class ClassroomTurnAgent(BaseAgent):
             disallow_transfer_to_parent=True,
             disallow_transfer_to_peers=True,
             before_model_callback=strip_historical_images_callback,
-            generate_content_config=types.GenerateContentConfig(
-                temperature=settings.DEFAULT_LLM_TEMPERATURE,
-                max_output_tokens=max_output_tokens,
-            ),
+            generate_content_config=types.GenerateContentConfig(**gen_config_kwargs),
         )
 
     async def _run_async_impl(self, ctx: InvocationContext) -> AsyncGenerator[Event]:

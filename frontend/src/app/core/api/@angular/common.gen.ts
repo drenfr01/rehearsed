@@ -4,7 +4,7 @@ import { type HttpRequest, httpResource } from '@angular/common/http';
 
 import { client } from '../client.gen';
 import type { Options } from '../sdk.gen';
-import type { AdminApproveUserData, AdminApproveUserResponse, AdminCreateAgentData, AdminCreateAgentPersonalityData, AdminCreateAgentPersonalityResponse, AdminCreateAgentResponse, AdminCreateFeedbackData, AdminCreateFeedbackResponse, AdminCreateScenarioData, AdminCreateScenarioResponse, AdminCreateUserData, AdminCreateUserResponse, AdminDeleteAgentData, AdminDeleteAgentPersonalityData, AdminDeleteAgentPersonalityResponse, AdminDeleteAgentResponse, AdminDeleteFeedbackData, AdminDeleteFeedbackResponse, AdminDeleteScenarioData, AdminDeleteScenarioResponse, AdminDeleteUserData, AdminDeleteUserResponse, AdminGetAgentData, AdminGetAgentPersonalityData, AdminGetAgentPersonalityResponse, AdminGetAgentResponse, AdminGetFeedbackData, AdminGetFeedbackResponse, AdminGetScenarioData, AdminGetScenarioResponse, AdminGetUserData, AdminGetUserResponse, AdminListAgentPersonalitiesData, AdminListAgentPersonalitiesResponse, AdminListAgentsData, AdminListAgentsResponse, AdminListFeedbackData, AdminListFeedbackResponse, AdminListPendingUsersData, AdminListPendingUsersResponse, AdminListScenariosData, AdminListScenariosResponse, AdminListUsersData, AdminListUsersResponse, AdminRejectUserData, AdminRejectUserResponse, AdminUpdateAgentData, AdminUpdateAgentPersonalityData, AdminUpdateAgentPersonalityResponse, AdminUpdateAgentResponse, AdminUpdateFeedbackData, AdminUpdateFeedbackResponse, AdminUpdateScenarioData, AdminUpdateScenarioResponse, AdminUpdateUserData, AdminUpdateUserResponse, AuthCreateSessionData, AuthCreateSessionResponse, AuthDeleteSessionData, AuthGetUserSessionsData, AuthGetUserSessionsResponse, AuthLoginData, AuthLoginResponse, AuthRegisterData, AuthRegisterResponse, AuthUpdateSessionNameData, AuthUpdateSessionNameResponse, AvatarsGetAvatarsData, AvatarsGetAvatarsResponse, DefaultRootData, LlmConfigGetAgentLlmConfigsData, LlmConfigGetAgentLlmConfigsResponse, LlmConfigUpdateAgentLlmConfigData, LlmConfigUpdateAgentLlmConfigResponse, LlmModelsGetLlmModelsData, LlmModelsGetLlmModelsResponse, ScenarioGetAllScenariosData, ScenarioGetAllScenariosResponse, ScenarioGetScenarioAgentsData, ScenarioGetScenarioAgentsResponse, ScenarioGetScenarioByIdData, ScenarioGetScenarioByIdResponse, SessionsCreateSessionSummaryFeedbackData, SessionsCreateSessionSummaryFeedbackResponse, SessionsCreateSimulationSessionData, SessionsCreateSimulationSessionResponse, SessionsDeleteSimulationSessionData, SessionsDeleteSimulationSessionResponse, SessionsGetSessionMessagesData, SessionsGetSessionMessagesResponse, SessionsGetSimulationSessionData, SessionsGetSimulationSessionResponse, SessionsListSimulationSessionsData, SessionsListSimulationSessionsResponse, SessionsStreamSessionTurnData, SystemHealthCheckData, UserContentCopyAgentPersonalityToLocalData, UserContentCopyAgentPersonalityToLocalResponse, UserContentCopyAgentToLocalData, UserContentCopyAgentToLocalResponse, UserContentCopyFeedbackToLocalData, UserContentCopyFeedbackToLocalResponse, UserContentCopyScenarioToLocalData, UserContentCopyScenarioToLocalResponse, UserContentCreateAgentData, UserContentCreateAgentPersonalityData, UserContentCreateAgentPersonalityResponse, UserContentCreateAgentResponse, UserContentCreateFeedbackData, UserContentCreateFeedbackResponse, UserContentCreateScenarioData, UserContentCreateScenarioResponse, UserContentDeleteAgentData, UserContentDeleteAgentPersonalityData, UserContentDeleteAgentPersonalityResponse, UserContentDeleteAgentResponse, UserContentDeleteFeedbackData, UserContentDeleteFeedbackResponse, UserContentDeleteScenarioData, UserContentDeleteScenarioResponse, UserContentGetAgentVoicesData, UserContentGetAgentVoicesResponse, UserContentListMyAgentPersonalitiesData, UserContentListMyAgentPersonalitiesResponse, UserContentListMyAgentsData, UserContentListMyAgentsResponse, UserContentListMyFeedbackData, UserContentListMyFeedbackResponse, UserContentListMyScenariosData, UserContentListMyScenariosResponse, UserContentUpdateAgentData, UserContentUpdateAgentPersonalityData, UserContentUpdateAgentPersonalityResponse, UserContentUpdateAgentResponse, UserContentUpdateFeedbackData, UserContentUpdateFeedbackResponse, UserContentUpdateScenarioData, UserContentUpdateScenarioResponse, V1HealthCheckData } from '../types.gen';
+import type { AdminApproveUserData, AdminApproveUserResponse, AdminCreateAgentData, AdminCreateAgentPersonalityData, AdminCreateAgentPersonalityResponse, AdminCreateAgentResponse, AdminCreateFeedbackData, AdminCreateFeedbackResponse, AdminCreateScenarioData, AdminCreateScenarioResponse, AdminCreateUserData, AdminCreateUserResponse, AdminDeleteAgentData, AdminDeleteAgentPersonalityData, AdminDeleteAgentPersonalityResponse, AdminDeleteAgentResponse, AdminDeleteFeedbackData, AdminDeleteFeedbackResponse, AdminDeleteScenarioData, AdminDeleteScenarioResponse, AdminDeleteUserData, AdminDeleteUserResponse, AdminGetAgentData, AdminGetAgentPersonalityData, AdminGetAgentPersonalityResponse, AdminGetAgentResponse, AdminGetFeedbackData, AdminGetFeedbackResponse, AdminGetScenarioData, AdminGetScenarioResponse, AdminGetUserData, AdminGetUserResponse, AdminListAgentPersonalitiesData, AdminListAgentPersonalitiesResponse, AdminListAgentsData, AdminListAgentsResponse, AdminListFeedbackData, AdminListFeedbackResponse, AdminListPendingUsersData, AdminListPendingUsersResponse, AdminListScenariosData, AdminListScenariosResponse, AdminListUsersData, AdminListUsersResponse, AdminRejectUserData, AdminRejectUserResponse, AdminUpdateAgentData, AdminUpdateAgentPersonalityData, AdminUpdateAgentPersonalityResponse, AdminUpdateAgentResponse, AdminUpdateFeedbackData, AdminUpdateFeedbackResponse, AdminUpdateScenarioData, AdminUpdateScenarioResponse, AdminUpdateUserData, AdminUpdateUserResponse, AuthCreateSessionData, AuthCreateSessionResponse, AuthDeleteSessionData, AuthGetUserSessionsData, AuthGetUserSessionsResponse, AuthLoginData, AuthLoginResponse, AuthRegisterData, AuthRegisterResponse, AuthUpdateSessionNameData, AuthUpdateSessionNameResponse, AvatarsGetAvatarsData, AvatarsGetAvatarsResponse, DefaultRootData, LlmConfigGetAgentLlmConfigsData, LlmConfigGetAgentLlmConfigsResponse, LlmConfigUpdateAgentLlmConfigData, LlmConfigUpdateAgentLlmConfigResponse, LlmModelsGetLlmModelsData, LlmModelsGetLlmModelsResponse, ScenarioGetAllScenariosData, ScenarioGetAllScenariosResponse, ScenarioGetScenarioAgentsData, ScenarioGetScenarioAgentsResponse, ScenarioGetScenarioByIdData, ScenarioGetScenarioByIdResponse, SessionsCreateSessionSummaryFeedbackData, SessionsCreateSessionSummaryFeedbackResponse, SessionsCreateSimulationSessionData, SessionsCreateSimulationSessionResponse, SessionsDeleteSimulationSessionData, SessionsDeleteSimulationSessionResponse, SessionsExportSimulationSessionData, SessionsExportSimulationSessionResponse, SessionsGetSessionArtifactData, SessionsGetSessionMessagesData, SessionsGetSessionMessagesResponse, SessionsGetSessionWhiteboardData, SessionsGetSessionWhiteboardResponse, SessionsGetSimulationSessionData, SessionsGetSimulationSessionResponse, SessionsListSimulationSessionsData, SessionsListSimulationSessionsResponse, SessionsStreamSessionTurnData, SystemHealthCheckData, UserContentCopyAgentPersonalityToLocalData, UserContentCopyAgentPersonalityToLocalResponse, UserContentCopyAgentToLocalData, UserContentCopyAgentToLocalResponse, UserContentCopyFeedbackToLocalData, UserContentCopyFeedbackToLocalResponse, UserContentCopyScenarioToLocalData, UserContentCopyScenarioToLocalResponse, UserContentCreateAgentData, UserContentCreateAgentPersonalityData, UserContentCreateAgentPersonalityResponse, UserContentCreateAgentResponse, UserContentCreateFeedbackData, UserContentCreateFeedbackResponse, UserContentCreateScenarioData, UserContentCreateScenarioResponse, UserContentDeleteAgentData, UserContentDeleteAgentPersonalityData, UserContentDeleteAgentPersonalityResponse, UserContentDeleteAgentResponse, UserContentDeleteFeedbackData, UserContentDeleteFeedbackResponse, UserContentDeleteScenarioData, UserContentDeleteScenarioResponse, UserContentGetAgentVoicesData, UserContentGetAgentVoicesResponse, UserContentListMyAgentPersonalitiesData, UserContentListMyAgentPersonalitiesResponse, UserContentListMyAgentsData, UserContentListMyAgentsResponse, UserContentListMyFeedbackData, UserContentListMyFeedbackResponse, UserContentListMyScenariosData, UserContentListMyScenariosResponse, UserContentUpdateAgentData, UserContentUpdateAgentPersonalityData, UserContentUpdateAgentPersonalityResponse, UserContentUpdateAgentResponse, UserContentUpdateFeedbackData, UserContentUpdateFeedbackResponse, UserContentUpdateScenarioData, UserContentUpdateScenarioResponse, V1HealthCheckData } from '../types.gen';
 
 /**
  * Root
@@ -670,6 +670,30 @@ export const sessionsGetSimulationSessionRequest = <ThrowOnError extends boolean
 });
 
 /**
+ * Get Session Artifact
+ *
+ * Stream a private whiteboard snapshot through an ownership-checked FastAPI proxy.
+ */
+export const sessionsGetSessionArtifactRequest = <ThrowOnError extends boolean = false>(options: Options<SessionsGetSessionArtifactData, ThrowOnError>): HttpRequest<unknown> => (options?.client ?? client).requestOptions<unknown, ThrowOnError>({
+    responseStyle: 'data',
+    method: 'GET',
+    url: '/api/v1/sessions/{run_id}/artifacts/{turn_id}',
+    ...options
+});
+
+/**
+ * Export Simulation Session
+ *
+ * Export paired turn-by-turn IRB-safe research data as JSON, CSV, or offline ZIP.
+ */
+export const sessionsExportSimulationSessionRequest = <ThrowOnError extends boolean = false>(options: Options<SessionsExportSimulationSessionData, ThrowOnError>): HttpRequest<SessionsExportSimulationSessionResponse> => (options?.client ?? client).requestOptions<SessionsExportSimulationSessionResponse, ThrowOnError>({
+    responseStyle: 'data',
+    method: 'GET',
+    url: '/api/v1/sessions/{run_id}/export',
+    ...options
+});
+
+/**
  * Get Session Messages
  *
  * Return ADK conversation messages, inline coaching notes, and board version.
@@ -702,6 +726,18 @@ export const sessionsStreamSessionTurnRequest = <ThrowOnError extends boolean = 
     responseStyle: 'data',
     method: 'POST',
     url: '/api/v1/sessions/{run_id}/turn',
+    ...options
+});
+
+/**
+ * Get Session Whiteboard
+ *
+ * Return authoritative whiteboard state and deterministic narrator summary.
+ */
+export const sessionsGetSessionWhiteboardRequest = <ThrowOnError extends boolean = false>(options: Options<SessionsGetSessionWhiteboardData, ThrowOnError>): HttpRequest<SessionsGetSessionWhiteboardResponse> => (options?.client ?? client).requestOptions<SessionsGetSessionWhiteboardResponse, ThrowOnError>({
+    responseStyle: 'data',
+    method: 'GET',
+    url: '/api/v1/sessions/{run_id}/whiteboard',
     ...options
 });
 
@@ -1542,6 +1578,26 @@ export const sessionsGetSimulationSessionResource = <ThrowOnError extends boolea
 });
 
 /**
+ * Get Session Artifact
+ *
+ * Stream a private whiteboard snapshot through an ownership-checked FastAPI proxy.
+ */
+export const sessionsGetSessionArtifactResource = <ThrowOnError extends boolean = false>(options: () => Options<SessionsGetSessionArtifactData, ThrowOnError> | undefined) => httpResource<unknown>(() => {
+    const opts = options ? options() : undefined;
+    return opts ? sessionsGetSessionArtifactRequest(opts) : undefined;
+});
+
+/**
+ * Export Simulation Session
+ *
+ * Export paired turn-by-turn IRB-safe research data as JSON, CSV, or offline ZIP.
+ */
+export const sessionsExportSimulationSessionResource = <ThrowOnError extends boolean = false>(options: () => Options<SessionsExportSimulationSessionData, ThrowOnError> | undefined) => httpResource<SessionsExportSimulationSessionResponse>(() => {
+    const opts = options ? options() : undefined;
+    return opts ? sessionsExportSimulationSessionRequest(opts) : undefined;
+});
+
+/**
  * Get Session Messages
  *
  * Return ADK conversation messages, inline coaching notes, and board version.
@@ -1569,6 +1625,16 @@ export const sessionsCreateSessionSummaryFeedbackResource = <ThrowOnError extend
 export const sessionsStreamSessionTurnResource = <ThrowOnError extends boolean = false>(options: () => Options<SessionsStreamSessionTurnData, ThrowOnError> | undefined) => httpResource<unknown>(() => {
     const opts = options ? options() : undefined;
     return opts ? sessionsStreamSessionTurnRequest(opts) : undefined;
+});
+
+/**
+ * Get Session Whiteboard
+ *
+ * Return authoritative whiteboard state and deterministic narrator summary.
+ */
+export const sessionsGetSessionWhiteboardResource = <ThrowOnError extends boolean = false>(options: () => Options<SessionsGetSessionWhiteboardData, ThrowOnError> | undefined) => httpResource<SessionsGetSessionWhiteboardResponse>(() => {
+    const opts = options ? options() : undefined;
+    return opts ? sessionsGetSessionWhiteboardRequest(opts) : undefined;
 });
 
 /**

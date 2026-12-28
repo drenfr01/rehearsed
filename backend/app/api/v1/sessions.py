@@ -3,14 +3,17 @@
 import base64
 import binascii
 import uuid
+from dataclasses import dataclass
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
+from google.adk.artifacts import BaseArtifactService
 
 from app.api.v1.auth import get_current_user_from_any_token
 from app.api.v1.deps import (
     SummaryFeedbackGenerator,
     assert_scenario_access,
+    get_artifact_service,
     get_classroom_orchestrator,
     get_database_service,
     get_summary_feedback_generator,
@@ -19,13 +22,19 @@ from app.api.v1.deps import (
 )
 from app.core.adk.summary_feedback import SessionSummaryRequest
 from app.core.config import compute_research_subject_id, settings
+from app.core.domain import WhiteboardContext
 from app.core.limiter import limiter
 from app.core.protocols import ClassroomOrchestrator, TextToSpeech
+from app.core.whiteboard.artifacts import load_whiteboard_snapshot
+from app.core.whiteboard.engine import apply_board_ops, simplify_freehand_strokes
+from app.core.whiteboard.narrator import narrate_board
 from app.models.scenario import Scenario
 from app.models.simulation import OrchestratorBackend, SimulationSession
 from app.models.user import User
 from app.schemas.simulation import (
     DeleteSimulationSessionResponse,
+    ExportFormat,
+    ResearchExportResponse,
     SessionInlineFeedbackItem,
     SessionMessageItem,
     SessionMessagesResponse,
@@ -33,10 +42,12 @@ from app.schemas.simulation import (
     SessionTurnRequest,
     SimulationSessionCreateRequest,
     SimulationSessionResponse,
+    WhiteboardStateResponse,
 )
 from app.services.database.base import DatabaseService
 from app.services.database.simulation_session import TurnLeaseResult, TurnLeaseState
 from app.services.database.uow import UnitOfWork
+from app.services.research_export import build_export_zip, build_research_export, render_export_csv
 from app.services.session_turn import SessionTurnParams, execute_session_turn_events, stream_with_heartbeats
 
 router = APIRouter()
@@ -183,6 +194,33 @@ async def delete_simulation_session(
 
 
 _MAX_TURN_AUDIO_BYTES = 10 * 1024 * 1024
+_MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
+_ALLOWED_SNAPSHOT_MIME_TYPES = frozenset({"image/webp", "image/jpeg", "image/png"})
+
+
+@dataclass(frozen=True, slots=True)
+class _TurnRouteDeps:
+    """Bundled FastAPI dependencies for ``POST /{run_id}/turn`` (satisfies PLR0913)."""
+
+    database_service: DatabaseService
+    orchestrator: ClassroomOrchestrator
+    tts_service: TextToSpeech
+    artifact_service: BaseArtifactService
+
+
+def _get_turn_route_deps(
+    database_service: DatabaseService = Depends(get_database_service),
+    orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
+    tts_service: TextToSpeech = Depends(get_text_to_speech_service),
+    artifact_service: BaseArtifactService = Depends(get_artifact_service),
+) -> _TurnRouteDeps:
+    """Resolve services injected into the SSE turn route."""
+    return _TurnRouteDeps(
+        database_service=database_service,
+        orchestrator=orchestrator,
+        tts_service=tts_service,
+        artifact_service=artifact_service,
+    )
 
 
 def _decode_turn_audio(body: SessionTurnRequest) -> bytes | None:
@@ -202,33 +240,147 @@ def _decode_turn_audio(body: SessionTurnRequest) -> bytes | None:
     return audio_bytes
 
 
+@dataclass(frozen=True, slots=True)
+class _PreparedTurn:
+    """Output of short pre-LLM Tx 1 lease acquisition and whiteboard preview."""
+
+    run: SimulationSession
+    board_version: int
+    lease: TurnLeaseResult
+    audio_bytes: bytes | None
+    snapshot_bytes: bytes | None
+    whiteboard_context: WhiteboardContext | None
+
+
+def _decode_snapshot_bytes(body: SessionTurnRequest) -> bytes | None:
+    """Validate optional base64 whiteboard snapshot bytes (<= 2 MB, allowed MIME)."""
+    if not body.snapshot_base64 or not body.snapshot_base64.strip():
+        return None
+    if body.snapshot_mime_type.lower() not in _ALLOWED_SNAPSHOT_MIME_TYPES:
+        raise HTTPException(status_code=422, detail="Unsupported snapshot MIME type")
+    try:
+        raw = base64.b64decode(body.snapshot_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail="Invalid base64 snapshot payload")
+    if len(raw) > _MAX_SNAPSHOT_BYTES:
+        raise HTTPException(status_code=422, detail="Snapshot exceeds maximum allowed size of 2 MB")
+    return raw
+
+
+def _build_preview_whiteboard_context(
+    body: SessionTurnRequest,
+    *,
+    board_version: int,
+    committed_elements: list[dict[str, object]],
+    committed_strokes: list[dict[str, object]],
+    snapshot_bytes: bytes | None,
+) -> WhiteboardContext | None:
+    """Build an in-memory narrated whiteboard preview for LLM inference without mutating DB."""
+    if not (
+        body.board_diff
+        or body.freehand_strokes is not None
+        or body.focused_element_id
+        or snapshot_bytes
+        or committed_elements
+        or committed_strokes
+    ):
+        return None
+    preview_elements = apply_board_ops(
+        committed_elements,
+        body.board_diff,
+        actor_id="teacher",
+        turn_index=board_version + 1,
+    )
+    preview_strokes = (
+        simplify_freehand_strokes([s.model_dump(mode="json") for s in body.freehand_strokes])
+        if body.freehand_strokes is not None
+        else committed_strokes
+    )
+    diff_dicts = [action.model_dump(mode="json", exclude_none=True) for action in body.board_diff]
+    narrated = narrate_board(
+        preview_elements,
+        current_turn_diff=diff_dicts,
+        focused_element_id=body.focused_element_id,
+        freehand_stroke_count=len(preview_strokes),
+    )
+    return WhiteboardContext(
+        image_bytes=snapshot_bytes,
+        image_mime_type=body.snapshot_mime_type.lower(),
+        base_version=board_version,
+        board_diff=diff_dicts,
+        freehand_strokes=preview_strokes,
+        freehand_changed=body.freehand_changed,
+        focused_element_id=body.focused_element_id,
+        narrated_board=narrated,
+        current_elements=preview_elements,
+    )
+
+
 async def _prepare_turn_lease(
     database_service: DatabaseService,
     run_id: str,
     user_id: int,
     body: SessionTurnRequest,
-) -> tuple[SimulationSession, int, TurnLeaseResult, bytes | None]:
-    """Run short Tx 1 validating input, ownership, backend pinning, and turn idempotency lease."""
+) -> _PreparedTurn:
+    """Run short Tx 1 validating input, ownership, backend pinning, version, and lease."""
     audio_bytes = _decode_turn_audio(body)
+    snapshot_bytes = _decode_snapshot_bytes(body)
 
     async with database_service.unit_of_work() as uow:
         run = await _get_owned_run(uow, run_id, user_id)
-        assert_scenario_access(await uow.scenarios.get_scenario(run.scenario_id), user_id)
+        scenario = assert_scenario_access(await uow.scenarios.get_scenario(run.scenario_id), user_id)
         if str(run.orchestrator_backend) != OrchestratorBackend.ADK.value:
             raise HTTPException(
                 status_code=409,
                 detail="This simulation session is pinned to a non-ADK orchestrator backend.",
             )
+        wb_state = await uow.simulation_sessions.get_whiteboard_state(run_id)
+        board_version = wb_state.board_version if wb_state is not None else 0
+        elements = list(wb_state.elements or []) if wb_state is not None else []
+        strokes = list(wb_state.freehand_strokes or []) if wb_state is not None else []
+
         lease = await uow.simulation_sessions.acquire_turn_lease(
             run_id,
             body.turn_id,
             lease_seconds=settings.TURN_LEASE_TTL_SECONDS,
         )
-        board_version = await uow.simulation_sessions.get_whiteboard_version(run_id)
+        if (
+            lease.state == TurnLeaseState.ACQUIRED
+            and body.base_version is not None
+            and body.base_version != board_version
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Whiteboard version conflict.",
+                    "board_version": board_version,
+                    "elements": elements,
+                    "freehand_strokes": strokes,
+                },
+            )
 
     if lease.state == TurnLeaseState.IN_PROGRESS:
         raise HTTPException(status_code=409, detail="Turn is already in progress.")
-    return run, board_version, lease, audio_bytes
+
+    whiteboard_ctx = (
+        _build_preview_whiteboard_context(
+            body,
+            board_version=board_version,
+            committed_elements=elements,
+            committed_strokes=strokes,
+            snapshot_bytes=snapshot_bytes,
+        )
+        if scenario.whiteboard_enabled
+        else None
+    )
+    return _PreparedTurn(
+        run=run,
+        board_version=board_version,
+        lease=lease,
+        audio_bytes=audio_bytes,
+        snapshot_bytes=snapshot_bytes,
+        whiteboard_context=whiteboard_ctx,
+    )
 
 
 @router.post(
@@ -244,27 +396,28 @@ async def stream_session_turn(
     run_id: str,
     body: SessionTurnRequest,
     user: User = Depends(get_current_user_from_any_token),
-    database_service: DatabaseService = Depends(get_database_service),
-    orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
-    tts_service: TextToSpeech = Depends(get_text_to_speech_service),
+    deps: _TurnRouteDeps = Depends(_get_turn_route_deps),
 ) -> StreamingResponse:
     """Execute or replay an ADK classroom turn over Server-Sent Events."""
     assert user.id is not None  # noqa: S101
-    run, board_version, lease, audio_bytes = await _prepare_turn_lease(database_service, run_id, user.id, body)
+    prepared = await _prepare_turn_lease(deps.database_service, run_id, user.id, body)
     params = SessionTurnParams(
         run_id=run_id,
         user_id=user.id,
-        scenario_id=run.scenario_id,
+        scenario_id=prepared.run.scenario_id,
         body=body,
-        board_version=board_version,
-        lease=lease,
-        audio_bytes=audio_bytes,
+        board_version=prepared.board_version,
+        lease=prepared.lease,
+        audio_bytes=prepared.audio_bytes,
+        snapshot_bytes=prepared.snapshot_bytes,
+        whiteboard_context=prepared.whiteboard_context,
+        artifact_service=deps.artifact_service,
     )
     event_source = execute_session_turn_events(
         params,
-        orchestrator=orchestrator,
-        tts_service=tts_service,
-        database_service=database_service,
+        orchestrator=deps.orchestrator,
+        tts_service=deps.tts_service,
+        database_service=deps.database_service,
     )
     return StreamingResponse(
         stream_with_heartbeats(event_source, heartbeat_interval=settings.SSE_HEARTBEAT_INTERVAL_SECONDS),
@@ -325,3 +478,110 @@ async def create_session_summary_feedback(
     )
     summary = await summary_generator(summary_request, database_service=database_service)
     return SessionSummaryFeedbackResponse(run_id=run_id, summary_feedback=summary)
+
+
+@router.get("/{run_id}/whiteboard", response_model=WhiteboardStateResponse)
+async def get_session_whiteboard(
+    run_id: str,
+    user: User = Depends(get_current_user_from_any_token),
+    uow: UnitOfWork = Depends(get_uow),
+) -> WhiteboardStateResponse:
+    """Return authoritative whiteboard state and deterministic narrator summary."""
+    assert user.id is not None  # noqa: S101
+    await _get_owned_run(uow, run_id, user.id)
+    state = await uow.simulation_sessions.get_whiteboard_state(run_id)
+    if state is None:
+        return WhiteboardStateResponse(
+            run_id=run_id,
+            board_version=0,
+            elements=[],
+            freehand_strokes=[],
+            narrated_board=narrate_board([]),
+        )
+    elements = list(state.elements or [])
+    strokes = list(state.freehand_strokes or [])
+    return WhiteboardStateResponse(
+        run_id=run_id,
+        board_version=state.board_version,
+        elements=elements,
+        freehand_strokes=strokes,
+        narrated_board=narrate_board(elements, freehand_stroke_count=len(strokes)),
+    )
+
+
+@router.get("/{run_id}/artifacts/{turn_id}")
+async def get_session_artifact(
+    run_id: str,
+    turn_id: str,
+    user: User = Depends(get_current_user_from_any_token),
+    uow: UnitOfWork = Depends(get_uow),
+    artifact_service: BaseArtifactService = Depends(get_artifact_service),
+) -> Response:
+    """Stream a private whiteboard snapshot through an ownership-checked FastAPI proxy."""
+    assert user.id is not None  # noqa: S101
+    run = await _get_owned_run(uow, run_id, user.id)
+    filename = await uow.simulation_sessions.find_artifact_key_for_turn(run_id, turn_id)
+    if not filename:
+        raise HTTPException(status_code=404, detail="Artifact not found for this turn")
+    loaded = await load_whiteboard_snapshot(
+        artifact_service,
+        user_id=run.user_id,
+        run_id=run_id,
+        filename=filename,
+    )
+    if loaded is None:
+        raise HTTPException(status_code=404, detail="Artifact bytes not found")
+    data, mime_type = loaded
+    return Response(
+        content=data,
+        media_type=mime_type,
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
+@router.get(
+    "/{run_id}/export",
+    response_model=ResearchExportResponse,
+    responses={
+        200: {
+            "content": {
+                "application/json": {},
+                "text/csv": {"schema": {"type": "string"}},
+                "application/zip": {"schema": {"type": "string", "format": "binary"}},
+            }
+        }
+    },
+)
+async def export_simulation_session(
+    run_id: str,
+    format: ExportFormat = ExportFormat.JSON,
+    user: User = Depends(get_current_user_from_any_token),
+    uow: UnitOfWork = Depends(get_uow),
+    orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
+    artifact_service: BaseArtifactService = Depends(get_artifact_service),
+) -> ResearchExportResponse | Response:
+    """Export paired turn-by-turn IRB-safe research data as JSON, CSV, or offline ZIP."""
+    assert user.id is not None  # noqa: S101
+    run = await _get_owned_run(uow, run_id, user.id)
+    history = await uow.simulation_sessions.list_whiteboard_history(run_id)
+    snapshot = await orchestrator.get_session_snapshot(run_id, user.id)
+    export = build_research_export(
+        run,
+        messages=list(snapshot.get("messages", [])),
+        inline_feedback=list(snapshot.get("inline_feedback", [])),
+        whiteboard_history=history,
+    )
+    if format == ExportFormat.CSV:
+        return Response(
+            content=render_export_csv(export),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{run_id}_export.csv"'},
+        )
+    if format == ExportFormat.ZIP:
+        archive = await build_export_zip(export, artifact_service=artifact_service, user_id=run.user_id)
+        return Response(
+            content=archive,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{run_id}_export.zip"'},
+        )
+    return export

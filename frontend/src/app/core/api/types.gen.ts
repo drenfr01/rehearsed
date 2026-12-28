@@ -592,6 +592,13 @@ export type DeleteUserResponse = {
 };
 
 /**
+ * ExportFormat
+ *
+ * Supported paired research export formats.
+ */
+export type ExportFormat = 'json' | 'csv' | 'zip';
+
+/**
  * FeedbackCreate
  *
  * Request model for creating a feedback.
@@ -798,6 +805,30 @@ export type FeedbackUpdate = {
 };
 
 /**
+ * FreehandStroke
+ *
+ * Simplified teacher freehand ink stroke stored in normalized virtual coords.
+ */
+export type FreehandStroke = {
+    /**
+     * Color
+     */
+    color?: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Points
+     */
+    points?: Array<number>;
+    /**
+     * Width
+     */
+    width?: number;
+};
+
+/**
  * HTTPValidationError
  */
 export type HttpValidationError = {
@@ -863,6 +894,109 @@ export type RegistrationResponse = {
      * Success message
      */
     message: string;
+};
+
+/**
+ * ResearchExportResponse
+ *
+ * Pseudonymized research export payload (never contains raw user_id or email).
+ */
+export type ResearchExportResponse = {
+    /**
+     * App Version
+     */
+    app_version: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * In The Moment Feedback Enabled
+     */
+    in_the_moment_feedback_enabled: boolean;
+    mode: SimulationMode;
+    /**
+     * Prompt Template Version
+     */
+    prompt_template_version: string;
+    /**
+     * Research Subject Id
+     */
+    research_subject_id: string;
+    /**
+     * Resolved Llm Config
+     */
+    resolved_llm_config: {
+        [key: string]: unknown;
+    };
+    /**
+     * Run Id
+     */
+    run_id: string;
+    /**
+     * Scenario Snapshot
+     */
+    scenario_snapshot: {
+        [key: string]: unknown;
+    };
+    /**
+     * Turns
+     */
+    turns?: Array<ResearchExportTurnRecord>;
+    /**
+     * Whiteboard Enabled
+     */
+    whiteboard_enabled: boolean;
+};
+
+/**
+ * ResearchExportTurnRecord
+ *
+ * Single paired turn record combining ADK dialogue, board diff, artifact, and feedback.
+ */
+export type ResearchExportTurnRecord = {
+    /**
+     * Actor
+     */
+    actor: string;
+    /**
+     * Board Diff
+     */
+    board_diff?: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * Board Version
+     */
+    board_version?: number;
+    /**
+     * Fallback Triggered
+     */
+    fallback_triggered?: boolean;
+    /**
+     * Feedback Text
+     */
+    feedback_text?: string;
+    /**
+     * Focused Element Id
+     */
+    focused_element_id?: string | null;
+    /**
+     * Snapshot File
+     */
+    snapshot_file?: string | null;
+    /**
+     * Turn Id
+     */
+    turn_id: string;
+    /**
+     * Turn Index
+     */
+    turn_index: number;
+    /**
+     * Utterance Text
+     */
+    utterance_text: string;
 };
 
 /**
@@ -1467,11 +1601,53 @@ export type SessionTurnRequest = {
      */
     audio_mime_type?: string;
     /**
+     * Base Version
+     *
+     * Optimistic concurrency whiteboard version
+     */
+    base_version?: number | null;
+    /**
+     * Board Diff
+     *
+     * Teacher semantic whiteboard mutations for this turn
+     */
+    board_diff?: Array<WhiteboardAction>;
+    /**
+     * Focused Element Id
+     *
+     * Pinned or highlighted element ID for this turn
+     */
+    focused_element_id?: string | null;
+    /**
+     * Freehand Changed
+     *
+     * True only when freehand ink changed since last turn
+     */
+    freehand_changed?: boolean;
+    /**
+     * Freehand Strokes
+     *
+     * Optional updated teacher freehand stroke vectors
+     */
+    freehand_strokes?: Array<FreehandStroke> | null;
+    /**
      * Include Audio
      *
      * Whether to synthesize student TTS audio
      */
     include_audio?: boolean;
+    /**
+     * Snapshot Base64
+     *
+     * Optional downscaled base64 JPEG/WebP/PNG snapshot (<= 2 MB)
+     */
+    snapshot_base64?: string | null;
+    /**
+     * Snapshot Mime Type
+     *
+     * MIME type of snapshot_base64
+     */
+    snapshot_mime_type?: string;
     /**
      * Target Agent Id
      *
@@ -1815,6 +1991,103 @@ export type ValidationError = {
      * Error Type
      */
     type: string;
+};
+
+/**
+ * WhiteboardAction
+ *
+ * Single semantic mutation targeting the shared whiteboard.
+ */
+export type WhiteboardAction = {
+    action: WhiteboardActionType;
+    /**
+     * Color
+     */
+    color?: string | null;
+    /**
+     * Element Id
+     */
+    element_id?: string | null;
+    /**
+     * Imperfections
+     */
+    imperfections?: Array<WhiteboardImperfectionFlag>;
+    /**
+     * Item Count
+     */
+    item_count?: number | null;
+    /**
+     * Label
+     */
+    label?: string | null;
+    /**
+     * Linked Concept
+     */
+    linked_concept?: string | null;
+    /**
+     * Slope
+     */
+    slope?: number | null;
+    /**
+     * Y Intercept
+     */
+    y_intercept?: number | null;
+};
+
+/**
+ * WhiteboardActionType
+ *
+ * Finite set of semantic whiteboard mutations emitted by teachers or students.
+ */
+export type WhiteboardActionType = 'add_group' | 'plot_linear_equation' | 'update_element' | 'label_element' | 'highlight' | 'link_color' | 'erase' | 'clear_board' | 'no_change';
+
+/**
+ * WhiteboardImperfectionFlag
+ *
+ * Optional authentic hand-drawn student imperfection markers.
+ */
+export type WhiteboardImperfectionFlag = 'missing_labels' | 'unequal_spacing' | 'crossed_out';
+
+/**
+ * WhiteboardStateResponse
+ *
+ * Authoritative whiteboard state restored on page load or 409 conflict sync.
+ */
+export type WhiteboardStateResponse = {
+    /**
+     * Board Version
+     *
+     * Authoritative board version
+     */
+    board_version: number;
+    /**
+     * Elements
+     *
+     * Structured primitives
+     */
+    elements?: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * Freehand Strokes
+     *
+     * Simplified freehand strokes
+     */
+    freehand_strokes?: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * Narrated Board
+     *
+     * Deterministic BoardNarrator accessibility summary
+     */
+    narrated_board?: string;
+    /**
+     * Run Id
+     *
+     * Simulation run UUID
+     */
+    run_id: string;
 };
 
 /**
@@ -3025,6 +3298,70 @@ export type SessionsGetSimulationSessionResponses = {
 
 export type SessionsGetSimulationSessionResponse = SessionsGetSimulationSessionResponses[keyof SessionsGetSimulationSessionResponses];
 
+export type SessionsGetSessionArtifactData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+        /**
+         * Turn Id
+         */
+        turn_id: string;
+    };
+    query?: never;
+    url: '/api/v1/sessions/{run_id}/artifacts/{turn_id}';
+};
+
+export type SessionsGetSessionArtifactErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SessionsGetSessionArtifactError = SessionsGetSessionArtifactErrors[keyof SessionsGetSessionArtifactErrors];
+
+export type SessionsGetSessionArtifactResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type SessionsExportSimulationSessionData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: {
+        format?: ExportFormat;
+    };
+    url: '/api/v1/sessions/{run_id}/export';
+};
+
+export type SessionsExportSimulationSessionErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SessionsExportSimulationSessionError = SessionsExportSimulationSessionErrors[keyof SessionsExportSimulationSessionErrors];
+
+export type SessionsExportSimulationSessionResponses = {
+    /**
+     * Successful Response
+     */
+    200: ResearchExportResponse;
+};
+
+export type SessionsExportSimulationSessionResponse = SessionsExportSimulationSessionResponses[keyof SessionsExportSimulationSessionResponses];
+
 export type SessionsGetSessionMessagesData = {
     body?: never;
     path: {
@@ -3112,6 +3449,36 @@ export type SessionsStreamSessionTurnResponses = {
      */
     200: unknown;
 };
+
+export type SessionsGetSessionWhiteboardData = {
+    body?: never;
+    path: {
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: never;
+    url: '/api/v1/sessions/{run_id}/whiteboard';
+};
+
+export type SessionsGetSessionWhiteboardErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SessionsGetSessionWhiteboardError = SessionsGetSessionWhiteboardErrors[keyof SessionsGetSessionWhiteboardErrors];
+
+export type SessionsGetSessionWhiteboardResponses = {
+    /**
+     * Successful Response
+     */
+    200: WhiteboardStateResponse;
+};
+
+export type SessionsGetSessionWhiteboardResponse = SessionsGetSessionWhiteboardResponses[keyof SessionsGetSessionWhiteboardResponses];
 
 export type UserContentListMyAgentPersonalitiesData = {
     body?: never;

@@ -62,3 +62,4 @@ resource "google_storage_bucket_iam_member" "cloud_run_artifacts_object_admin" {
   role   = "roles/storage.objectAdmin"
   member = "serviceAccount:${var.cloud_run_service_account_email}"
 }
+

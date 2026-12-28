@@ -31,10 +31,7 @@ def test_requirements_txt_removed():
 def test_pyproject_excludes_dev_and_retired_packages_from_prod_deps():
     """Dev tools and unused/unmaintained libraries must not appear in [project].dependencies."""
     data = tomllib.loads((BACKEND_DIR / "pyproject.toml").read_text())
-    deps = {
-        dep.split(">")[0].split("<")[0].split("=")[0].split("[")[0].strip().lower()
-        for dep in data["project"]["dependencies"]
-    }
+    deps = {dep.split(">")[0].split("<")[0].split("=")[0].split("[")[0].strip().lower() for dep in data["project"]["dependencies"]}
 
     forbidden = {
         "black",

@@ -8,6 +8,7 @@ TurnStreamEventType = Literal[
     "guardrail_blocked",
     "student_text_delta",
     "student_response",
+    "whiteboard_update",
     "student_audio_chunk",
     "student_audio",
     "inline_feedback",
@@ -22,12 +23,15 @@ class WhiteboardContext:
     """Whiteboard state and optional snapshot attached to a single classroom turn."""
 
     image_bytes: bytes | None = None
+    image_mime_type: str = "image/webp"
     snapshot_key: str | None = None
     base_version: int = 0
     board_diff: list[dict[str, Any]] = field(default_factory=list)
     freehand_strokes: list[dict[str, Any]] = field(default_factory=list)
+    freehand_changed: bool = False
     focused_element_id: str | None = None
     narrated_board: str = ""
+    current_elements: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)

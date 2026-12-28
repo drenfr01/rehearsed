@@ -1,10 +1,12 @@
 """Pydantic DTOs for simulation practice run endpoints."""
 
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.core.whiteboard.schemas import FreehandStroke, WhiteboardAction
 from app.models.simulation import InlineFeedbackStatus, OrchestratorBackend, SimulationMode
 from app.schemas.graph import SummaryFeedbackResponse
 
@@ -58,6 +60,21 @@ class SessionTurnRequest(BaseModel):
     )
     target_agent_id: str | None = Field(default=None, description="Optional explicit student ID click target")
     include_audio: bool = Field(default=True, description="Whether to synthesize student TTS audio")
+    base_version: int | None = Field(default=None, ge=0, description="Optimistic concurrency whiteboard version")
+    board_diff: list[WhiteboardAction] = Field(
+        default_factory=list, description="Teacher semantic whiteboard mutations for this turn"
+    )
+    freehand_strokes: list[FreehandStroke] | None = Field(
+        default=None, description="Optional updated teacher freehand stroke vectors"
+    )
+    freehand_changed: bool = Field(default=False, description="True only when freehand ink changed since last turn")
+    focused_element_id: str | None = Field(
+        default=None, max_length=64, description="Pinned or highlighted element ID for this turn"
+    )
+    snapshot_base64: str | None = Field(
+        default=None, description="Optional downscaled base64 JPEG/WebP/PNG snapshot (<= 2 MB)"
+    )
+    snapshot_mime_type: str = Field(default="image/webp", max_length=32, description="MIME type of snapshot_base64")
 
 
 class SessionMessageItem(BaseModel):
@@ -94,3 +111,52 @@ class SessionSummaryFeedbackResponse(BaseModel):
     summary_feedback: SummaryFeedbackResponse | str = Field(
         ..., description="Structured summary feedback or fallback message"
     )
+
+
+class WhiteboardStateResponse(BaseModel):
+    """Authoritative whiteboard state restored on page load or 409 conflict sync."""
+
+    run_id: str = Field(..., description="Simulation run UUID")
+    board_version: int = Field(..., ge=0, description="Authoritative board version")
+    elements: list[dict[str, Any]] = Field(default_factory=list, description="Structured primitives")
+    freehand_strokes: list[dict[str, Any]] = Field(default_factory=list, description="Simplified freehand strokes")
+    narrated_board: str = Field(default="", description="Deterministic BoardNarrator accessibility summary")
+
+
+class ExportFormat(StrEnum):
+    """Supported paired research export formats."""
+
+    JSON = "json"
+    CSV = "csv"
+    ZIP = "zip"
+
+
+class ResearchExportTurnRecord(BaseModel):
+    """Single paired turn record combining ADK dialogue, board diff, artifact, and feedback."""
+
+    turn_index: int = Field(..., ge=0)
+    turn_id: str
+    actor: str
+    utterance_text: str
+    focused_element_id: str | None = None
+    board_diff: list[dict[str, Any]] = Field(default_factory=list)
+    board_version: int = 0
+    snapshot_file: str | None = None
+    feedback_text: str = ""
+    fallback_triggered: bool = False
+
+
+class ResearchExportResponse(BaseModel):
+    """Pseudonymized research export payload (never contains raw user_id or email)."""
+
+    run_id: str
+    research_subject_id: str
+    mode: SimulationMode
+    app_version: str
+    prompt_template_version: str
+    whiteboard_enabled: bool
+    in_the_moment_feedback_enabled: bool
+    scenario_snapshot: dict[str, Any]
+    resolved_llm_config: dict[str, Any]
+    created_at: datetime
+    turns: list[ResearchExportTurnRecord] = Field(default_factory=list)

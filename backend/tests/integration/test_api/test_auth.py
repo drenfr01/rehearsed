@@ -246,19 +246,30 @@ class TestSessions:
             "/api/v1/auth/sessions",
             headers={"Authorization": f"Bearer {missing_sess_tok.access_token}"},
         )
-        assert missing_sess.status_code in (401, 404)
+        assert missing_sess.status_code == 401
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="PR 3: get_current_user_from_any_token lets malformed-JWT ValueError propagate as 500 instead of 401",
-    )
     async def test_get_sessions_malformed_jwt_returns_401(self, async_client: AsyncClient):
-        """Malformed bearer tokens should return 401, not unhandled ValueError."""
+        """Malformed bearer tokens return uniform 401, not unhandled ValueError."""
         resp = await async_client.get(
             "/api/v1/auth/sessions",
             headers={"Authorization": "Bearer not-a-jwt"},
         )
         assert resp.status_code == 401
+
+    async def test_session_auth_failures_are_uniform_401(self, async_client: AsyncClient):
+        """Malformed or missing-session bearer tokens return 401 on session-protected routes."""
+        bad = await async_client.delete(
+            "/api/v1/auth/session/some-id",
+            headers={"Authorization": "Bearer not-a-jwt"},
+        )
+        assert bad.status_code == 401
+
+        missing_sess_tok = create_access_token("missing-session-id", token_type="session")
+        missing = await async_client.delete(
+            "/api/v1/auth/session/missing-session-id",
+            headers={"Authorization": f"Bearer {missing_sess_tok.access_token}"},
+        )
+        assert missing.status_code == 401
 
     async def test_session_creation_with_deleted_session_returns_401(
         self,

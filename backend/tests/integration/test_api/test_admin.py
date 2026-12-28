@@ -487,7 +487,7 @@ class TestAdminFeedback:
             "/api/v1/admin/users",
             headers={"Authorization": "Bearer not-a-jwt"},
         )
-        assert bad.status_code in (401, 422)
+        assert bad.status_code == 401
 
         missing = create_access_token("missing-admin-sess", token_type="session")
         resp = await async_client.get(

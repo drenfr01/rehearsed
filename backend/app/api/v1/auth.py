@@ -19,7 +19,7 @@ from fastapi.security import (
     HTTPBearer,
 )
 
-from app.api.v1.deps import get_database_service
+from app.api.v1.deps import get_database_service, unauthorized_exception
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
@@ -66,37 +66,23 @@ async def get_current_user(
         HTTPException: If the token is invalid or missing.
     """
     try:
-        # Sanitize token
         token = sanitize_string(credentials.credentials)
-
         user_id = verify_token(token, expected_type="user")
         if user_id is None:
             logger.error("invalid_token", token_part=token[:10] + "...")
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+            raise unauthorized_exception()
 
-        # Verify user exists in database
         user_id_int = int(user_id)
-        user = await database_service.users.get_user(user_id_int)
-        if user is None:
-            logger.error("user_not_found", user_id=user_id_int)
-            raise HTTPException(
-                status_code=404,
-                detail="User not found",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        return user
     except ValueError as ve:
         logger.error("token_validation_failed", error=str(ve), exc_info=True)
-        raise HTTPException(
-            status_code=422,
-            detail="Invalid token format",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise unauthorized_exception()
+
+    user = await database_service.users.get_user(user_id_int)
+    if user is None:
+        logger.error("user_not_found", user_id=user_id_int)
+        raise unauthorized_exception()
+
+    return user
 
 
 async def get_current_session(
@@ -116,39 +102,22 @@ async def get_current_session(
         HTTPException: If the token is invalid or missing.
     """
     try:
-        # Sanitize token
         token = sanitize_string(credentials.credentials)
-
         session_id = verify_token(token, expected_type="session")
         if session_id is None:
             logger.error("session_id_not_found", token_part=token[:10] + "...")
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        # Sanitize session_id before using it
+            raise unauthorized_exception()
         session_id = sanitize_string(session_id)
-
-        # Verify session exists in database
-        session = await database_service.sessions.get_session(session_id)
-        if session is None:
-            logger.error("session_not_found", session_id=session_id)
-            raise HTTPException(
-                status_code=404,
-                detail="Session not found",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        return session
     except ValueError as ve:
         logger.error("token_validation_failed", error=str(ve), exc_info=True)
-        raise HTTPException(
-            status_code=422,
-            detail="Invalid token format",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise unauthorized_exception()
+
+    session = await database_service.sessions.get_session(session_id)
+    if session is None:
+        logger.error("session_not_found", session_id=session_id)
+        raise unauthorized_exception()
+
+    return session
 
 
 async def get_current_user_from_any_token(
@@ -163,21 +132,13 @@ async def get_current_user_from_any_token(
     """
     try:
         token = sanitize_string(credentials.credentials)
+        result = verify_token_any_type(token)
     except ValueError as ve:
         logger.error("token_validation_failed", error=str(ve), exc_info=True)
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid authentication credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise unauthorized_exception()
 
-    result = verify_token_any_type(token)
     if result is None:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid authentication credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise unauthorized_exception()
 
     subject, token_type = result
 
@@ -185,34 +146,18 @@ async def get_current_user_from_any_token(
         try:
             user_id = int(subject)
         except (ValueError, TypeError):
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+            raise unauthorized_exception()
         user = await database_service.users.get_user(user_id)
     elif token_type == TokenType.SESSION:
         session = await database_service.sessions.get_session(subject)
         if session is None:
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+            raise unauthorized_exception()
         user = await database_service.users.get_user(session.user_id)
     else:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid authentication credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise unauthorized_exception()
 
     if user is None:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid authentication credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise unauthorized_exception()
     return user
 
 
@@ -258,7 +203,7 @@ async def register(
             is_approved=False,
         )
 
-        logger.info("user_registered_pending_approval", email=sanitized_email, user_id=user.id)
+        logger.info("user_registered_pending_approval", user_id=user.id)
 
         return RegistrationResponse(
             message="Registration successful. Your account is pending admin approval.",

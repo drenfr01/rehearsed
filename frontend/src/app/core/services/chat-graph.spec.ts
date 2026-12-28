@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+import { fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { ChatGraphService } from './chat-graph.service';
@@ -226,5 +226,166 @@ describe('ChatGraphService', () => {
 
       expect(freshService.loadedGraphMessages()).toEqual([]);
     });
+
+    it('should strip audio_base64 before persisting messages to localStorage', () => {
+      const responseWithAudio: ChatResponse = {
+        messages: [],
+        interrupt_task: 'student_response',
+        interrupt_value: 'Hello!',
+        interrupt_value_type: 'text',
+        student_responses: [
+          {
+            student_response: 'Hello!',
+            student_details: {
+              id: 'a1',
+              name: 'Alice',
+              objective: '',
+              instructions: '',
+              constraints: '',
+            },
+            student_personality: { id: '1', name: 'Curious', personality_description: '' },
+            audio_id: 'aud-1',
+            audio_base64: 'QUJDREVGRw==',
+          },
+        ],
+        inline_feedback: ['Good'],
+        feedback_request_id: '',
+        summary_feedback: '',
+        summary: '',
+        answering_student: 0,
+        appropriate_response: true,
+        appropriate_explanation: '',
+        learning_goals_achieved: false,
+        transcribed_text: '',
+        interrupt: [],
+      };
+
+      service
+        .sendGraphRequest(
+          {
+            messages: [{ role: 'user', content: 'Hi' }],
+            is_resumption: false,
+            resumption_text: '',
+            resumption_approved: false,
+          },
+          true,
+        )
+        .subscribe();
+
+      httpTesting.expectOne(`${environment.baseUrl}/api/v1/chatbot/chat`).flush(responseWithAudio);
+      TestBed.flushEffects();
+
+      const persisted = JSON.parse(localStorage.getItem('chat_graph_messages') || '[]') as Array<
+        Record<string, unknown>
+      >;
+      const assistant = persisted.find((m) => m['role'] === 'assistant');
+      expect(assistant).toBeTruthy();
+      expect(assistant!['audio_base64']).toBeUndefined();
+      expect(assistant!['audio_id']).toBe('aud-1');
+    });
+
+    it('should swallow localStorage QuotaExceededError without crashing', () => {
+      spyOn(localStorage, 'setItem').and.throwError(
+        new DOMException('Quota exceeded', 'QuotaExceededError'),
+      );
+      spyOn(console, 'warn');
+
+      service
+        .sendGraphRequest(
+          {
+            messages: [{ role: 'user', content: 'Hi' }],
+            is_resumption: false,
+            resumption_text: '',
+            resumption_approved: false,
+          },
+          true,
+        )
+        .subscribe();
+      httpTesting.expectOne(`${environment.baseUrl}/api/v1/chatbot/chat`).flush({
+        messages: [],
+        interrupt_task: '',
+        interrupt_value: '',
+        interrupt_value_type: 'text',
+        student_responses: [],
+        inline_feedback: ['ok'],
+        feedback_request_id: '',
+        summary_feedback: '',
+        summary: '',
+        answering_student: 0,
+        appropriate_response: true,
+        appropriate_explanation: '',
+        learning_goals_achieved: false,
+        transcribed_text: '',
+        interrupt: [],
+      });
+
+      expect(() => TestBed.flushEffects()).not.toThrow();
+      expect(console.warn).toHaveBeenCalled();
+    });
+
+    it('should evict oldest audio cache entries past the bound', fakeAsync(() => {
+      const makeResp = (idx: number): ChatResponse => ({
+        messages: [],
+        interrupt_task: 'student_response',
+        interrupt_value: `Msg ${idx}`,
+        interrupt_value_type: 'text',
+        student_responses: [
+          {
+            student_response: `Msg ${idx}`,
+            student_details: {
+              id: 'a1',
+              name: 'Alice',
+              objective: '',
+              instructions: '',
+              constraints: '',
+            },
+            student_personality: { id: '1', name: 'Curious', personality_description: '' },
+            audio_id: `aud-${idx}`,
+            audio_base64: `b64-${idx}`,
+          },
+        ],
+        inline_feedback: ['ok'],
+        feedback_request_id: '',
+        summary_feedback: '',
+        summary: '',
+        answering_student: 0,
+        appropriate_response: true,
+        appropriate_explanation: '',
+        learning_goals_achieved: false,
+        transcribed_text: '',
+        interrupt: [],
+      });
+
+      for (let i = 0; i < 21; i++) {
+        service
+          .sendGraphRequest(
+            {
+              messages: [{ role: 'user', content: `Q${i}` }],
+              is_resumption: false,
+              resumption_text: '',
+              resumption_approved: false,
+            },
+            true,
+          )
+          .subscribe();
+        httpTesting.expectOne(`${environment.baseUrl}/api/v1/chatbot/chat`).flush(makeResp(i));
+      }
+
+      // Most recent entry is still cached (no HTTP call)
+      let latestAudio = '';
+      service.ensureTtsAudio('aud-20').subscribe((val) => (latestAudio = val));
+      expect(latestAudio).toBe('b64-20');
+
+      // Oldest entry (aud-0) was evicted from cache and message audio_base64 cleared
+      const evictedMsg = service.loadedGraphMessages().find((m) => m.audio_id === 'aud-0');
+      expect(evictedMsg?.audio_base64).toBeUndefined();
+      service.ensureTtsAudio('aud-0').subscribe();
+      tick(0);
+      const refetch = httpTesting.expectOne(`${environment.baseUrl}/api/v1/tts/aud-0`);
+      refetch.flush({ status: 'ready', audio_base64: 'refetched-0' });
+      expect(service.loadedGraphMessages().find((m) => m.audio_id === 'aud-0')?.audio_base64).toBe(
+        'refetched-0',
+      );
+    }));
   });
 });

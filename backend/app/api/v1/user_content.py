@@ -16,7 +16,7 @@ from fastapi.security import (
 )
 
 from app.api.v1.chatbot import agent as langgraph_agent
-from app.api.v1.deps import get_database_service
+from app.api.v1.deps import get_database_service, unauthorized_exception
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
@@ -71,69 +71,42 @@ async def get_current_user_from_session(
     try:
         token = sanitize_string(credentials.credentials)
         result = verify_token_any_type(token)
-
         if result is None:
             logger.error("invalid_token", token_part=token[:10] + "...")
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
+            raise unauthorized_exception()
         subject, token_type = result
-
         if token_type == TokenType.SESSION:
             subject = sanitize_string(subject)
-            session = await database_service.sessions.get_session(subject)
-            if session is None:
-                raise HTTPException(
-                    status_code=401,
-                    detail="Invalid authentication credentials",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-            user = await database_service.users.get_user(session.user_id)
-        elif token_type == TokenType.USER:
-            try:
-                user_id = int(subject)
-            except (ValueError, TypeError):
-                raise HTTPException(
-                    status_code=401,
-                    detail="Invalid authentication credentials",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-            user = await database_service.users.get_user(user_id)
-        else:
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        if user is None:
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid authentication credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        # Verify user is approved
-        if not user.is_approved:
-            logger.warning("unapproved_user_access_attempt", user_id=user.id)
-            raise HTTPException(
-                status_code=403,
-                detail="Account pending approval",
-            )
-
-        return user
-    except HTTPException:
-        raise
     except ValueError as ve:
         logger.error("token_validation_failed", error=str(ve), exc_info=True)
+        raise unauthorized_exception()
+
+    if token_type == TokenType.SESSION:
+        session = await database_service.sessions.get_session(subject)
+        if session is None:
+            raise unauthorized_exception()
+        user = await database_service.users.get_user(session.user_id)
+    elif token_type == TokenType.USER:
+        try:
+            user_id = int(subject)
+        except (ValueError, TypeError):
+            raise unauthorized_exception()
+        user = await database_service.users.get_user(user_id)
+    else:
+        raise unauthorized_exception()
+
+    if user is None:
+        raise unauthorized_exception()
+
+    # Verify user is approved
+    if not user.is_approved:
+        logger.warning("unapproved_user_access_attempt", user_id=user.id)
         raise HTTPException(
-            status_code=422,
-            detail="Invalid token format",
-            headers={"WWW-Authenticate": "Bearer"},
+            status_code=403,
+            detail="Account pending approval",
         )
+
+    return user
 
 
 # ========== AgentVoice Endpoints ==========
@@ -380,6 +353,7 @@ async def copy_scenario_to_local(
             overview=new_scenario.overview,
             system_instructions=new_scenario.system_instructions,
             initial_prompt=new_scenario.initial_prompt,
+            teaching_objectives=new_scenario.teaching_objectives or "",
             created_at=new_scenario.created_at,
         )
     except HTTPException:

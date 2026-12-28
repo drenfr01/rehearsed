@@ -473,3 +473,62 @@ class TestChatbotErrorPaths:
         )
         assert resp.status_code == 200
         assert "stream boom" in resp.text
+
+    async def test_chatbot_endpoints_reject_other_users_private_scenario(
+        self,
+        async_client: AsyncClient,
+        authenticated_headers: dict,
+        db_session,
+        mock_langgraph_agent,
+        mock_text_to_speech_service,
+    ):
+        """Chat, stream, and messages return 403 if current scenario belongs to another user."""
+        import uuid
+
+        from app.models.scenario import Scenario
+        from app.models.user import User
+        from app.services.database import database_service
+
+        other = User(
+            email=f"other-chat-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password=User.hash_password("ValidPassword123!"),
+            is_approved=True,
+        )
+        db_session.add(other)
+        db_session.commit()
+        db_session.refresh(other)
+
+        private_s = Scenario(
+            name="Other User Private",
+            description="Private",
+            overview="Private",
+            system_instructions="Private",
+            initial_prompt="Hi",
+            teaching_objectives="Obj",
+            owner_id=other.id,
+        )
+        db_session.add(private_s)
+        db_session.commit()
+        db_session.refresh(private_s)
+
+        database_service.scenarios.set_scenario(private_s.id)
+
+        chat_resp = await async_client.post(
+            "/api/v1/chatbot/chat",
+            headers=authenticated_headers,
+            json={"messages": [{"role": "user", "content": "Hello"}]},
+        )
+        assert chat_resp.status_code == 403
+
+        stream_resp = await async_client.post(
+            "/api/v1/chatbot/chat/stream",
+            headers=authenticated_headers,
+            json={"messages": [{"role": "user", "content": "Hello"}]},
+        )
+        assert stream_resp.status_code == 403
+
+        msg_resp = await async_client.get(
+            "/api/v1/chatbot/messages",
+            headers=authenticated_headers,
+        )
+        assert msg_resp.status_code == 403

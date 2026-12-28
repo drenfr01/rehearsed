@@ -8,7 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.core.logging import logger
-from app.models.simulation import SimulationSession, WhiteboardState
+from app.models.simulation import (
+    InlineFeedbackRecord,
+    InlineFeedbackStatus,
+    SimulationSession,
+    WhiteboardState,
+)
 
 
 class SimulationSessionRepository:
@@ -73,3 +78,54 @@ class SimulationSessionRepository:
         await self._session.flush()
         await self._session.refresh(state)
         return state
+
+    async def upsert_inline_feedback(
+        self,
+        session_id: str,
+        turn_id: str,
+        feedback_items: list[str],
+        status: InlineFeedbackStatus = InlineFeedbackStatus.READY,
+    ) -> InlineFeedbackRecord:
+        """Create or update turn-keyed inline coaching feedback and flush."""
+        existing = await self.get_inline_feedback(session_id, turn_id)
+        if existing is not None:
+            existing.feedback_items = list(feedback_items)
+            existing.status = status
+            self._session.add(existing)
+            await self._session.flush()
+            await self._session.refresh(existing)
+            return existing
+
+        record = InlineFeedbackRecord(
+            session_id=session_id,
+            turn_id=turn_id,
+            feedback_items=list(feedback_items),
+            status=status,
+        )
+        self._session.add(record)
+        await self._session.flush()
+        await self._session.refresh(record)
+        return record
+
+    async def get_inline_feedback(
+        self,
+        session_id: str,
+        turn_id: str,
+    ) -> InlineFeedbackRecord | None:
+        """Fetch inline feedback for a single ``(session_id, turn_id)`` pair."""
+        statement = select(InlineFeedbackRecord).where(
+            col(InlineFeedbackRecord.session_id) == session_id,
+            col(InlineFeedbackRecord.turn_id) == turn_id,
+        )
+        result = await self._session.execute(statement)
+        return result.scalars().first()
+
+    async def list_inline_feedback(self, session_id: str) -> list[InlineFeedbackRecord]:
+        """List all persisted inline feedback records for ``session_id``."""
+        statement = (
+            select(InlineFeedbackRecord)
+            .where(col(InlineFeedbackRecord.session_id) == session_id)
+            .order_by(col(InlineFeedbackRecord.id))
+        )
+        result = await self._session.execute(statement)
+        return list(result.scalars().all())

@@ -19,11 +19,7 @@ def _get_model_kwargs() -> dict[str, Any]:
     if settings.ENVIRONMENT == Environment.DEVELOPMENT:
         return {"top_p": 0.8}
     if settings.ENVIRONMENT == Environment.PRODUCTION:
-        return {
-            "top_p": 0.95,
-            "presence_penalty": 0.1,
-            "frequency_penalty": 0.1,
-        }
+        return {"top_p": 0.95}
     return {}
 
 

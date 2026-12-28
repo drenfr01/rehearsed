@@ -1,0 +1,54 @@
+"""Google ADK classroom orchestration package."""
+
+from app.core.adk.classroom_agent import ClassroomTurnAgent
+from app.core.adk.inline_feedback import (
+    InlineFeedbackPayload,
+    InlineFeedbackRequest,
+    generate_and_persist_inline_feedback,
+)
+from app.core.adk.models import ConfiguredGemini, build_thinking_config, build_vertex_client
+from app.core.adk.orchestrator import ADK_APP_NAME, ADKClassroomOrchestrator, ADKOrchestratorDeps
+from app.core.adk.prompts import (
+    build_inline_feedback_prompt,
+    build_student_system_instruction,
+    strip_historical_images_callback,
+)
+from app.core.adk.routing import build_router_prompt, fast_path_select_student, route_student_with_llm
+from app.core.adk.session_service import create_adk_session_service
+from app.core.adk.telemetry import adk_trace_context, setup_adk_telemetry
+from app.core.adk.types import (
+    AgentRuntimeConfig,
+    HistorySummary,
+    InlineFeedbackConfig,
+    RoutingDecision,
+    ScenarioTurnSnapshot,
+    StudentProfile,
+)
+
+__all__ = [
+    "ADK_APP_NAME",
+    "ADKClassroomOrchestrator",
+    "ADKOrchestratorDeps",
+    "AgentRuntimeConfig",
+    "ClassroomTurnAgent",
+    "ConfiguredGemini",
+    "HistorySummary",
+    "InlineFeedbackConfig",
+    "InlineFeedbackPayload",
+    "InlineFeedbackRequest",
+    "RoutingDecision",
+    "ScenarioTurnSnapshot",
+    "StudentProfile",
+    "adk_trace_context",
+    "build_inline_feedback_prompt",
+    "build_router_prompt",
+    "build_student_system_instruction",
+    "build_thinking_config",
+    "build_vertex_client",
+    "create_adk_session_service",
+    "fast_path_select_student",
+    "generate_and_persist_inline_feedback",
+    "route_student_with_llm",
+    "setup_adk_telemetry",
+    "strip_historical_images_callback",
+]

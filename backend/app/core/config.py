@@ -159,11 +159,25 @@ class Settings:
         self.LLM_MODEL = os.getenv("LLM_MODEL", "gemini-helium")
         self.LLM_ANSWERING_STUDENT_MODEL = os.getenv("LLM_ANSWERING_STUDENT_MODEL", "gemini-helium")
         self.DEFAULT_LLM_TEMPERATURE = float(os.getenv("DEFAULT_LLM_TEMPERATURE", "0.2"))
-        self.MAX_TOKENS = int(os.getenv("MAX_TOKENS", "200000"))
+        self.MAX_TOKENS = int(os.getenv("MAX_TOKENS", "2048"))
+        self.MAX_OUTPUT_TOKENS_VOICE_INGRESS = int(os.getenv("MAX_OUTPUT_TOKENS_VOICE_INGRESS", "256"))
+        self.MAX_OUTPUT_TOKENS_ROUTER = int(os.getenv("MAX_OUTPUT_TOKENS_ROUTER", "16"))
+        self.MAX_OUTPUT_TOKENS_STUDENT = int(os.getenv("MAX_OUTPUT_TOKENS_STUDENT", "512"))
+        self.MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD = int(os.getenv("MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD", "1024"))
+        self.MAX_OUTPUT_TOKENS_INLINE_FEEDBACK = int(os.getenv("MAX_OUTPUT_TOKENS_INLINE_FEEDBACK", "512"))
+        self.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK = int(os.getenv("MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK", "2048"))
         self.MAX_LLM_CALL_RETRIES = int(os.getenv("MAX_LLM_CALL_RETRIES", "3"))
         self.LLM_FALLBACK_MODEL = os.getenv("LLM_FALLBACK_MODEL", "gemini-helium")
         self.GEMINI_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live")
         self.TTS_MODEL = os.getenv("TTS_MODEL", "gemini-3.1-flash-tts-preview")
+
+        # ADK Orchestrator & Model Armor Configuration
+        self.ORCHESTRATOR_BACKEND = os.getenv("ORCHESTRATOR_BACKEND", "langgraph").lower()
+        self.MODEL_ARMOR_TEMPLATE = os.getenv("MODEL_ARMOR_TEMPLATE", "")
+        self.ADK_COMPACTION_INTERVAL = int(os.getenv("ADK_COMPACTION_INTERVAL", "12"))
+        self.ADK_COMPACTION_OVERLAP = int(os.getenv("ADK_COMPACTION_OVERLAP", "2"))
+        self.ADK_POSTGRES_POOL_SIZE = int(os.getenv("ADK_POSTGRES_POOL_SIZE", "5"))
+        self.ADK_POSTGRES_MAX_OVERFLOW = int(os.getenv("ADK_POSTGRES_MAX_OVERFLOW", "5"))
 
         # Research, Versioning & Artifact Storage
         self.APP_VERSION = os.getenv("APP_VERSION", "dev")

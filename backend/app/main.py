@@ -22,11 +22,14 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.api.v1.api import api_router
-from app.core.config import settings
+from app.core.adk.session_service import create_adk_session_service
+from app.core.adk.telemetry import setup_adk_telemetry
+from app.core.config import Environment, settings
 from app.core.limiter import limiter
 from app.core.logging import logger
 from app.core.metrics import setup_metrics
 from app.core.middleware import MetricsMiddleware
+from app.core.tasks import background_task_registry
 from app.services.database import database_service
 
 # Load environment variables
@@ -49,8 +52,21 @@ async def lifespan(app: FastAPI):
         project_name=settings.PROJECT_NAME,
         version=settings.VERSION,
         api_prefix=settings.API_V1_STR,
+        orchestrator_backend=settings.ORCHESTRATOR_BACKEND,
     )
+    setup_adk_telemetry()
+    adk_engine = None
+    if settings.ORCHESTRATOR_BACKEND == "adk" and settings.ENVIRONMENT != Environment.TEST:
+        adk_session_service, adk_engine = create_adk_session_service()
+        app.state.adk_session_service = adk_session_service
+        app.state.adk_engine = adk_engine
+    else:
+        app.state.adk_session_service = None
+        app.state.adk_engine = None
     yield
+    await background_task_registry.drain()
+    if adk_engine is not None:
+        await adk_engine.dispose()
     await database_service.dispose_async()
     logger.info("application_shutdown")
 

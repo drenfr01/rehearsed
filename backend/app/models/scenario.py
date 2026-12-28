@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 class Scenario(BaseModel, table=True):
     """Database model for scenario configurations."""
 
-    id: int = Field(default=None, primary_key=True, unique=True)
+    id: int = Field(default=None, primary_key=True)
     name: str = Field(default=None)
     description: str = Field(default=None)
     overview: str = Field(default=None)

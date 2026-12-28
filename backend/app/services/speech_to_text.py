@@ -2,6 +2,8 @@
 
 from google.cloud import speech
 
+from app.core.logging import logger
+
 
 class SpeechToTextService:
     """Service for transcribing audio using Google Cloud Speech-to-Text."""
@@ -44,5 +46,5 @@ class SpeechToTextService:
             return transcript
 
         except Exception as e:
-            print(f"Error transcribing audio: {str(e)}")
+            logger.error("audio_transcription_failed", error=str(e))
             return None

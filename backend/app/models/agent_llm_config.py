@@ -35,7 +35,7 @@ class AgentLlmConfig(BaseModel, table=True):
 
     __tablename__ = "agent_llm_config"
 
-    id: int = Field(default=None, primary_key=True, unique=True)
+    id: int = Field(default=None, primary_key=True)
     agent_type: AgentType = Field(..., unique=True, index=True, description="The agent type")
     llm_model_id: int = Field(foreign_key="llm_model.id", description="The LLM model assigned to this agent")
     llm_model: Optional["LlmModel"] = Relationship()

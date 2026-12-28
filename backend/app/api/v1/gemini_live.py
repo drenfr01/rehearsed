@@ -252,15 +252,17 @@ async def _handle_gemini_session(
             logger.error("gemini_live_ws_error", session_id=session_id, error=str(e))
             try:
                 await websocket.send_json({"type": "error", "message": str(e)})
-            except Exception:
-                pass
+            except Exception as send_err:
+                logger.debug("gemini_live_ws_error_send_failed", session_id=session_id, error=str(send_err))
         finally:
             if receive_task and not receive_task.done():
                 receive_task.cancel()
                 try:
                     await receive_task
-                except (asyncio.CancelledError, Exception):
-                    pass
+                except asyncio.CancelledError:
+                    logger.debug("gemini_live_receive_task_cancelled", session_id=session_id)
+                except Exception as cancel_err:
+                    logger.debug("gemini_live_receive_task_error", session_id=session_id, error=str(cancel_err))
             if gemini_session:
                 await gemini_session.close()
 

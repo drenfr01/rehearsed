@@ -17,7 +17,7 @@ class Avatar(BaseModel, table=True):
 
     __tablename__ = "avatar"
 
-    id: int = Field(default=None, primary_key=True, unique=True)
+    id: int = Field(default=None, primary_key=True)
     name: str = Field(..., unique=True, index=True, description="Display name for the avatar")
     file_path: str = Field(..., unique=True, description="Path to the avatar image file relative to frontend/public")
 

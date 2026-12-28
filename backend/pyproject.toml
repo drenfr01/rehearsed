@@ -44,10 +44,21 @@ dependencies = [
     "pytest-asyncio>=1.3.0",
     "pytest-cov>=7.0.0",
     "google-genai>=1.56.0",
+    "alembic>=1.14.0",
 ]
 
 [project.optional-dependencies]
-dev = ["black", "isort", "flake8", "ruff", "djlint==1.36.4"]
+dev = [
+    "black",
+    "isort",
+    "flake8",
+    "ruff",
+    "djlint==1.36.4",
+    "ty",
+    "complexipy",
+    "import-linter",
+    "pip-audit",
+]
 
 [dependency-groups]
 test = ["httpx>=0.28.1", "pytest>=8.3.5"]
@@ -104,19 +115,28 @@ line-length = 119
 exclude = ["migrations", "*.ipynb", "venv"]
 
 [tool.ruff.lint]
-# Enable flake8-bugbear (`B`) rules and docstring (`D`) rules
-select = ["E", "F", "B", "ERA", "D"]
+# Enable bugbear, docstring, import sorting, pyupgrade, async, print, bandit, and arg-count rules.
+select = ["E", "F", "B", "ERA", "D", "I", "UP", "ASYNC", "T20", "S", "PLR0913"]
 # Never enforce `E501` (line length violations).
-ignore = ["E501", "F401", "D203", "D213", "B904", "B008"]
+ignore = ["E501", "D203", "D213", "B904", "B008"]
 # Avoid trying to fix flake8-bugbear (`B`) violations.
 unfixable = ["B"]
+
+[tool.ruff.lint.pylint]
+max-args = 6
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
 # Ignore `E402` (import violations) in all `__init__.py` files
 [tool.ruff.lint.per-file-ignores]
-"__init__.py" = ["E402"]
+"__init__.py" = ["E402", "F401"]
+"tests/**/*.py" = ["D", "S101", "S105", "S106", "S107", "PLR0913"]
+# Legacy files exceeding max-args; remove as refactored into parameter dataclasses.
+"app/services/database/agent.py" = ["PLR0913"]
+"app/services/database/feedback.py" = ["PLR0913"]
+"app/services/database/scenario.py" = ["PLR0913"]
+"app/services/gemini_live.py" = ["PLR0913"]
 
 [tool.ty.src]
 # Grandfathered existing files with pre-existing type diagnostics.
@@ -147,3 +167,50 @@ exclude = [
     "app/services/summary_feedback.py",
     "app/utils/graph.py",
 ]
+
+[tool.complexipy]
+max-complexity-allowed = 15
+# Grandfathered legacy files exceeding cognitive complexity 15; remove as refactored.
+exclude = [
+    "app/api/v1/admin.py",
+    "app/api/v1/chatbot.py",
+    "app/api/v1/gemini_live.py",
+    "app/api/v1/user_content.py",
+    "app/core/langgraph/graph_entry.py",
+    "app/services/gemini_live.py",
+]
+
+[tool.importlinter]
+root_package = "app"
+
+[[tool.importlinter.contracts]]
+name = "Forbid router imports of chatbot"
+type = "forbidden"
+source_modules = [
+    "app.api.v1.admin",
+    "app.api.v1.auth",
+    "app.api.v1.avatars",
+    "app.api.v1.gemini_live",
+    "app.api.v1.llm_config",
+    "app.api.v1.llm_models",
+    "app.api.v1.scenario",
+    "app.api.v1.tts",
+    "app.api.v1.user_content",
+]
+forbidden_modules = ["app.api.v1.chatbot"]
+ignored_imports = [
+    "app.api.v1.admin -> app.api.v1.chatbot",
+    "app.api.v1.user_content -> app.api.v1.chatbot",
+    "app.api.v1.llm_config -> app.api.v1.chatbot",
+]
+
+[[tool.importlinter.contracts]]
+name = "Forbid lower layers importing API routers"
+type = "forbidden"
+source_modules = [
+    "app.core",
+    "app.models",
+    "app.schemas",
+    "app.services",
+]
+forbidden_modules = ["app.api"]

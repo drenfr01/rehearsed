@@ -1,14 +1,16 @@
 name: Frontend Pipeline
 
-on: 
+on:
   push:
     branches: [main]
     paths:
       - 'frontend/**'
+      - '.github/workflows/frontend-ci.yml'
   pull_request:
     branches: [main]
     paths:
       - 'frontend/**'
+      - '.github/workflows/frontend-ci.yml'
 
 jobs:
   build-and-test:
@@ -31,8 +33,17 @@ jobs:
 
       - name: Install dependencies
         working-directory: frontend
-        run: |
-          npm ci
+        run: npm ci
+
+      - name: Check formatting with prettier
+        working-directory: frontend
+        run: npm run format:check
+
+      - name: Audit npm dependencies (advisory)
+        working-directory: frontend
+        # TODO(PR FE-1): make blocking after Angular 22 upgrade
+        continue-on-error: true
+        run: npm audit --audit-level=high
 
       - name: Generate environment file
         working-directory: frontend
@@ -54,11 +65,8 @@ jobs:
 
       - name: Build
         working-directory: frontend
-        run: |
-          npm run build
+        run: npm run build
 
       - name: Run tests
         working-directory: frontend
-        run: |
-          npm run test -- --watch=false --browsers=ChromeHeadless
-
+        run: npm run test -- --watch=false --browsers=ChromeHeadless

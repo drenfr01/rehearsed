@@ -42,10 +42,16 @@ eval-no-report:
 	@bash -c "source scripts/set_env.sh ${ENV:-development} && python -m evals.main --no-report"
 
 lint:
-	ruff check .
+	uv run ruff check app tests migrations/env.py
 
 format:
-	ruff format .
+	uv run ruff format app tests migrations/env.py
+
+migrate:
+	uv run alembic upgrade head
+
+seed:
+	uv run python -m app.seed_data.cli
 
 clean:
 	rm -rf .venv

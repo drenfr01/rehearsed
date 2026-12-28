@@ -18,19 +18,15 @@ from httpx import (
     ASGITransport,
     AsyncClient,
 )
+from sqlalchemy import text
 from sqlmodel import (
     Session,
     SQLModel,
     create_engine,
-    select,
 )
 
 from app.main import app
-from app.models.agent import Agent, AgentPersonality, AgentVoice
-from app.models.agent_llm_config import AgentLlmConfig
-from app.models.avatar import Avatar
-from app.models.feedback import Feedback
-from app.models.llm_model import LlmModel
+from app.models.agent import Agent, AgentPersonality
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
 from app.models.user import User
@@ -55,65 +51,64 @@ def unique_email(prefix: str = "test") -> str:
     return f"{prefix}-{unique_id}@example.com"
 
 
+def _truncate_all_tables(engine) -> None:
+    """Remove all rows from every registered SQLModel table in FK-safe order."""
+    tables = list(reversed(SQLModel.metadata.sorted_tables))
+    if engine.dialect.name == "postgresql":
+        table_names = ", ".join(f'"{table.name}"' for table in tables)
+        with engine.begin() as conn:
+            conn.execute(text(f"TRUNCATE TABLE {table_names} RESTART IDENTITY CASCADE"))
+    else:
+        with engine.begin() as conn:
+            for table in tables:
+                conn.execute(table.delete())
+
+
 @pytest.fixture(scope="session")
 def test_engine():
     """Create a test database engine.
 
-    For unit tests, this can use an in-memory SQLite database.
-    For integration tests, this should use a test PostgreSQL database.
+    On PostgreSQL, runs Alembic migrations (`upgrade head` / `downgrade base`)
+    so every CI run exercises real migrations. On SQLite, uses metadata DDL.
     """
-    # Use in-memory SQLite for fast unit tests
-    # For integration tests, you may want to use a separate test PostgreSQL database
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
     test_db_url = os.getenv("TEST_DATABASE_URL", "sqlite:///:memory:")
-    engine = create_engine(test_db_url, connect_args={"check_same_thread": False} if "sqlite" in test_db_url else {})
+    is_sqlite = test_db_url.startswith("sqlite")
+    alembic_cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
 
-    # Create all tables
-    SQLModel.metadata.create_all(engine)
+    engine = create_engine(
+        test_db_url,
+        connect_args={"check_same_thread": False} if is_sqlite else {},
+    )
 
-    # Clean up any existing data at the start of the test session
-    with Session(engine) as session:
-        for model in [
-            AgentLlmConfig,
-            LlmModel,
-            ChatSession,
-            Agent,
-            AgentVoice,
-            AgentPersonality,
-            Avatar,
-            Feedback,
-            Scenario,
-            User,
-        ]:
-            statement = select(model)
-            records = session.exec(statement).all()
-            for record in records:
-                session.delete(record)
-        session.commit()
+    if is_sqlite:
+        SQLModel.metadata.create_all(engine)
+    else:
+        os.environ["TEST_DATABASE_URL"] = test_db_url
+        command.upgrade(alembic_cfg, "head")
+        _truncate_all_tables(engine)
 
     yield engine
 
-    # Clean up all data at the end of the test session
-    with Session(engine) as session:
-        for model in [
-            AgentLlmConfig,
-            LlmModel,
-            ChatSession,
-            Agent,
-            AgentVoice,
-            AgentPersonality,
-            Avatar,
-            Feedback,
-            Scenario,
-            User,
-        ]:
-            statement = select(model)
-            records = session.exec(statement).all()
-            for record in records:
-                session.delete(record)
-        session.commit()
-
-    SQLModel.metadata.drop_all(engine)
     engine.dispose()
+    if is_sqlite:
+        SQLModel.metadata.drop_all(engine)
+    else:
+        command.downgrade(alembic_cfg, "base")
+
+
+@pytest.fixture(autouse=True)
+def isolate_database(test_engine) -> Generator[None]:
+    """Bind database_service to test_engine and truncate all tables after each test."""
+    from app.services.database import database_service
+
+    database_service.engine = test_engine
+    yield
+    _truncate_all_tables(test_engine)
 
 
 @pytest.fixture

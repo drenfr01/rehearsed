@@ -19,6 +19,7 @@ from langchain_core.messages import (
 from langfuse import observe, propagate_attributes
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, StateSnapshot
+from psycopg import sql as psycopg_sql
 from psycopg_pool import AsyncConnectionPool
 
 from app.core.config import (
@@ -166,8 +167,8 @@ class LangGraphAgent:
         if self._connection_pool is not None:
             try:
                 await self._connection_pool.close()
-            except Exception:
-                pass
+            except Exception as err:
+                logger.debug("connection_pool_close_failed", error=str(err))
             self._connection_pool = None
         self._graphs.clear()
 
@@ -695,9 +696,15 @@ class LangGraphAgent:
 
             # Use a new connection for this specific operation
             async with conn_pool.connection() as conn:
+                allowed_tables = frozenset({"checkpoints", "checkpoint_blobs", "checkpoint_writes"})
                 for table in settings.CHECKPOINT_TABLES:
+                    if table not in allowed_tables:
+                        raise ValueError(f"Disallowed checkpoint table name: {table}")
                     try:
-                        await conn.execute(f"DELETE FROM {table} WHERE thread_id = %s", (session_id,))
+                        query = psycopg_sql.SQL("DELETE FROM {} WHERE thread_id = %s").format(
+                            psycopg_sql.Identifier(table)
+                        )
+                        await conn.execute(query, (session_id,))
                         logger.info(f"Cleared {table} for session {session_id}")
                     except Exception as e:
                         logger.error(f"Error clearing {table}", error=str(e))

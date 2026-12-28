@@ -1,5 +1,25 @@
-"""Database models for the application."""
+"""Database model registry importing all SQLModel tables for metadata completeness."""
 
+from app.models.agent import Agent, AgentPersonality, AgentVoice
+from app.models.agent_llm_config import AgentLlmConfig
+from app.models.avatar import Avatar
+from app.models.feedback import Feedback
+from app.models.llm_model import LlmModel
+from app.models.scenario import Scenario
+from app.models.session import Session
 from app.models.thread import Thread
+from app.models.user import User
 
-__all__ = ["Thread"]
+__all__ = [
+    "Agent",
+    "AgentLlmConfig",
+    "AgentPersonality",
+    "AgentVoice",
+    "Avatar",
+    "Feedback",
+    "LlmModel",
+    "Scenario",
+    "Session",
+    "Thread",
+    "User",
+]

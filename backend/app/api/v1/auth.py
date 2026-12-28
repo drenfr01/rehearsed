@@ -34,6 +34,7 @@ from app.schemas.auth import (
 )
 from app.services.database.base import DatabaseService
 from app.utils.auth import (
+    TokenType,
     create_access_token,
     verify_token,
     verify_token_any_type,
@@ -180,7 +181,7 @@ async def get_current_user_from_any_token(
 
     subject, token_type = result
 
-    if token_type == "user":
+    if token_type == TokenType.USER:
         try:
             user_id = int(subject)
         except (ValueError, TypeError):
@@ -190,7 +191,7 @@ async def get_current_user_from_any_token(
                 headers={"WWW-Authenticate": "Bearer"},
             )
         user = await database_service.users.get_user(user_id)
-    elif token_type == "session":
+    elif token_type == TokenType.SESSION:
         session = await database_service.sessions.get_session(subject)
         if session is None:
             raise HTTPException(
@@ -327,12 +328,10 @@ async def login(
 
         token = create_access_token(
             str(user.id),
-            token_type="user",
+            token_type=TokenType.USER,
             expires_delta=timedelta(minutes=settings.JWT_USER_TOKEN_EXPIRE_MINUTES),
         )
-        return TokenResponse(
-            access_token=token.access_token, token_type="bearer", expires_at=token.expires_at, is_admin=user.is_admin
-        )
+        return TokenResponse(access_token=token.access_token, expires_at=token.expires_at, is_admin=user.is_admin)
     except HTTPException:
         raise
     except ValueError as ve:
@@ -364,7 +363,7 @@ async def create_session(
         # Create access token for the session with is_admin claim
         token = create_access_token(
             session_id,
-            token_type="session",
+            token_type=TokenType.SESSION,
             extra_claims={"is_admin": user.is_admin},
         )
 
@@ -417,7 +416,7 @@ async def update_session_name(
         user = await database_service.users.get_user(current_session.user_id)
         token = create_access_token(
             sanitized_session_id,
-            token_type="session",
+            token_type=TokenType.SESSION,
             extra_claims={"is_admin": user.is_admin if user else False},
         )
 

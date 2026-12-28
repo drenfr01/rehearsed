@@ -21,18 +21,11 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.api.v1.api import api_router
-from app.core.config import Environment, settings
+from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
 from app.core.metrics import setup_metrics
 from app.core.middleware import MetricsMiddleware
-from app.seed_data.agent_personality_seed_data import seed_agent_personality_data
-from app.seed_data.agent_seed_data import seed_agent_data
-from app.seed_data.agent_voice_seed_data import seed_agent_voice_data
-from app.seed_data.avatar_seed_data import seed_avatar_data
-from app.seed_data.feedback_seed_data import seed_feedback_data
-from app.seed_data.llm_seed_data import seed_llm_data
-from app.seed_data.scenario_seed_data import seed_scenario_data
 from app.services.database import database_service
 
 # Load environment variables
@@ -122,17 +115,6 @@ app.add_middleware(
 
 # Include API router
 app.include_router(api_router, prefix=settings.API_V1_STR)
-
-# Populate seed data (order matters: scenarios first, then personalities, then voices, then agents, then feedback)
-# Skip seeding in test environment to avoid database connection issues during test imports
-if settings.ENVIRONMENT != Environment.TEST and not os.getenv("TEST_DATABASE_URL"):
-    seed_scenario_data()
-    seed_agent_personality_data()
-    seed_agent_voice_data()
-    seed_avatar_data()
-    seed_agent_data()
-    seed_feedback_data()
-    seed_llm_data()
 
 
 @app.get("/")

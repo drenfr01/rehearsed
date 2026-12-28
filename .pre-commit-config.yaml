@@ -1,36 +1,56 @@
-# Pre-commit hooks mirroring the GitHub Actions CI pipelines.
+# Pre-commit (fast static gates, <5s) and pre-push (builds & test suites) hooks
+# mirroring the GitHub Actions CI pipelines.
 #
 # Setup:
-#   uv tool install pre-commit   # or: pip install pre-commit / brew install pre-commit
-#   pre-commit install
-#
-# Backend hooks run only when files under backend/ change; frontend hooks run
-# only when files under frontend/ change (same as the CI path filters).
+#   brew install gitleaks        # or download from https://github.com/gitleaks/gitleaks
+#   uv tool install pre-commit   # or: brew install pre-commit
+#   pre-commit install --install-hooks
+
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
 
 repos:
   - repo: local
     hooks:
-      # --- Backend (mirrors .github/workflows/backend-ci.yml) ---
-      - id: backend-ruff
-        name: Backend lint (ruff)
-        entry: bash -c 'cd backend && uv run ruff check app'
+      # --- Repo-wide secret scan (pre-commit) ---
+      - id: gitleaks
+        name: Secret scan (gitleaks)
+        entry: gitleaks protect --staged --redact
+        language: system
+        pass_filenames: false
+
+      # --- Backend fast static gates (pre-commit) ---
+      - id: backend-static-checks
+        name: Backend static checks (ruff, compileall, ty, complexipy, import-linter)
+        entry: bash -c 'cd backend && uv run ruff check app tests migrations/env.py && uv run ruff format --check app tests migrations/env.py && uv run python -m compileall -q app && uv run ty check --force-exclude app && uv run complexipy app && uv run lint-imports'
         language: system
         files: ^backend/
         pass_filenames: false
 
-      - id: backend-compileall
-        name: Backend syntax check (compileall)
-        entry: bash -c 'cd backend && uv run python -m compileall -q app'
+      # --- Frontend fast static gates (pre-commit) ---
+      - id: frontend-prettier
+        name: Frontend format check (prettier)
+        entry: bash -c 'cd frontend && npm run format:check'
         language: system
-        files: ^backend/
+        files: ^frontend/
         pass_filenames: false
 
-      - id: backend-ty
-        name: Backend type check (ty)
-        entry: bash -c 'cd backend && uv run ty check --force-exclude app'
+      # --- Heavier checks (pre-push) ---
+      - id: backend-uv-lock-check
+        name: Backend lockfile check (uv lock --check)
+        entry: bash -c 'cd backend && uv lock --check'
         language: system
         files: ^backend/
         pass_filenames: false
+        stages: [pre-push]
+
+      - id: backend-alembic-heads
+        name: Backend single Alembic head check
+        entry: bash -c 'cd backend && test "$(uv run alembic heads | wc -l)" -eq 1'
+        language: system
+        files: ^backend/
+        pass_filenames: false
+        stages: [pre-push]
 
       - id: backend-pytest
         name: Backend tests (pytest)
@@ -38,14 +58,15 @@ repos:
         language: system
         files: ^backend/
         pass_filenames: false
+        stages: [pre-push]
 
-      # --- Frontend (mirrors .github/workflows/frontend-ci.yml) ---
       - id: frontend-build
         name: Frontend build (ng build)
         entry: bash -c 'cd frontend && npm run build'
         language: system
         files: ^frontend/
         pass_filenames: false
+        stages: [pre-push]
 
       - id: frontend-test
         name: Frontend unit tests (Karma)
@@ -53,3 +74,4 @@ repos:
         language: system
         files: ^frontend/
         pass_filenames: false
+        stages: [pre-push]

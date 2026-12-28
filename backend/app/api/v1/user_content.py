@@ -45,7 +45,7 @@ from app.schemas.scenario import (
     ScenarioUpdateRequest,
 )
 from app.services.database.base import DatabaseService
-from app.utils.auth import verify_token_any_type
+from app.utils.auth import TokenType, verify_token_any_type
 from app.utils.sanitization import sanitize_string
 
 router = APIRouter()
@@ -82,7 +82,7 @@ async def get_current_user_from_session(
 
         subject, token_type = result
 
-        if token_type == "session":
+        if token_type == TokenType.SESSION:
             subject = sanitize_string(subject)
             session = await database_service.sessions.get_session(subject)
             if session is None:
@@ -92,7 +92,7 @@ async def get_current_user_from_session(
                     headers={"WWW-Authenticate": "Bearer"},
                 )
             user = await database_service.users.get_user(session.user_id)
-        elif token_type == "user":
+        elif token_type == TokenType.USER:
             try:
                 user_id = int(subject)
             except (ValueError, TypeError):

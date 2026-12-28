@@ -5,11 +5,14 @@ for the application. It includes environment detection, .env file loading, and
 configuration value parsing.
 """
 
+import logging
 import os
 from enum import Enum
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+_config_logger = logging.getLogger(__name__)
 
 
 # Define environment types
@@ -48,7 +51,7 @@ def get_environment() -> Environment:
 def load_env_file():
     """Load environment-specific .env file."""
     env = get_environment()
-    print(f"Loading environment: {env}")
+    _config_logger.debug("Loading environment: %s", env)
     base_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 
     # Define env files in priority order
@@ -63,7 +66,7 @@ def load_env_file():
     for env_file in env_files:
         if os.path.isfile(env_file):
             load_dotenv(dotenv_path=env_file)
-            print(f"Loaded environment from {env_file}")
+            _config_logger.debug("Loaded environment from %s", env_file)
             return env_file
 
     # Fall back to default if no env file found

@@ -8,17 +8,6 @@ from yaml import safe_load
 from app.models.scenario import Scenario
 from app.services.database import database_service
 
-scenarios = [
-    Scenario(
-        name="Scenario 1",
-        description="Scenario 1 description",
-        overview="Scenario 1 overview",
-        system_instructions="Scenario 1 system instructions",
-        initial_prompt="Scenario 1 initial prompt",
-        owner_id=None,  # Global scenario (admin-created)
-    )
-]
-
 
 def load_scenario_data() -> list[Scenario]:
     """Load the scenario data from the file."""

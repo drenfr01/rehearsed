@@ -32,7 +32,7 @@ class FeedbackType(str, Enum):
 class Feedback(BaseModel, table=True):
     """Database model for feedback configurations."""
 
-    id: int = Field(default=None, primary_key=True, unique=True)
+    id: int = Field(default=None, primary_key=True)
 
     feedback_type: FeedbackType = Field(..., description="Whether the feedback is inline or summary feedback")
 

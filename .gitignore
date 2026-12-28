@@ -2,3 +2,10 @@
 .DS_STORE
 .vscode
 /logs
+.api_key
+.env*.local
+.env.test
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars

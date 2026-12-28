@@ -5,7 +5,7 @@ import os
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import QueuePool
-from sqlmodel import SQLModel, create_engine
+from sqlmodel import create_engine
 
 from app.core.config import Environment, settings
 from app.core.logging import logger
@@ -56,27 +56,31 @@ class DatabaseService:
             ],
         )
 
-    def _get_connection_url(self) -> str:
+    def get_connection_url(self) -> str:
         """Get the database connection URL based on environment.
+
+        Precedence: TEST_DATABASE_URL, DATABASE_URL, then POSTGRES_* settings.
 
         Returns:
             Connection URL string
         """
-        # Check for test database URL first (for testing with SQLite)
-        test_db_url = os.getenv("TEST_DATABASE_URL")
-        if test_db_url:
-            return test_db_url
+        env_url = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
+        if env_url:
+            return env_url
 
         if settings.ENVIRONMENT == Environment.PRODUCTION:
             return (
                 f"postgresql+psycopg2://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
                 f"@/rehearsed?host=/cloudsql/{settings.POSTGRES_HOST}"
             )
-        else:
-            return (
-                f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
-                f"@{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
-            )
+        return (
+            f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
+            f"@{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
+        )
+
+    def _get_connection_url(self) -> str:
+        """Backward-compatible wrapper around :meth:`get_connection_url`."""
+        return self.get_connection_url()
 
     def _initialize_engine(self) -> None:
         """Initialize the database engine if it hasn't been initialized yet."""
@@ -84,7 +88,7 @@ class DatabaseService:
             return
 
         try:
-            connection_url = self._get_connection_url()
+            connection_url = self.get_connection_url()
 
             # Use different pool settings for SQLite vs PostgreSQL
             test_db_url = os.getenv("TEST_DATABASE_URL", "")
@@ -110,9 +114,6 @@ class DatabaseService:
                     pool_timeout=30,  # Connection timeout (seconds)
                     pool_recycle=1800,  # Recycle connections after 30 minutes
                 )
-
-            # Create tables for all registered models
-            SQLModel.metadata.create_all(self._engine)
 
             self._init_repositories(self._engine)
 

@@ -84,8 +84,8 @@ class LangGraphBuilder:
             self._langfuse.update_current_span(
                 metadata={"llm_model": model_name, "agent_type": agent_type},
             )
-        except Exception:
-            pass
+        except Exception as err:
+            logger.debug("langfuse_span_tag_failed", agent_type=agent_type, error=str(err))
 
     @observe(name="build_graph")
     async def build_graph(self, scenario_id: int) -> CompiledStateGraph:

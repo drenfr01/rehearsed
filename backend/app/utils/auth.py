@@ -3,6 +3,7 @@
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 
 from jose import JWTError, jwt
 
@@ -10,8 +11,16 @@ from app.core.config import settings
 from app.core.logging import logger
 from app.schemas.auth import Token
 
+
+class TokenType(StrEnum):
+    """JWT token types issued by the authentication layer."""
+
+    USER = "user"
+    SESSION = "session"
+
+
 ALLOWED_EXTRA_CLAIMS = {"is_admin"}
-VALID_TOKEN_TYPES = {"user", "session"}
+VALID_TOKEN_TYPES: frozenset[str] = frozenset(TokenType)
 
 
 def create_access_token(

@@ -22,7 +22,7 @@ class AgentVoice(BaseModel, table=True):
 
     __tablename__ = "agent_voice"
 
-    id: int = Field(default=None, primary_key=True, unique=True)
+    id: int = Field(default=None, primary_key=True)
     voice_name: str = Field(...)
 
 
@@ -31,7 +31,7 @@ class AgentPersonality(BaseModel, table=True):
 
     __tablename__ = "agent_personality"
 
-    id: int = Field(default=None, primary_key=True, unique=True)
+    id: int = Field(default=None, primary_key=True)
     name: str = Field(...)
     personality_description: str = Field(...)
 

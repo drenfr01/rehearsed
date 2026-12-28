@@ -1,18 +1,35 @@
 name: Backend Pipeline
 
-on: 
+on:
   push:
     branches: [main]
     paths:
       - 'backend/**'
+      - '.github/workflows/backend-ci.yml'
   pull_request:
     branches: [main]
     paths:
       - 'backend/**'
+      - '.github/workflows/backend-ci.yml'
 
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rehearsed_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -27,25 +44,70 @@ jobs:
         with:
           version: "0.9.18"
           enable-cache: true
-      
+
+      - name: Verify uv.lock is up to date
+        working-directory: backend
+        run: uv lock --check
+
       - name: Install dependencies
         working-directory: backend
-        run: |
-          uv sync --extra dev --group test
+        run: uv sync --frozen --extra dev --group test
 
       - name: Run linter with ruff
         working-directory: backend
-        run: |
-          uv run ruff check app 
+        run: uv run ruff check app tests migrations/env.py
+
+      - name: Check formatting with ruff
+        working-directory: backend
+        run: uv run ruff format --check app tests migrations/env.py
 
       - name: Byte compile python to check for syntax errors
         working-directory: backend/app
-        run: |
-          python -m compileall -q .
+        run: uv run python -m compileall -q .
 
-      - name: Run tests
+      - name: Run type check with ty
+        working-directory: backend
+        run: uv run ty check --force-exclude app
+
+      - name: Run cognitive complexity check with complexipy
+        working-directory: backend
+        run: uv run complexipy app
+
+      - name: Check import architecture contracts
+        working-directory: backend
+        run: uv run lint-imports
+
+      - name: Audit Python dependencies (advisory)
+        working-directory: backend
+        # TODO(PR 1b): make blocking after PR 1b dependency cleanup & uv lock upgrade
+        continue-on-error: true
+        run: uv run pip-audit
+
+      - name: Verify Alembic single head, upgrade, drift check, and downgrade (no JWT_SECRET_KEY)
         working-directory: backend
         env:
-          TEST_DATABASE_URL: "sqlite:///:memory:"
+          APP_ENV: production
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/rehearsed_test"
         run: |
-          uv run pytest -q
+          test "$(uv run alembic heads | wc -l)" -eq 1
+          uv run alembic upgrade head
+          uv run alembic check
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+
+      - name: Verify idempotent CLI seeding via DATABASE_URL
+        working-directory: backend
+        env:
+          APP_ENV: test
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/rehearsed_test"
+        run: |
+          uv run python -m app.seed_data.cli
+          uv run python -m app.seed_data.cli
+          APP_ENV=production uv run alembic downgrade base
+
+      - name: Run tests against PostgreSQL
+        working-directory: backend
+        env:
+          APP_ENV: test
+          TEST_DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/rehearsed_test"
+        run: uv run pytest -q

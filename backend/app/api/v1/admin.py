@@ -50,6 +50,7 @@ from app.schemas.scenario import (
 )
 from app.services.database.base import DatabaseService
 from app.utils.auth import (
+    TokenType,
     create_access_token,
     verify_token,
 )
@@ -280,7 +281,7 @@ async def create_user(
             is_admin=user.is_admin,
             is_approved=user.is_approved,
             created_at=user.created_at,
-            token=create_access_token(str(user.id), token_type="user"),
+            token=create_access_token(str(user.id), token_type=TokenType.USER),
         )
     except HTTPException:
         raise

@@ -5,6 +5,7 @@ import os
 from sqlmodel import Session, select
 from yaml import safe_load
 
+from app.core.logging import logger
 from app.models.feedback import Feedback, FeedbackType
 from app.models.scenario import Scenario
 from app.services.database import database_service
@@ -91,4 +92,4 @@ def reseed_feedback_data():
         for feedback in feedbacks:
             session.add(feedback)
         session.commit()
-        print(f"Re-seeded {len(feedbacks)} feedback records")
+        logger.info("feedback_reseeded", count=len(feedbacks))

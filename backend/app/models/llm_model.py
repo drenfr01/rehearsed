@@ -17,7 +17,7 @@ class LlmModel(BaseModel, table=True):
 
     __tablename__ = "llm_model"
 
-    id: int = Field(default=None, primary_key=True, unique=True)
+    id: int = Field(default=None, primary_key=True)
     name: str = Field(..., unique=True, index=True, description="The model identifier (e.g. gemini-4-carbon)")
 
     created_at: datetime = Field(

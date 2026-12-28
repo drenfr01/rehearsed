@@ -1,0 +1,254 @@
+"""Integration tests for scenario API endpoints."""
+
+import uuid
+
+import pytest
+from httpx import AsyncClient
+from sqlmodel import Session
+
+from app.models.agent import Agent, AgentPersonality, AgentVoice
+from app.models.scenario import Scenario
+from app.models.user import User
+from app.utils.auth import create_access_token
+
+
+def _create_user_with_token(db_session: Session, prefix: str = "scenuser") -> tuple[User, dict[str, str]]:
+    """Persist an approved user and return (user, user-token auth headers)."""
+    user = User(
+        email=f"{prefix}-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password=User.hash_password("ValidPassword123!"),
+        is_approved=True,
+        is_admin=False,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    token = create_access_token(str(user.id), token_type="user")
+    return user, {"Authorization": f"Bearer {token.access_token}"}
+
+
+def _create_scenario(db_session: Session, name: str, owner_id: int | None = None) -> Scenario:
+    """Persist a global or user-local scenario."""
+    scenario = Scenario(
+        name=name,
+        description=f"Description for {name}",
+        overview=f"Overview for {name}",
+        system_instructions=f"Instructions for {name}",
+        initial_prompt="Hello class!",
+        teaching_objectives="Teach fractions",
+        owner_id=owner_id,
+    )
+    db_session.add(scenario)
+    db_session.commit()
+    db_session.refresh(scenario)
+    return scenario
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+class TestGetAllScenarios:
+    """Test GET /api/v1/scenario/get-all."""
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason="PR 3: unauthenticated GET /scenario/get-all currently returns private scenarios",
+    )
+    async def test_unauthenticated_returns_global_only(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+        test_user: User,
+    ):
+        """Unauthenticated callers see global scenarios without other users' private scenarios."""
+        global_s = _create_scenario(db_session, "Global Math", owner_id=None)
+        private_s = _create_scenario(db_session, "Private Math", owner_id=test_user.id)
+
+        response = await async_client.get("/api/v1/scenario/get-all")
+
+        assert response.status_code == 200
+        ids = {s["id"] for s in response.json()}
+        assert global_s.id in ids
+        assert private_s.id not in ids
+
+    async def test_session_token_returns_global_and_own_local(
+        self,
+        async_client: AsyncClient,
+        authenticated_headers: dict,
+        db_session: Session,
+        test_user: User,
+    ):
+        """Authenticated session token receives global + own scenarios, excluding other users'."""
+        other_user, _ = _create_user_with_token(db_session, "other")
+        global_s = _create_scenario(db_session, "Global Scenario", owner_id=None)
+        own_s = _create_scenario(db_session, "Own Scenario", owner_id=test_user.id)
+        other_s = _create_scenario(db_session, "Other Scenario", owner_id=other_user.id)
+
+        response = await async_client.get("/api/v1/scenario/get-all", headers=authenticated_headers)
+
+        assert response.status_code == 200
+        ids = {s["id"] for s in response.json()}
+        assert global_s.id in ids
+        assert own_s.id in ids
+        assert other_s.id not in ids
+
+    async def test_user_token_works(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+    ):
+        """User token works identically to session token on get-all."""
+        user, headers = _create_user_with_token(db_session, "utok")
+        own_s = _create_scenario(db_session, "User Token Scenario", owner_id=user.id)
+
+        response = await async_client.get("/api/v1/scenario/get-all", headers=headers)
+
+        assert response.status_code == 200
+        ids = {s["id"] for s in response.json()}
+        assert own_s.id in ids
+
+    async def test_unauthenticated_returns_200_with_global_scenarios(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+    ):
+        """Baseline: unauthenticated get-all returns 200 including global scenarios."""
+        global_s = _create_scenario(db_session, "Baseline Global", owner_id=None)
+
+        response = await async_client.get("/api/v1/scenario/get-all")
+
+        assert response.status_code == 200
+        assert any(s["id"] == global_s.id for s in response.json())
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason="PR 3: invalid bearer fallback on GET /scenario/get-all currently returns private scenarios",
+    )
+    async def test_invalid_bearer_falls_back_to_global(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+        test_user: User,
+    ):
+        """Malformed/invalid bearer tokens fall back to unauthenticated global view."""
+        global_s = _create_scenario(db_session, "Global Fallback", owner_id=None)
+        private_s = _create_scenario(db_session, "Private Hidden", owner_id=test_user.id)
+
+        response = await async_client.get(
+            "/api/v1/scenario/get-all",
+            headers={"Authorization": "Bearer not-a-valid-token"},
+        )
+
+        assert response.status_code == 200
+        ids = {s["id"] for s in response.json()}
+        assert global_s.id in ids
+        assert private_s.id not in ids
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+class TestScenarioByIdAndSelection:
+    """Test get-by-id and set-current-by-id endpoints."""
+
+    async def test_get_scenario_by_id(
+        self,
+        async_client: AsyncClient,
+        test_scenario: Scenario,
+    ):
+        """GET /get-by-id/{id} returns scenario payload."""
+        response = await async_client.get(f"/api/v1/scenario/get-by-id/{test_scenario.id}")
+
+        assert response.status_code == 200
+        assert response.json()["id"] == test_scenario.id
+        assert response.json()["name"] == test_scenario.name
+
+    async def test_set_current_scenario_by_id(
+        self,
+        async_client: AsyncClient,
+        test_scenario: Scenario,
+    ):
+        """POST /set-current-by-id sets and returns the scenario."""
+        response = await async_client.post(
+            "/api/v1/scenario/set-current-by-id",
+            json={"scenario_id": test_scenario.id},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["id"] == test_scenario.id
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+class TestGetScenarioAgents:
+    """Test GET /api/v1/scenario/{scenario_id}/agents."""
+
+    async def test_global_scenario_agents_accessible(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+        test_scenario: Scenario,
+        test_agent_personality: AgentPersonality,
+    ):
+        """Global scenario agents are readable unauthenticated with voice and personality."""
+        voice = AgentVoice(voice_name="Aoede")
+        db_session.add(voice)
+        db_session.commit()
+        db_session.refresh(voice)
+
+        agent = Agent(
+            id=f"agent-{uuid.uuid4().hex[:8]}",
+            name="Maya",
+            scenario_id=test_scenario.id,
+            agent_personality_id=test_agent_personality.id,
+            voice_id=voice.id,
+            display_text_color="teal",
+            objective="Learn math",
+            instructions="Ask questions",
+            constraints="Stay in character",
+            context="8th grade",
+        )
+        db_session.add(agent)
+        db_session.commit()
+
+        response = await async_client.get(f"/api/v1/scenario/{test_scenario.id}/agents")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data) == 1
+        assert data[0]["name"] == "Maya"
+        assert data[0]["voice"] == "Aoede"
+        assert data[0]["agent_personality"]["id"] == test_agent_personality.id
+
+    async def test_local_scenario_agents_owner_only(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+        test_agent_personality: AgentPersonality,
+    ):
+        """Owner can read local scenario agents; other users and unauthenticated get 403."""
+        owner, owner_headers = _create_user_with_token(db_session, "owner")
+        _, other_headers = _create_user_with_token(db_session, "stranger")
+        local_s = _create_scenario(db_session, "Owner Local", owner_id=owner.id)
+        agent = Agent(
+            id=f"local-agent-{uuid.uuid4().hex[:8]}",
+            name="Leo",
+            scenario_id=local_s.id,
+            agent_personality_id=test_agent_personality.id,
+            owner_id=owner.id,
+        )
+        db_session.add(agent)
+        db_session.commit()
+
+        ok_resp = await async_client.get(f"/api/v1/scenario/{local_s.id}/agents", headers=owner_headers)
+        assert ok_resp.status_code == 200
+        assert len(ok_resp.json()) == 1
+
+        other_resp = await async_client.get(f"/api/v1/scenario/{local_s.id}/agents", headers=other_headers)
+        assert other_resp.status_code == 403
+
+        anon_resp = await async_client.get(f"/api/v1/scenario/{local_s.id}/agents")
+        assert anon_resp.status_code == 403
+
+    async def test_nonexistent_scenario_returns_404(self, async_client: AsyncClient):
+        """Unknown scenario ID returns 404."""
+        response = await async_client.get("/api/v1/scenario/999999/agents")
+        assert response.status_code == 404

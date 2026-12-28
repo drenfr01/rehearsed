@@ -1,7 +1,5 @@
 """Feedback database repository."""
 
-from typing import List, Optional
-
 from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlalchemy.engine import Engine
@@ -13,21 +11,21 @@ from app.models.feedback import Feedback, FeedbackType
 
 class FeedbackRepository:
     """Repository for Feedback model database operations."""
-    
+
     def __init__(self, engine: Engine):
         """Initialize feedback repository with database engine.
-        
+
         Args:
             engine: The SQLModel Engine instance
         """
         self._engine = engine
-    
+
     @property
     def engine(self) -> Engine:
         """Get the database engine."""
         return self._engine
-    
-    async def get_feedback(self, feedback_id: int) -> Optional[Feedback]:
+
+    async def get_feedback(self, feedback_id: int) -> Feedback | None:
         """Get a feedback by ID.
 
         Args:
@@ -41,7 +39,7 @@ class FeedbackRepository:
             feedback = session.exec(statement).first()
             return feedback
 
-    async def get_feedback_by_type(self, feedback_type: FeedbackType | str, scenario_id: int) -> Optional[Feedback]:
+    async def get_feedback_by_type(self, feedback_type: FeedbackType | str, scenario_id: int) -> Feedback | None:
         """Get a feedback by type and scenario.
 
         Args:
@@ -56,13 +54,12 @@ class FeedbackRepository:
             feedback_type = FeedbackType(feedback_type)
         with Session(self.engine) as session:
             statement = select(Feedback).where(
-                Feedback.feedback_type == feedback_type,
-                Feedback.scenario_id == scenario_id
+                Feedback.feedback_type == feedback_type, Feedback.scenario_id == scenario_id
             )
             feedback = session.exec(statement).first()
             return feedback
 
-    async def get_all_feedback(self) -> List[Feedback]:
+    async def get_all_feedback(self) -> list[Feedback]:
         """Get all feedback in the system.
 
         Returns:
@@ -114,19 +111,21 @@ class FeedbackRepository:
             session.add(feedback)
             session.commit()
             session.refresh(feedback)
-            logger.info("feedback_created", feedback_id=feedback.id, feedback_type=feedback_type.value, scenario_id=scenario_id)
+            logger.info(
+                "feedback_created", feedback_id=feedback.id, feedback_type=feedback_type.value, scenario_id=scenario_id
+            )
             return feedback
 
     async def update_feedback(
         self,
         feedback_id: int,
-        feedback_type: Optional[FeedbackType | str] = None,
-        scenario_id: Optional[int] = None,
-        objective: Optional[str] = None,
-        instructions: Optional[str] = None,
-        constraints: Optional[str] = None,
-        context: Optional[str] = None,
-        output_format: Optional[str] = None,
+        feedback_type: FeedbackType | str | None = None,
+        scenario_id: int | None = None,
+        objective: str | None = None,
+        instructions: str | None = None,
+        constraints: str | None = None,
+        context: str | None = None,
+        output_format: str | None = None,
     ) -> Feedback:
         """Update a feedback's attributes.
 
@@ -193,7 +192,7 @@ class FeedbackRepository:
             logger.info("feedback_deleted", feedback_id=feedback_id)
             return True
 
-    async def get_feedback_for_user(self, user_id: int) -> List[Feedback]:
+    async def get_feedback_for_user(self, user_id: int) -> list[Feedback]:
         """Get all feedback available to a user (global + user's local).
 
         Args:
@@ -203,13 +202,15 @@ class FeedbackRepository:
             List[Feedback]: List of global and user's local feedback
         """
         with Session(self.engine) as session:
-            statement = select(Feedback).where(
-                or_(Feedback.owner_id.is_(None), Feedback.owner_id == user_id)
-            ).order_by(Feedback.created_at)
+            statement = (
+                select(Feedback)
+                .where(or_(Feedback.owner_id.is_(None), Feedback.owner_id == user_id))
+                .order_by(Feedback.created_at)
+            )
             feedbacks = session.exec(statement).all()
             return list(feedbacks)
 
-    async def get_user_local_feedback(self, user_id: int) -> List[Feedback]:
+    async def get_user_local_feedback(self, user_id: int) -> list[Feedback]:
         """Get only user's local feedback (not global).
 
         Args:
@@ -219,9 +220,7 @@ class FeedbackRepository:
             List[Feedback]: List of user's local feedback only
         """
         with Session(self.engine) as session:
-            statement = select(Feedback).where(
-                Feedback.owner_id == user_id
-            ).order_by(Feedback.created_at)
+            statement = select(Feedback).where(Feedback.owner_id == user_id).order_by(Feedback.created_at)
             feedbacks = session.exec(statement).all()
             return list(feedbacks)
 
@@ -257,10 +256,7 @@ class FeedbackRepository:
             session.commit()
             session.refresh(new_feedback)
 
-            logger.info("feedback_copied_to_user", 
-                       original_id=feedback_id, 
-                       new_id=new_feedback.id, 
-                       user_id=user_id)
+            logger.info("feedback_copied_to_user", original_id=feedback_id, new_id=new_feedback.id, user_id=user_id)
             return new_feedback
 
     async def create_user_feedback(
@@ -313,13 +309,13 @@ class FeedbackRepository:
         self,
         feedback_id: int,
         user_id: int,
-        feedback_type: Optional[FeedbackType | str] = None,
-        scenario_id: Optional[int] = None,
-        objective: Optional[str] = None,
-        instructions: Optional[str] = None,
-        constraints: Optional[str] = None,
-        context: Optional[str] = None,
-        output_format: Optional[str] = None,
+        feedback_type: FeedbackType | str | None = None,
+        scenario_id: int | None = None,
+        objective: str | None = None,
+        instructions: str | None = None,
+        constraints: str | None = None,
+        context: str | None = None,
+        output_format: str | None = None,
     ) -> Feedback:
         """Update a user's local feedback (with ownership check).
 

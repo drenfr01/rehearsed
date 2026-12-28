@@ -28,14 +28,14 @@ def format_feedback_instructions(
     output_format: str = "",
 ) -> str:
     """Format feedback instructions with the template.
-    
+
     Args:
         objective: The objective of the feedback
         instructions: The instructions for the feedback
         constraints: The constraints for the feedback
         context: The context for the feedback
         output_format: The output format for the feedback (optional)
-        
+
     Returns:
         Formatted feedback instructions string
     """
@@ -46,7 +46,7 @@ def format_feedback_instructions(
 {output_format}
 </OUTPUT_FORMAT>
 """
-    
+
     return FEEDBACK_SYSTEM_INSTRUCTIONS_TEMPLATE.format(
         objective=objective,
         instructions=instructions,

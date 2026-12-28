@@ -14,7 +14,11 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
 import { AdminService } from '../../core/services/admin.service';
 import { AgentPersonality, AgentPersonalityCreate } from '../../core/models/agent.model';
-import { EditPersonalityDialog, EditPersonalityDialogData, EditPersonalityDialogResult } from '../../shared/dialogs/edit-personality-dialog/edit-personality-dialog';
+import {
+  EditPersonalityDialog,
+  EditPersonalityDialogData,
+  EditPersonalityDialogResult,
+} from '../../shared/dialogs/edit-personality-dialog/edit-personality-dialog';
 
 @Component({
   selector: 'app-admin-agent-personalities',
@@ -89,7 +93,7 @@ export class AdminAgentPersonalities implements OnInit {
       const personalityData: AgentPersonalityCreate = this.createPersonalityForm.value;
       const subscription = this.adminService.createAgentPersonality(personalityData).subscribe({
         next: (personality) => {
-          this.personalities.update(personalities => [...personalities, personality]);
+          this.personalities.update((personalities) => [...personalities, personality]);
           this.snackBar.open('Agent personality created successfully', 'Close', { duration: 3000 });
           this.createPersonalityForm.reset();
           this.showCreateForm.set(false);
@@ -119,13 +123,10 @@ export class AdminAgentPersonalities implements OnInit {
   }
 
   private saveEdit(personalityId: number, data: EditPersonalityDialogResult) {
-    const subscription = this.adminService.updateAgentPersonality(
-      personalityId,
-      data
-    ).subscribe({
+    const subscription = this.adminService.updateAgentPersonality(personalityId, data).subscribe({
       next: (updatedPersonality) => {
-        this.personalities.update(personalities => 
-          personalities.map(p => p.id === personalityId ? updatedPersonality : p)
+        this.personalities.update((personalities) =>
+          personalities.map((p) => (p.id === personalityId ? updatedPersonality : p)),
         );
         this.snackBar.open('Agent personality updated successfully', 'Close', { duration: 3000 });
       },
@@ -142,7 +143,9 @@ export class AdminAgentPersonalities implements OnInit {
     if (confirm(`Are you sure you want to delete agent personality "${name}"?`)) {
       const subscription = this.adminService.deleteAgentPersonality(personalityId).subscribe({
         next: () => {
-          this.personalities.update(personalities => personalities.filter(p => p.id !== personalityId));
+          this.personalities.update((personalities) =>
+            personalities.filter((p) => p.id !== personalityId),
+          );
           this.snackBar.open('Agent personality deleted successfully', 'Close', { duration: 3000 });
         },
         error: (error) => {

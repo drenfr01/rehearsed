@@ -5,7 +5,7 @@ so that Vertex kwargs, environment-specific tuning, and tool binding
 are configured in one place.
 """
 
-from typing import Any, Dict
+from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -14,7 +14,7 @@ from app.core.config import Environment, settings
 from app.core.langgraph.tools import tools
 
 
-def _get_model_kwargs() -> Dict[str, Any]:
+def _get_model_kwargs() -> dict[str, Any]:
     """Return environment-specific model kwargs."""
     if settings.ENVIRONMENT == Environment.DEVELOPMENT:
         return {"top_p": 0.8}

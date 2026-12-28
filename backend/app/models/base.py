@@ -4,14 +4,9 @@ from datetime import (
     UTC,
     datetime,
 )
-from typing import (
-    List,
-    Optional,
-)
 
 from sqlmodel import (
     Field,
-    Relationship,
     SQLModel,
 )
 

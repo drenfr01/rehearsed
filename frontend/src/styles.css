@@ -2,12 +2,18 @@
 
 :root {
   /* Brand color - matches the "Rehears" letters in the logo */
-  --color-brand-teal-primary: #3C9688;
-  --color-brand-teal-primary-hover: #3C9688;
+  --color-brand-teal-primary: #3c9688;
+  --color-brand-teal-primary-hover: #3c9688;
 }
 
-html, body { height: 100%; }
-body { margin: 0; font-family: Roboto, "Helvetica Neue", sans-serif; }
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  font-family: Roboto, 'Helvetica Neue', sans-serif;
+}
 
 /* Dialog form styles */
 .dialog-form {
@@ -83,7 +89,9 @@ h2[mat-dialog-title] mat-icon {
 .auth-card {
   background-color: white;
   border-radius: 8px;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+  box-shadow:
+    0 20px 25px -5px rgba(0, 0, 0, 0.1),
+    0 10px 10px -5px rgba(0, 0, 0, 0.04);
   padding: 2rem;
   width: 100%;
   max-width: 28rem;
@@ -162,7 +170,8 @@ h2[mat-dialog-title] mat-icon {
 }
 
 @keyframes shake {
-  0%, 100% {
+  0%,
+  100% {
     transform: translateX(0);
   }
   25% {
@@ -197,7 +206,7 @@ h2[mat-dialog-title] mat-icon {
     padding: 1.5rem;
     border-radius: 8px;
   }
-  
+
   .brand-logo {
     height: 4rem;
   }

@@ -32,7 +32,7 @@ export class ScenarioOverview implements OnInit {
   protected isLoading = signal(false);
   protected error = signal<string>('');
   private scenarioService = inject(ScenarioService);
-  
+
   protected scenario = signal<Scenario | null>(null);
   protected agents = signal<Agent[]>([]);
 
@@ -74,41 +74,50 @@ export class ScenarioOverview implements OnInit {
 
   getDifficultyColor(difficulty: string): string {
     switch (difficulty) {
-      case 'Beginner': return 'difficulty-beginner';
-      case 'Intermediate': return 'difficulty-intermediate';
-      case 'Advanced': return 'difficulty-advanced';
-      default: return 'difficulty-default';
+      case 'Beginner':
+        return 'difficulty-beginner';
+      case 'Intermediate':
+        return 'difficulty-intermediate';
+      case 'Advanced':
+        return 'difficulty-advanced';
+      default:
+        return 'difficulty-default';
     }
   }
 
   onBeginSimulation() {
     if (!this.scenario()) return;
-    
+
     this.isLoading.set(true);
     this.error.set('');
-    
+
     const newMessage: Message = {
       role: 'user',
       content: this.scenario()!.initial_prompt,
-    }
-    
+    };
+
     // Sending initial graph request, hence the true flag
-    const subscription = this.chatGraphService.sendGraphRequest({
-        messages: [newMessage],
-        is_resumption: false,
-        resumption_text: '',
-        resumption_approved: false,
-    }, true).subscribe({
-      error: (error: Error) => {
-        this.error.set(error.message);
-        this.isLoading.set(false);
-      },
-      complete: () => {
-        this.isLoading.set(false);
-        this.router.navigate(['/app/classroom']);
-      },
-    });
-    
+    const subscription = this.chatGraphService
+      .sendGraphRequest(
+        {
+          messages: [newMessage],
+          is_resumption: false,
+          resumption_text: '',
+          resumption_approved: false,
+        },
+        true,
+      )
+      .subscribe({
+        error: (error: Error) => {
+          this.error.set(error.message);
+          this.isLoading.set(false);
+        },
+        complete: () => {
+          this.isLoading.set(false);
+          this.router.navigate(['/app/classroom']);
+        },
+      });
+
     this.destroyRef.onDestroy(() => {
       subscription.unsubscribe();
     });

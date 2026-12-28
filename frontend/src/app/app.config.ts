@@ -1,26 +1,45 @@
-import { ApplicationConfig, inject, provideBrowserGlobalErrorListeners, provideZoneChangeDetection } from '@angular/core';
+import {
+  ApplicationConfig,
+  inject,
+  provideBrowserGlobalErrorListeners,
+  provideZoneChangeDetection,
+} from '@angular/core';
 import { provideRouter } from '@angular/router';
 
 import { routes } from './app.routes';
-import { HttpErrorResponse, HttpEvent, HttpHandlerFn, HttpRequest, provideHttpClient, withInterceptors } from '@angular/common/http';
+import {
+  HttpErrorResponse,
+  HttpEvent,
+  HttpHandlerFn,
+  HttpRequest,
+  provideHttpClient,
+  withInterceptors,
+} from '@angular/common/http';
 import { Observable, tap } from 'rxjs';
 import { AuthService } from './core/services/auth.service';
 
-function bearerTokenInterceptor(request: HttpRequest<any>, next: HttpHandlerFn): Observable<HttpEvent<any>> {
-  const isSessionCreation = request.url.includes('/api/v1/auth/session') && request.method === 'POST';
+function bearerTokenInterceptor(
+  request: HttpRequest<any>,
+  next: HttpHandlerFn,
+): Observable<HttpEvent<any>> {
+  const isSessionCreation =
+    request.url.includes('/api/v1/auth/session') && request.method === 'POST';
   const token = isSessionCreation
     ? (localStorage.getItem('userToken') ?? localStorage.getItem('token'))
     : localStorage.getItem('token');
-  
+
   if (token) {
     request = request.clone({
-      setHeaders: { Authorization: `Bearer ${token}` }
+      setHeaders: { Authorization: `Bearer ${token}` },
     });
   }
   return next(request);
 }
 
-function unauthorizedInterceptor(request: HttpRequest<any>, next: HttpHandlerFn): Observable<HttpEvent<any>> {
+function unauthorizedInterceptor(
+  request: HttpRequest<any>,
+  next: HttpHandlerFn,
+): Observable<HttpEvent<any>> {
   const authService = inject(AuthService);
   const isLoginRequest = request.url.includes('/api/v1/auth/login');
 
@@ -31,7 +50,7 @@ function unauthorizedInterceptor(request: HttpRequest<any>, next: HttpHandlerFn)
           authService.logout();
         }
       },
-    })
+    }),
   );
 }
 
@@ -40,6 +59,6 @@ export const appConfig: ApplicationConfig = {
     provideBrowserGlobalErrorListeners(),
     provideZoneChangeDetection({ eventCoalescing: true }),
     provideRouter(routes),
-    provideHttpClient(withInterceptors([bearerTokenInterceptor, unauthorizedInterceptor]))
-  ]
+    provideHttpClient(withInterceptors([bearerTokenInterceptor, unauthorizedInterceptor])),
+  ],
 };

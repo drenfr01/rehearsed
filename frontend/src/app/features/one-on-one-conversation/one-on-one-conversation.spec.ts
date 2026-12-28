@@ -47,7 +47,7 @@ describe('OneOnOneConversation', () => {
 
   it('should expose connection state from GeminiLiveService', () => {
     expect(['disconnected', 'connecting', 'connected', 'error']).toContain(
-      component['connectionState']()
+      component['connectionState'](),
     );
   });
 

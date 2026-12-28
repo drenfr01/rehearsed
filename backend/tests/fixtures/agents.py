@@ -1,7 +1,6 @@
 """Agent fixture factories for testing."""
 
 import uuid
-from typing import Optional
 
 from sqlmodel import Session
 
@@ -12,7 +11,7 @@ def create_test_agent_personality(
     session: Session,
     name: str = "Test Personality",
     personality_description: str = "Test personality description",
-    owner_id: Optional[int] = None,
+    owner_id: int | None = None,
 ) -> AgentPersonality:
     """Create a test agent personality.
 
@@ -60,15 +59,15 @@ def create_test_agent(
     session: Session,
     scenario_id: int,
     agent_personality_id: int,
-    agent_id: Optional[str] = None,
+    agent_id: str | None = None,
     name: str = "Test Agent",
-    voice_id: Optional[int] = None,
+    voice_id: int | None = None,
     display_text_color: str = "#000000",
     objective: str = "Test objective",
     instructions: str = "Test instructions",
     constraints: str = "Test constraints",
     context: str = "Test context",
-    owner_id: Optional[int] = None,
+    owner_id: int | None = None,
 ) -> Agent:
     """Create a test agent with specified attributes.
 

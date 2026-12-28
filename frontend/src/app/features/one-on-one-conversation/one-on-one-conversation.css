@@ -21,8 +21,12 @@
 }
 
 @keyframes rotate {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
 }
 
 .conversation-card {
@@ -30,7 +34,9 @@
   max-width: 900px;
   height: 90vh;
   padding: 0;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1), 0 16px 64px rgba(0, 0, 0, 0.08);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.1),
+    0 16px 64px rgba(0, 0, 0, 0.08);
   border-radius: 16px !important;
   position: relative;
   z-index: 1;
@@ -40,8 +46,14 @@
 }
 
 @keyframes fadeInUp {
-  from { opacity: 0; transform: translateY(30px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 mat-card-content {
@@ -145,8 +157,13 @@ mat-card-content {
 }
 
 @keyframes pulse-dot {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
 }
 
 .end-button {
@@ -176,8 +193,14 @@ mat-card-content {
 }
 
 @keyframes messageSlide {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .entry-content-wrapper {
@@ -340,13 +363,18 @@ mat-card-content {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
 }
 
-.mic-fab[color="warn"] {
+.mic-fab[color='warn'] {
   animation: pulse-mic 1.8s ease-in-out infinite;
 }
 
 @keyframes pulse-mic {
-  0%, 100% { box-shadow: 0 4px 16px rgba(244, 67, 54, 0.3); }
-  50% { box-shadow: 0 4px 28px rgba(244, 67, 54, 0.6); }
+  0%,
+  100% {
+    box-shadow: 0 4px 16px rgba(244, 67, 54, 0.3);
+  }
+  50% {
+    box-shadow: 0 4px 28px rgba(244, 67, 54, 0.6);
+  }
 }
 
 .recording-indicator {
@@ -365,8 +393,15 @@ mat-card-content {
 }
 
 @keyframes pulse-recording {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.8); }
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.8);
+  }
 }
 
 .recording-label {
@@ -390,8 +425,12 @@ mat-card-content {
 }
 
 @keyframes spin {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
 }
 
 /* Scrollbar */

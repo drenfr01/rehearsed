@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Literal, Optional
+from typing import Literal
 
 from langchain_core.messages import BaseMessage
-from langfuse import get_client, observe, propagate_attributes
+from langfuse import observe, propagate_attributes
 
 from app.core.logging import logger
 
@@ -24,15 +24,16 @@ FeedbackStatus = Literal["pending", "ready", "failed"]
 @dataclass
 class FeedbackEntry:
     """A single entry in the feedback cache."""
+
     feedback_id: str
     session_id: str
     status: FeedbackStatus
     created_at: float
-    feedback: List[str] = field(default_factory=list)
+    feedback: list[str] = field(default_factory=list)
     error: str = ""
     # Store context for pending entries (used by background task)
-    scenario_id: Optional[int] = None
-    messages: Optional[List[BaseMessage]] = None
+    scenario_id: int | None = None
+    messages: list[BaseMessage] | None = None
 
     def to_api_payload(self) -> dict:
         """Convert the feedback entry to an API payload."""
@@ -51,14 +52,14 @@ class FeedbackCache:
 
     def __init__(self, ttl_seconds: int = 15 * 60, max_entries: int = 2000):
         """Initialize the feedback cache.
-        
+
         Args:
             ttl_seconds: Time-to-live for cache entries (default: 15 minutes)
             max_entries: Maximum number of entries before eviction (default: 2000)
         """
         self._ttl_seconds = ttl_seconds
         self._max_entries = max_entries
-        self._entries: Dict[str, FeedbackEntry] = {}
+        self._entries: dict[str, FeedbackEntry] = {}
 
     def _cleanup(self) -> None:
         """Cleanup the feedback cache based on both TTL and max size."""
@@ -76,17 +77,17 @@ class FeedbackCache:
         for k in oldest_keys:
             self._entries.pop(k, None)
 
-    def get(self, feedback_id: str) -> Optional[FeedbackEntry]:
+    def get(self, feedback_id: str) -> FeedbackEntry | None:
         """Get an entry from the feedback cache."""
         self._cleanup()
         return self._entries.get(feedback_id)
 
     def put_pending(
-        self, 
-        feedback_id: str, 
+        self,
+        feedback_id: str,
         session_id: str,
         scenario_id: int,
-        messages: List[BaseMessage],
+        messages: list[BaseMessage],
     ) -> FeedbackEntry:
         """Put a pending entry into the feedback cache with context for background processing."""
         self._cleanup()
@@ -101,7 +102,7 @@ class FeedbackCache:
         self._entries[feedback_id] = entry
         return entry
 
-    def put_ready(self, feedback_id: str, session_id: str, feedback: List[str]) -> None:
+    def put_ready(self, feedback_id: str, session_id: str, feedback: list[str]) -> None:
         """Put a ready entry into the feedback cache."""
         self._cleanup()
         self._entries[feedback_id] = FeedbackEntry(
@@ -135,9 +136,9 @@ async def generate_feedback_and_store(
     session_id: str = None,
 ) -> None:
     """Background task: generate inline feedback and store in cache.
-    
+
     Retrieves the scenario_id and messages from the pending cache entry.
-    
+
     Args:
         feedback_id: Unique ID for this feedback request (must exist in cache as pending)
         llm: The LLM instance to use for generation
@@ -148,25 +149,25 @@ async def generate_feedback_and_store(
     from app.core.prompts.feedback import format_feedback_instructions
     from app.schemas.graph import GeneralResponse
     from app.services.database import database_service
-    
+
     # Get the pending entry with context
     entry = feedback_cache.get(feedback_id)
     if entry is None:
         logger.error("async_feedback_entry_not_found", feedback_id=feedback_id)
         return
-    
+
     entry_session_id = entry.session_id
     scenario_id = entry.scenario_id
     messages = entry.messages
-    
+
     # Use passed session_id or fall back to entry's session_id
     trace_session_id = session_id or entry_session_id
-    
+
     if scenario_id is None or messages is None:
         logger.error("async_feedback_missing_context", feedback_id=feedback_id)
         feedback_cache.put_failed(feedback_id, entry_session_id, "Missing scenario_id or messages")
         return
-    
+
     model_name = getattr(llm, "model", None) or getattr(llm, "model_name", "unknown")
 
     # Use propagate_attributes to ensure session_id is propagated to LLM calls
@@ -178,12 +179,14 @@ async def generate_feedback_and_store(
         try:
             # Fetch feedback configuration
             feedback_config = await database_service.feedback.get_feedback_by_type("inline", scenario_id)
-            
+
             if feedback_config is None:
                 logger.warning("inline_feedback_not_found_async", scenario_id=scenario_id)
-                feedback_cache.put_ready(feedback_id, entry_session_id, ["No inline feedback configured for this scenario."])
+                feedback_cache.put_ready(
+                    feedback_id, entry_session_id, ["No inline feedback configured for this scenario."]
+                )
                 return
-            
+
             system_instructions = format_feedback_instructions(
                 objective=feedback_config.objective,
                 instructions=feedback_config.instructions,
@@ -191,16 +194,16 @@ async def generate_feedback_and_store(
                 context=feedback_config.context,
                 output_format=feedback_config.output_format,
             )
-            
+
             # Build messages with system instructions
             llm_messages = [SystemMessage(content=system_instructions)]
             llm_messages.extend(messages)
-            
+
             # Call LLM - traced via propagate_attributes
             response = await llm.with_structured_output(
                 GeneralResponse, method="json_schema", include_raw=True
             ).ainvoke(llm_messages)
-            
+
             if response["parsed"] is None:
                 logger.error(
                     "async_feedback_generation_failed",
@@ -210,14 +213,14 @@ async def generate_feedback_and_store(
                 )
                 feedback_cache.put_failed(feedback_id, entry_session_id, "LLM returned invalid response")
                 return
-            
+
             feedback_text = response["parsed"].llm_response
             if not feedback_text or not feedback_text.strip():
                 feedback_text = "Unable to generate feedback for this response."
-            
+
             feedback_cache.put_ready(feedback_id, entry_session_id, [feedback_text])
             logger.info("async_feedback_ready", feedback_id=feedback_id, session_id=entry_session_id)
-            
+
         except Exception as e:
             logger.error(
                 "async_feedback_generation_failed",

@@ -15,7 +15,11 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
 import { AdminService } from '../../core/services/admin.service';
 import { User, UserCreate } from '../../core/models/user.model';
-import { EditUserDialog, EditUserDialogData, EditUserDialogResult } from '../../shared/dialogs/edit-user-dialog/edit-user-dialog';
+import {
+  EditUserDialog,
+  EditUserDialogData,
+  EditUserDialogResult,
+} from '../../shared/dialogs/edit-user-dialog/edit-user-dialog';
 
 @Component({
   selector: 'app-admin',
@@ -102,8 +106,8 @@ export class Admin implements OnInit {
   approveUser(userId: number, email: string) {
     const subscription = this.adminService.approveUser(userId).subscribe({
       next: (user) => {
-        this.pendingUsers.update(users => users.filter(u => u.id !== userId));
-        this.users.update(users => [...users, user]);
+        this.pendingUsers.update((users) => users.filter((u) => u.id !== userId));
+        this.users.update((users) => [...users, user]);
         this.snackBar.open(`User ${email} approved successfully`, 'Close', { duration: 3000 });
       },
       error: (error) => {
@@ -119,7 +123,7 @@ export class Admin implements OnInit {
     if (confirm(`Are you sure you want to reject and delete the pending user ${email}?`)) {
       const subscription = this.adminService.rejectUser(userId).subscribe({
         next: () => {
-          this.pendingUsers.update(users => users.filter(u => u.id !== userId));
+          this.pendingUsers.update((users) => users.filter((u) => u.id !== userId));
           this.snackBar.open(`User ${email} rejected and deleted`, 'Close', { duration: 3000 });
         },
         error: (error) => {
@@ -144,7 +148,7 @@ export class Admin implements OnInit {
       const userData: UserCreate = this.createUserForm.value;
       const subscription = this.adminService.createUser(userData).subscribe({
         next: (user) => {
-          this.users.update(users => [...users, user]);
+          this.users.update((users) => [...users, user]);
           this.snackBar.open('User created successfully', 'Close', { duration: 3000 });
           this.createUserForm.reset();
           this.showCreateForm.set(false);
@@ -174,15 +178,9 @@ export class Admin implements OnInit {
   }
 
   private saveEdit(userId: number, data: EditUserDialogResult) {
-    const subscription = this.adminService.updateUser(
-      userId,
-      data.email,
-      data.is_admin
-    ).subscribe({
+    const subscription = this.adminService.updateUser(userId, data.email, data.is_admin).subscribe({
       next: (updatedUser) => {
-        this.users.update(users => 
-          users.map(u => u.id === userId ? updatedUser : u)
-        );
+        this.users.update((users) => users.map((u) => (u.id === userId ? updatedUser : u)));
         this.snackBar.open('User updated successfully', 'Close', { duration: 3000 });
       },
       error: (error) => {
@@ -198,7 +196,7 @@ export class Admin implements OnInit {
     if (confirm(`Are you sure you want to delete user ${email}?`)) {
       const subscription = this.adminService.deleteUser(userId).subscribe({
         next: () => {
-          this.users.update(users => users.filter(u => u.id !== userId));
+          this.users.update((users) => users.filter((u) => u.id !== userId));
           this.snackBar.open('User deleted successfully', 'Close', { duration: 3000 });
         },
         error: (error) => {

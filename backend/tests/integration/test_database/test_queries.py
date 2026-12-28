@@ -23,6 +23,7 @@ class TestDatabaseService:
         """Test creating a user via database service."""
         # Set engine before creating service for lazy loading
         from app.services.database import database_service
+
         database_service.engine = test_engine
 
         email = unique_email("dbservice")
@@ -39,6 +40,7 @@ class TestDatabaseService:
         """Test getting a user by email."""
         # Set engine before creating service for lazy loading
         from app.services.database import database_service
+
         database_service.engine = test_engine
 
         user = await database_service.users.get_user_by_email(test_user.email)
@@ -51,6 +53,7 @@ class TestDatabaseService:
         """Test getting a non-existent user by email."""
         # Set engine before creating service for lazy loading
         from app.services.database import database_service
+
         database_service.engine = test_engine
 
         user = await database_service.users.get_user_by_email("nonexistent@example.com")
@@ -61,6 +64,7 @@ class TestDatabaseService:
         """Test deleting a user."""
         # Set engine before creating service for lazy loading
         from app.services.database import database_service
+
         database_service.engine = test_engine
 
         result = await database_service.users.delete_user(test_user.id)

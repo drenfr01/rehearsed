@@ -44,14 +44,17 @@ describe('AdminAgentPersonalities', () => {
   it('should load personalities on init', () => {
     const mockPersonalities = [{ id: 1, name: 'Curious', personality_description: 'desc' }];
     fixture.detectChanges();
-    httpTesting.expectOne(`${environment.baseUrl}/api/v1/admin/agent-personalities`).flush(mockPersonalities);
+    httpTesting
+      .expectOne(`${environment.baseUrl}/api/v1/admin/agent-personalities`)
+      .flush(mockPersonalities);
     expect(component.personalities()).toEqual(mockPersonalities as any);
     expect(component.isLoading()).toBeFalse();
   });
 
   it('should handle load error', () => {
     fixture.detectChanges();
-    httpTesting.expectOne(`${environment.baseUrl}/api/v1/admin/agent-personalities`)
+    httpTesting
+      .expectOne(`${environment.baseUrl}/api/v1/admin/agent-personalities`)
       .flush('error', { status: 500, statusText: 'Server Error' });
     expect(component.isLoading()).toBeFalse();
   });

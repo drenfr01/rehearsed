@@ -15,4 +15,3 @@ export interface UserUpdate {
   email?: string;
   is_admin?: boolean;
 }
-

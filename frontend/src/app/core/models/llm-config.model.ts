@@ -1,4 +1,5 @@
-export type AgentType = 'student_agent' | 'student_choice_agent' | 'inline_feedback' | 'summary_feedback';
+export type AgentType =
+  'student_agent' | 'student_choice_agent' | 'inline_feedback' | 'summary_feedback';
 
 export interface LlmModel {
   id: number;

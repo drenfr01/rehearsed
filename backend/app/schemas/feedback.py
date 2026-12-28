@@ -1,7 +1,6 @@
 """Feedback schemas for API request/response models."""
 
 from datetime import datetime
-from typing import Optional
 
 from pydantic import BaseModel, Field
 
@@ -9,9 +8,10 @@ from app.models.feedback import FeedbackType
 
 # ========== Feedback Schemas ==========
 
+
 class FeedbackCreate(BaseModel):
     """Request model for creating a feedback.
-    
+
     Attributes:
         feedback_type: Type of feedback ("inline" or "summary")
         scenario_id: The scenario this feedback belongs to
@@ -21,6 +21,7 @@ class FeedbackCreate(BaseModel):
         context: The context for the feedback
         output_format: The output format for the feedback (optional)
     """
+
     feedback_type: FeedbackType = Field(..., description="Type of feedback (inline or summary)")
     scenario_id: int = Field(..., description="The scenario this feedback belongs to")
     objective: str = Field(..., description="The objective of the feedback", min_length=1)
@@ -32,7 +33,7 @@ class FeedbackCreate(BaseModel):
 
 class FeedbackUpdate(BaseModel):
     """Request model for updating a feedback.
-    
+
     Attributes:
         feedback_type: Optional new feedback type
         scenario_id: Optional new scenario ID
@@ -42,18 +43,19 @@ class FeedbackUpdate(BaseModel):
         context: Optional new context
         output_format: Optional new output format
     """
-    feedback_type: Optional[FeedbackType] = Field(None, description="Type of feedback (inline or summary)")
-    scenario_id: Optional[int] = Field(None, description="The scenario this feedback belongs to")
-    objective: Optional[str] = Field(None, description="The objective of the feedback")
-    instructions: Optional[str] = Field(None, description="The instructions for the feedback")
-    constraints: Optional[str] = Field(None, description="The constraints for the feedback")
-    context: Optional[str] = Field(None, description="The context for the feedback")
-    output_format: Optional[str] = Field(None, description="The output format for the feedback")
+
+    feedback_type: FeedbackType | None = Field(None, description="Type of feedback (inline or summary)")
+    scenario_id: int | None = Field(None, description="The scenario this feedback belongs to")
+    objective: str | None = Field(None, description="The objective of the feedback")
+    instructions: str | None = Field(None, description="The instructions for the feedback")
+    constraints: str | None = Field(None, description="The constraints for the feedback")
+    context: str | None = Field(None, description="The context for the feedback")
+    output_format: str | None = Field(None, description="The output format for the feedback")
 
 
 class FeedbackResponse(BaseModel):
     """Response model for feedback operations.
-    
+
     Attributes:
         id: Feedback ID
         feedback_type: Type of feedback
@@ -67,6 +69,7 @@ class FeedbackResponse(BaseModel):
         owner_id: Owner user ID (None means global)
         is_global: Whether this is global feedback
     """
+
     id: int = Field(..., description="Feedback ID")
     feedback_type: FeedbackType = Field(..., description="Type of feedback")
     scenario_id: int = Field(..., description="The scenario this feedback belongs to")
@@ -76,15 +79,15 @@ class FeedbackResponse(BaseModel):
     context: str = Field(..., description="The context for the feedback")
     output_format: str = Field(..., description="The output format for the feedback")
     created_at: datetime = Field(..., description="When the feedback was created")
-    owner_id: Optional[int] = Field(None, description="Owner user ID (None means global)")
+    owner_id: int | None = Field(None, description="Owner user ID (None means global)")
     is_global: bool = Field(default=True, description="Whether this is global feedback")
 
 
 class DeleteFeedbackResponse(BaseModel):
     """Response model for feedback deletion.
-    
+
     Attributes:
         message: Success message
     """
-    message: str = Field(..., description="Success message")
 
+    message: str = Field(..., description="Success message")

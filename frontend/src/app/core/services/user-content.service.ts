@@ -2,7 +2,15 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { Agent, AgentCreate, AgentUpdate, AgentPersonality, AgentPersonalityCreate, AgentPersonalityUpdate, AgentVoice } from '../models/agent.model';
+import {
+  Agent,
+  AgentCreate,
+  AgentUpdate,
+  AgentPersonality,
+  AgentPersonalityCreate,
+  AgentPersonalityUpdate,
+  AgentVoice,
+} from '../models/agent.model';
 import { Scenario, ScenarioCreate, ScenarioUpdate } from '../models/scenario.model';
 import { Feedback, FeedbackCreate, FeedbackUpdate } from '../models/feedback.model';
 
@@ -63,28 +71,42 @@ export class UserContentService {
    * Create a new local agent personality
    */
   createAgentPersonality(personalityData: AgentPersonalityCreate): Observable<AgentPersonality> {
-    return this.httpClient.post<AgentPersonality>(`${this.baseUrl}/agent-personalities`, personalityData);
+    return this.httpClient.post<AgentPersonality>(
+      `${this.baseUrl}/agent-personalities`,
+      personalityData,
+    );
   }
 
   /**
    * Update a local agent personality
    */
-  updateAgentPersonality(personalityId: number, personalityData: AgentPersonalityUpdate): Observable<AgentPersonality> {
-    return this.httpClient.put<AgentPersonality>(`${this.baseUrl}/agent-personalities/${personalityId}`, personalityData);
+  updateAgentPersonality(
+    personalityId: number,
+    personalityData: AgentPersonalityUpdate,
+  ): Observable<AgentPersonality> {
+    return this.httpClient.put<AgentPersonality>(
+      `${this.baseUrl}/agent-personalities/${personalityId}`,
+      personalityData,
+    );
   }
 
   /**
    * Delete a local agent personality
    */
   deleteAgentPersonality(personalityId: number): Observable<{ message: string }> {
-    return this.httpClient.delete<{ message: string }>(`${this.baseUrl}/agent-personalities/${personalityId}`);
+    return this.httpClient.delete<{ message: string }>(
+      `${this.baseUrl}/agent-personalities/${personalityId}`,
+    );
   }
 
   /**
    * Copy a global agent personality to user's local personalities
    */
   copyGlobalAgentPersonality(personalityId: number): Observable<AgentPersonality> {
-    return this.httpClient.post<AgentPersonality>(`${this.baseUrl}/agent-personalities/${personalityId}/copy`, {});
+    return this.httpClient.post<AgentPersonality>(
+      `${this.baseUrl}/agent-personalities/${personalityId}/copy`,
+      {},
+    );
   }
 
   // ========== AgentVoice Methods ==========
@@ -171,4 +193,3 @@ export class UserContentService {
     return this.httpClient.post<Feedback>(`${this.baseUrl}/feedback/${feedbackId}/copy`, {});
   }
 }
-

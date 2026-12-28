@@ -21,10 +21,18 @@
             <span class="indicator-dot"></span>
             <span class="indicator-label">
               @switch (connectionState()) {
-                @case ('connected') { Live }
-                @case ('connecting') { Connecting... }
-                @case ('error') { Error }
-                @default { Disconnected }
+                @case ('connected') {
+                  Live
+                }
+                @case ('connecting') {
+                  Connecting...
+                }
+                @case ('error') {
+                  Error
+                }
+                @default {
+                  Disconnected
+                }
               }
             </span>
           </div>
@@ -47,7 +55,11 @@
       <!-- Transcript Area -->
       <div class="transcript-area" #transcriptContainer>
         @for (entry of transcript(); track $index) {
-          <div class="transcript-entry" [class.user-entry]="entry.role === 'user'" [class.agent-entry]="entry.role === 'agent'">
+          <div
+            class="transcript-entry"
+            [class.user-entry]="entry.role === 'user'"
+            [class.agent-entry]="entry.role === 'agent'"
+          >
             @if (entry.role === 'user') {
               <div class="entry-content-wrapper">
                 <div class="entry-bubble user-bubble">

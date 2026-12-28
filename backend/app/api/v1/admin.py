@@ -4,8 +4,6 @@ This module provides endpoints for administrators to manage users.
 All endpoints require admin authentication.
 """
 
-from typing import List
-
 from fastapi import (
     APIRouter,
     Depends,
@@ -128,7 +126,7 @@ async def get_current_admin_user(
         )
 
 
-@router.get("/users", response_model=List[UserResponse])
+@router.get("/users", response_model=list[UserResponse])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["get_all_users"][0])
 async def list_users(
     request: Request,
@@ -162,7 +160,7 @@ async def list_users(
         raise HTTPException(status_code=500, detail="Failed to retrieve users")
 
 
-@router.get("/users/pending", response_model=List[UserResponse])
+@router.get("/users/pending", response_model=list[UserResponse])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["get_pending_users"][0])
 async def list_pending_users(
     request: Request,
@@ -448,7 +446,7 @@ async def reject_user(
         raise HTTPException(status_code=500, detail="Failed to reject user")
 
 
-@router.delete("/users/{user_id}" , response_model=DeleteUserResponse)
+@router.delete("/users/{user_id}", response_model=DeleteUserResponse)
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["delete_user"][0])
 async def delete_user(
     request: Request,
@@ -486,14 +484,18 @@ async def delete_user(
             await database_service.sessions.delete_session(session.id)
             sessions_deleted += 1
 
-        logger.info("admin_deleted_user_sessions", admin_id=admin_user.id, user_id=user_id, sessions_deleted=sessions_deleted)
+        logger.info(
+            "admin_deleted_user_sessions", admin_id=admin_user.id, user_id=user_id, sessions_deleted=sessions_deleted
+        )
 
         # Then delete the user
         success = await database_service.users.delete_user(user_id)
         if not success:
             raise HTTPException(status_code=404, detail="User not found")
 
-        logger.info("admin_deleted_user", admin_id=admin_user.id, deleted_user_id=user_id, sessions_deleted=sessions_deleted)
+        logger.info(
+            "admin_deleted_user", admin_id=admin_user.id, deleted_user_id=user_id, sessions_deleted=sessions_deleted
+        )
 
         return DeleteUserResponse(message="User deleted successfully")
     except HTTPException:
@@ -505,7 +507,8 @@ async def delete_user(
 
 # ========== AgentPersonality Endpoints ==========
 
-@router.get("/agent-personalities", response_model=List[AgentPersonalityResponse])
+
+@router.get("/agent-personalities", response_model=list[AgentPersonalityResponse])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["get_all_agent_personalities"][0])
 async def list_agent_personalities(
     request: Request,
@@ -604,7 +607,9 @@ async def create_agent_personality(
             personality_description=personality_data.personality_description,
         )
 
-        logger.info("admin_created_agent_personality", admin_id=admin_user.id, personality_id=personality.id, name=name)
+        logger.info(
+            "admin_created_agent_personality", admin_id=admin_user.id, personality_id=personality.id, name=name
+        )
 
         return AgentPersonalityResponse(
             id=personality.id,
@@ -715,7 +720,8 @@ async def delete_agent_personality(
 
 # ========== Agent Endpoints ==========
 
-@router.get("/agents", response_model=List[AgentResponse])
+
+@router.get("/agents", response_model=list[AgentResponse])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["get_all_agents"][0])
 async def list_agents(
     request: Request,
@@ -826,7 +832,7 @@ async def create_agent(
         name = sanitize_string(agent_data.name)
         voice_name = sanitize_string(agent_data.voice) if agent_data.voice else ""
         display_text_color = sanitize_string(agent_data.display_text_color) if agent_data.display_text_color else ""
-        
+
         # Note: Not sanitizing prompt content fields (objective, instructions, etc.)
         # as they are system prompts for LLMs, not user-facing HTML content.
         # HTML escaping would corrupt apostrophes, quotes, and other valid characters.
@@ -865,7 +871,13 @@ async def create_agent(
 
         # Invalidate the graph for this scenario so it gets rebuilt with the new agent
         await langgraph_agent.invalidate_graph(agent_data.scenario_id)
-        logger.info("admin_created_agent", admin_id=admin_user.id, agent_id=agent.id, name=name, scenario_id=agent_data.scenario_id)
+        logger.info(
+            "admin_created_agent",
+            admin_id=admin_user.id,
+            agent_id=agent.id,
+            name=name,
+            scenario_id=agent_data.scenario_id,
+        )
 
         return AgentResponse(
             id=agent.id,
@@ -932,7 +944,7 @@ async def update_agent(
         name = sanitize_string(agent_data.name) if agent_data.name else None
         voice_name = sanitize_string(agent_data.voice) if agent_data.voice else None
         display_text_color = sanitize_string(agent_data.display_text_color) if agent_data.display_text_color else None
-        
+
         # Note: Not sanitizing prompt content fields (objective, instructions, etc.)
         # as they are system prompts for LLMs, not user-facing HTML content.
         # HTML escaping would corrupt apostrophes, quotes, and other valid characters.
@@ -951,7 +963,7 @@ async def update_agent(
 
         # Remember old scenario_id for graph invalidation
         old_scenario_id = agent.scenario_id
-        
+
         updated_agent = await database_service.agents.update_agent(
             agent_id=agent_id,
             name=name,
@@ -970,12 +982,14 @@ async def update_agent(
         # Invalidate the graph for affected scenarios
         # Always invalidate the current scenario
         await langgraph_agent.invalidate_graph(updated_agent.scenario_id)
-        
+
         # If scenario changed, also invalidate the old scenario's graph
         if agent_data.scenario_id is not None and agent_data.scenario_id != old_scenario_id:
             await langgraph_agent.invalidate_graph(old_scenario_id)
-            
-        logger.info("admin_updated_agent", admin_id=admin_user.id, agent_id=agent_id, scenario_id=updated_agent.scenario_id)
+
+        logger.info(
+            "admin_updated_agent", admin_id=admin_user.id, agent_id=agent_id, scenario_id=updated_agent.scenario_id
+        )
 
         return AgentResponse(
             id=updated_agent.id,
@@ -1027,7 +1041,7 @@ async def delete_agent(
 
         # Remember scenario_id before deletion for graph invalidation
         scenario_id = agent.scenario_id
-        
+
         success = await database_service.agents.delete_agent(agent_id)
         if not success:
             raise HTTPException(status_code=404, detail="Agent not found")
@@ -1046,7 +1060,8 @@ async def delete_agent(
 
 # ========== Scenario Endpoints ==========
 
-@router.get("/scenarios", response_model=List[ScenarioAdminResponse])
+
+@router.get("/scenarios", response_model=list[ScenarioAdminResponse])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["get_all_scenarios"][0])
 async def list_scenarios(
     request: Request,
@@ -1146,7 +1161,7 @@ async def create_scenario(
     try:
         # Sanitize identifier fields only
         name = sanitize_string(scenario_data.name)
-        
+
         # Note: Not sanitizing content fields (description, overview, system_instructions, initial_prompt)
         # as they may contain LLM prompts. HTML escaping would corrupt apostrophes, quotes, and other valid characters.
 
@@ -1210,7 +1225,7 @@ async def update_scenario(
 
         # Sanitize identifier fields only
         name = sanitize_string(scenario_data.name) if scenario_data.name else None
-        
+
         # Note: Not sanitizing content fields (description, overview, system_instructions, initial_prompt)
         # as they may contain LLM prompts. HTML escaping would corrupt apostrophes, quotes, and other valid characters.
 
@@ -1286,7 +1301,8 @@ async def delete_scenario(
 
 # ========== Feedback Endpoints ==========
 
-@router.get("/feedback", response_model=List[FeedbackResponse])
+
+@router.get("/feedback", response_model=list[FeedbackResponse])
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["get_all_feedback"][0])
 async def list_feedback(
     request: Request,
@@ -1401,7 +1417,9 @@ async def create_feedback(
             output_format=feedback_data.output_format or "",
         )
 
-        logger.info("admin_created_feedback", admin_id=admin_user.id, feedback_id=feedback.id, scenario_id=feedback.scenario_id)
+        logger.info(
+            "admin_created_feedback", admin_id=admin_user.id, feedback_id=feedback.id, scenario_id=feedback.scenario_id
+        )
 
         return FeedbackResponse(
             id=feedback.id,
@@ -1524,4 +1542,3 @@ async def delete_feedback(
     except Exception as e:
         logger.error("delete_feedback_failed", feedback_id=feedback_id, error=str(e), exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to delete feedback")
-

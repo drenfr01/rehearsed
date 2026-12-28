@@ -4,20 +4,15 @@
       <img src="/rehearsed-logo.png" alt="Rehearsed Logo" class="header-logo" />
       <nav class="nav-center">
         @for (route of routes; track route.path) {
-          <a 
-            mat-button
-            [routerLink]="route.path" 
-            routerLinkActive="active-link"
-            class="nav-link"
-          >
+          <a mat-button [routerLink]="route.path" routerLinkActive="active-link" class="nav-link">
             {{ route.label }}
           </a>
         }
         <span class="nav-divider">|</span>
         @for (route of userContentRoutes; track route.path) {
-          <a 
+          <a
             mat-button
-            [routerLink]="route.path" 
+            [routerLink]="route.path"
             routerLinkActive="active-link"
             class="nav-link user-content-link"
           >
@@ -28,9 +23,9 @@
         @if (isAdmin()) {
           <span class="nav-divider">|</span>
           @for (route of adminRoutes; track route.path) {
-            <a 
+            <a
               mat-button
-              [routerLink]="route.path" 
+              [routerLink]="route.path"
               routerLinkActive="active-link"
               class="nav-link admin-link"
             >
@@ -40,10 +35,10 @@
           }
         }
       </nav>
-      
+
       <div class="nav-right">
-        <button 
-          mat-raised-button 
+        <button
+          mat-raised-button
           color="accent"
           (click)="createSession()"
           [matTooltip]="getTruncatedSessionId()"
@@ -52,13 +47,8 @@
           <mat-icon>add_circle</mat-icon>
           New Session
         </button>
-        
-        <button 
-          mat-raised-button 
-          color="warn"
-          (click)="logout()"
-          class="logout-button"
-        >
+
+        <button mat-raised-button color="warn" (click)="logout()" class="logout-button">
           <mat-icon>logout</mat-icon>
           Logout
         </button>

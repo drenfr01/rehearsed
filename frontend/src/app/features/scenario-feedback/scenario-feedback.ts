@@ -8,10 +8,7 @@ import { SummaryFeedbackResponse } from '../../core/models/chat-graph.model';
 
 @Component({
   selector: 'app-scenario-feedback',
-  imports: [
-    MatCardModule,
-    CommonModule,
-  ],
+  imports: [MatCardModule, CommonModule],
   templateUrl: './scenario-feedback.html',
   styleUrl: './scenario-feedback.css',
 })

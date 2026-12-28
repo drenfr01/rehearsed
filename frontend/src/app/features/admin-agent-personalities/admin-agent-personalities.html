@@ -2,7 +2,9 @@
   <mat-card class="header-card">
     <mat-card-header>
       <mat-card-title>Admin Dashboard</mat-card-title>
-      <mat-card-subtitle>Manage system users, scenarios, agents, personalities, and feedback</mat-card-subtitle>
+      <mat-card-subtitle
+        >Manage system users, scenarios, agents, personalities, and feedback</mat-card-subtitle
+      >
     </mat-card-header>
     <mat-card-content>
       <div class="admin-nav">
@@ -40,12 +42,7 @@
       <mat-card-subtitle>Manage agent personality traits and characteristics</mat-card-subtitle>
     </mat-card-header>
     <mat-card-content>
-      <button 
-        mat-raised-button 
-        color="primary" 
-        (click)="toggleCreateForm()"
-        class="create-button"
-      >
+      <button mat-raised-button color="primary" (click)="toggleCreateForm()" class="create-button">
         <mat-icon>{{ showCreateForm() ? 'close' : 'add' }}</mat-icon>
         {{ showCreateForm() ? 'Cancel' : 'Create New Personality' }}
       </button>
@@ -53,12 +50,20 @@
       @if (showCreateForm()) {
         <mat-card class="create-form-card">
           <mat-card-content>
-            <form [formGroup]="createPersonalityForm" (ngSubmit)="createPersonality()" class="create-form">
+            <form
+              [formGroup]="createPersonalityForm"
+              (ngSubmit)="createPersonality()"
+              class="create-form"
+            >
               <h3>Create New Agent Personality</h3>
-              
+
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Name</mat-label>
-                <input matInput formControlName="name" placeholder="e.g., Professional, Friendly, Empathetic">
+                <input
+                  matInput
+                  formControlName="name"
+                  placeholder="e.g., Professional, Friendly, Empathetic"
+                />
                 @if (createPersonalityForm.get('name')?.hasError('required')) {
                   <mat-error>Name is required</mat-error>
                 }
@@ -69,9 +74,9 @@
 
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Personality Description</mat-label>
-                <textarea 
-                  matInput 
-                  formControlName="personality_description" 
+                <textarea
+                  matInput
+                  formControlName="personality_description"
                   rows="4"
                   placeholder="Describe the personality traits, communication style, and behavioral characteristics"
                 ></textarea>
@@ -84,9 +89,9 @@
               </mat-form-field>
 
               <div class="form-actions">
-                <button 
-                  mat-raised-button 
-                  color="primary" 
+                <button
+                  mat-raised-button
+                  color="primary"
                   type="submit"
                   [disabled]="!createPersonalityForm.valid"
                 >
@@ -134,24 +139,26 @@
             <!-- Created At Column -->
             <ng-container matColumnDef="created_at">
               <th mat-header-cell *matHeaderCellDef>Created At</th>
-              <td mat-cell *matCellDef="let personality">{{ formatDate(personality.created_at) }}</td>
+              <td mat-cell *matCellDef="let personality">
+                {{ formatDate(personality.created_at) }}
+              </td>
             </ng-container>
 
             <!-- Actions Column -->
             <ng-container matColumnDef="actions">
               <th mat-header-cell *matHeaderCellDef>Actions</th>
               <td mat-cell *matCellDef="let personality">
-                <button 
-                  mat-icon-button 
-                  color="primary" 
+                <button
+                  mat-icon-button
+                  color="primary"
                   (click)="openEditDialog(personality)"
                   matTooltip="Edit personality"
                 >
                   <mat-icon>edit</mat-icon>
                 </button>
-                <button 
-                  mat-icon-button 
-                  color="warn" 
+                <button
+                  mat-icon-button
+                  color="warn"
                   (click)="deletePersonality(personality.id, personality.name)"
                   matTooltip="Delete personality"
                 >
@@ -161,7 +168,7 @@
             </ng-container>
 
             <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
-            <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
+            <tr mat-row *matRowDef="let row; columns: displayedColumns"></tr>
           </table>
 
           @if (personalities().length === 0) {

@@ -6,7 +6,6 @@ and token verification.
 
 import uuid
 from datetime import timedelta
-from typing import List
 
 from fastapi import (
     APIRouter,
@@ -32,7 +31,6 @@ from app.schemas.auth import (
     SessionResponse,
     TokenResponse,
     UserCreate,
-    UserResponse,
 )
 from app.services.database.base import DatabaseService
 from app.utils.auth import (
@@ -332,7 +330,9 @@ async def login(
             token_type="user",
             expires_delta=timedelta(minutes=settings.JWT_USER_TOKEN_EXPIRE_MINUTES),
         )
-        return TokenResponse(access_token=token.access_token, token_type="bearer", expires_at=token.expires_at, is_admin=user.is_admin)
+        return TokenResponse(
+            access_token=token.access_token, token_type="bearer", expires_at=token.expires_at, is_admin=user.is_admin
+        )
     except HTTPException:
         raise
     except ValueError as ve:
@@ -461,7 +461,7 @@ async def delete_session(
         raise HTTPException(status_code=422, detail=str(ve))
 
 
-@router.get("/sessions", response_model=List[SessionListItem])
+@router.get("/sessions", response_model=list[SessionListItem])
 async def get_user_sessions(
     user: User = Depends(get_current_user_from_any_token),
     database_service: DatabaseService = Depends(get_database_service),

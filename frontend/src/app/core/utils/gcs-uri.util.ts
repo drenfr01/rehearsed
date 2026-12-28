@@ -11,15 +11,14 @@ export function gcsUriToHttpUrl(gcsUri: string): string {
   if (!gcsUri || !gcsUri.startsWith('gs://')) {
     return gcsUri; // Return as-is if not a GCS URI
   }
-  
+
   // Remove gs:// prefix
   const path = gcsUri.replace('gs://', '');
-  
+
   // Split bucket and object path
   const [bucket, ...objectParts] = path.split('/');
   const objectPath = objectParts.join('/');
-  
+
   // Construct HTTP URL
   return `https://storage.cloud.google.com/${bucket}/${objectPath}`;
 }
-

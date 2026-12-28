@@ -58,7 +58,9 @@ describe('OneOnOneSetup', () => {
 
     it('should convert GCS URI', () => {
       flushInit();
-      expect(component.getAvatarUrl({ avatar_gcs_uri: 'gs://b/p.png' } as Agent)).toContain('storage.cloud.google.com');
+      expect(component.getAvatarUrl({ avatar_gcs_uri: 'gs://b/p.png' } as Agent)).toContain(
+        'storage.cloud.google.com',
+      );
     });
 
     it('should prepend / for non-GCS paths', () => {

@@ -8,40 +8,46 @@
     <!-- Welcome Section -->
     <div class="welcome-section">
       <h2 class="welcome-heading">Welcome Back, Teacher!</h2>
-      <p class="welcome-description">Select a simulation to practice your teaching discourse moves</p>
+      <p class="welcome-description">
+        Select a simulation to practice your teaching discourse moves
+      </p>
     </div>
 
     <!-- Scenarios Grid -->
     <form [formGroup]="form" (ngSubmit)="onSubmit()" class="scenario-form-container">
       <div class="scenarios-grid">
         @for (scenario of allScenarios(); track scenario.id) {
-        <mat-card class="scenario-card">
-          <mat-card-content class="scenario-card-content">
-            <!-- Card Header with Title and Badge -->
-            <div class="scenario-card-header">
-              <h3 class="scenario-title">{{ scenario.name }}</h3>
-              <div class="scenario-type-badge" [class.global]="scenario.is_global" [class.local]="!scenario.is_global">
-                <mat-icon>{{ scenario.is_global ? 'public' : 'person' }}</mat-icon>
-                {{ scenario.is_global ? 'Global' : 'My Scenario' }}
+          <mat-card class="scenario-card">
+            <mat-card-content class="scenario-card-content">
+              <!-- Card Header with Title and Badge -->
+              <div class="scenario-card-header">
+                <h3 class="scenario-title">{{ scenario.name }}</h3>
+                <div
+                  class="scenario-type-badge"
+                  [class.global]="scenario.is_global"
+                  [class.local]="!scenario.is_global"
+                >
+                  <mat-icon>{{ scenario.is_global ? 'public' : 'person' }}</mat-icon>
+                  {{ scenario.is_global ? 'Global' : 'My Scenario' }}
+                </div>
               </div>
-            </div>
 
-            <!-- Description -->
-            <p class="scenario-description">{{ scenario.description || scenario.overview }}</p>
+              <!-- Description -->
+              <p class="scenario-description">{{ scenario.description || scenario.overview }}</p>
 
-            <!-- Action Button -->
-            <button
-              mat-raised-button
-              color="primary"
-              type="button"
-              class="view-details-button"
-              [disabled]="isLoading()"
-              (click)="selectScenario(scenario)"
-            >
-              View Details
-            </button>
-          </mat-card-content>
-        </mat-card>
+              <!-- Action Button -->
+              <button
+                mat-raised-button
+                color="primary"
+                type="button"
+                class="view-details-button"
+                [disabled]="isLoading()"
+                (click)="selectScenario(scenario)"
+              >
+                View Details
+              </button>
+            </mat-card-content>
+          </mat-card>
         }
       </div>
     </form>

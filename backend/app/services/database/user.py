@@ -1,7 +1,5 @@
 """User database repository."""
 
-from typing import List, Optional
-
 from fastapi import HTTPException
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
@@ -12,20 +10,20 @@ from app.models.user import User
 
 class UserRepository:
     """Repository for User model database operations."""
-    
+
     def __init__(self, engine: Engine):
         """Initialize user repository with database engine.
-        
+
         Args:
             engine: The SQLModel Engine instance
         """
         self._engine = engine
-    
+
     @property
     def engine(self) -> Engine:
         """Get the database engine."""
         return self._engine
-    
+
     async def create_user(self, email: str, password: str, is_approved: bool = False) -> User:
         """Create a new user.
 
@@ -45,7 +43,7 @@ class UserRepository:
             logger.info("user_created", email=email, is_approved=is_approved)
             return user
 
-    async def get_user(self, user_id: int) -> Optional[User]:
+    async def get_user(self, user_id: int) -> User | None:
         """Get a user by ID.
 
         Args:
@@ -58,7 +56,7 @@ class UserRepository:
             user = session.get(User, user_id)
             return user
 
-    async def get_user_by_email(self, email: str) -> Optional[User]:
+    async def get_user_by_email(self, email: str) -> User | None:
         """Get a user by email.
 
         Args:
@@ -91,7 +89,7 @@ class UserRepository:
             logger.info("user_deleted", email=email)
             return True
 
-    async def get_pending_users(self) -> List[User]:
+    async def get_pending_users(self) -> list[User]:
         """Get all users pending approval.
 
         Returns:
@@ -126,7 +124,7 @@ class UserRepository:
             logger.info("user_approved", user_id=user_id, email=user.email)
             return user
 
-    async def get_all_users(self) -> List[User]:
+    async def get_all_users(self) -> list[User]:
         """Get all users in the system.
 
         Returns:

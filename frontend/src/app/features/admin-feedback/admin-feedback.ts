@@ -18,7 +18,11 @@ import { AdminService } from '../../core/services/admin.service';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { Feedback, FeedbackCreate, FeedbackType } from '../../core/models/feedback.model';
 import { Scenario } from '../../core/models/scenario.model';
-import { EditFeedbackDialog, EditFeedbackDialogData, EditFeedbackDialogResult } from '../../shared/dialogs/edit-feedback-dialog/edit-feedback-dialog';
+import {
+  EditFeedbackDialog,
+  EditFeedbackDialogData,
+  EditFeedbackDialogResult,
+} from '../../shared/dialogs/edit-feedback-dialog/edit-feedback-dialog';
 import { forkJoin } from 'rxjs';
 
 @Component({
@@ -53,7 +57,14 @@ export class AdminFeedback implements OnInit {
 
   feedbacks = signal<Feedback[]>([]);
   scenarios = signal<Scenario[]>([]);
-  displayedColumns: string[] = ['id', 'feedback_type', 'scenario', 'objective', 'created_at', 'actions'];
+  displayedColumns: string[] = [
+    'id',
+    'feedback_type',
+    'scenario',
+    'objective',
+    'created_at',
+    'actions',
+  ];
   isLoading = signal(false);
   showCreateForm = signal(false);
   feedbackTypes: FeedbackType[] = ['inline', 'summary'];
@@ -78,7 +89,7 @@ export class AdminFeedback implements OnInit {
 
   loadData() {
     this.isLoading.set(true);
-    
+
     const subscription = forkJoin({
       feedbacks: this.adminService.getAllFeedback(),
       scenarios: this.scenarioService.getScenarios(),
@@ -110,7 +121,7 @@ export class AdminFeedback implements OnInit {
       const feedbackData: FeedbackCreate = this.createFeedbackForm.value;
       const subscription = this.adminService.createFeedback(feedbackData).subscribe({
         next: (feedback) => {
-          this.feedbacks.update(feedbacks => [...feedbacks, feedback]);
+          this.feedbacks.update((feedbacks) => [...feedbacks, feedback]);
           this.snackBar.open('Feedback created successfully', 'Close', { duration: 3000 });
           this.createFeedbackForm.reset({ feedback_type: 'inline', scenario_id: null });
           this.showCreateForm.set(false);
@@ -146,8 +157,8 @@ export class AdminFeedback implements OnInit {
   private saveEdit(feedbackId: number, data: EditFeedbackDialogResult) {
     const subscription = this.adminService.updateFeedback(feedbackId, data).subscribe({
       next: (updatedFeedback) => {
-        this.feedbacks.update(feedbacks => 
-          feedbacks.map(f => f.id === feedbackId ? updatedFeedback : f)
+        this.feedbacks.update((feedbacks) =>
+          feedbacks.map((f) => (f.id === feedbackId ? updatedFeedback : f)),
         );
         this.snackBar.open('Feedback updated successfully', 'Close', { duration: 3000 });
       },
@@ -164,7 +175,7 @@ export class AdminFeedback implements OnInit {
     if (confirm(`Are you sure you want to delete the "${feedbackType}" feedback?`)) {
       const subscription = this.adminService.deleteFeedback(feedbackId).subscribe({
         next: () => {
-          this.feedbacks.update(feedbacks => feedbacks.filter(f => f.id !== feedbackId));
+          this.feedbacks.update((feedbacks) => feedbacks.filter((f) => f.id !== feedbackId));
           this.snackBar.open('Feedback deleted successfully', 'Close', { duration: 3000 });
         },
         error: (error) => {
@@ -187,7 +198,7 @@ export class AdminFeedback implements OnInit {
   }
 
   getScenarioName(scenarioId: number): string {
-    const scenario = this.scenarios().find(s => s.id === scenarioId);
+    const scenario = this.scenarios().find((s) => s.id === scenarioId);
     return scenario?.name || 'Unknown';
   }
 
@@ -196,4 +207,3 @@ export class AdminFeedback implements OnInit {
     return new Date(dateString).toLocaleString();
   }
 }
-

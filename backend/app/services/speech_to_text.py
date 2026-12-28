@@ -1,7 +1,5 @@
 """Speech-to-text service using Google Cloud Speech API."""
 
-from typing import Optional
-
 from google.cloud import speech
 
 
@@ -19,7 +17,7 @@ class SpeechToTextService:
             self._client = speech.SpeechClient()
         return self._client
 
-    async def transcribe_audio(self, audio_content: bytes) -> Optional[str]:
+    async def transcribe_audio(self, audio_content: bytes) -> str | None:
         """Transcribe audio content using Google Cloud Speech-to-Text.
 
         Args:
@@ -42,9 +40,7 @@ class SpeechToTextService:
             response = self.client.recognize(config=config, audio=audio)
 
             # Combine all transcribed text
-            transcript = " ".join(
-                [result.alternatives[0].transcript for result in response.results]
-            )
+            transcript = " ".join([result.alternatives[0].transcript for result in response.results])
             return transcript
 
         except Exception as e:

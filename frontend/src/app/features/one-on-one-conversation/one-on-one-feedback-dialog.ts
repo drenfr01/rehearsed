@@ -14,17 +14,9 @@ export interface OneOnOneFeedbackDialogData {
 
 @Component({
   selector: 'app-one-on-one-feedback-dialog',
-  imports: [
-    CommonModule,
-    MatDialogModule,
-    MatButtonModule,
-    MatIconModule,
-    ScenarioFeedback,
-  ],
-  templateUrl:
-    '../../shared/dialogs/scenario-feedback-dialog/scenario-feedback-dialog.html',
-  styleUrl:
-    '../../shared/dialogs/scenario-feedback-dialog/scenario-feedback-dialog.css',
+  imports: [CommonModule, MatDialogModule, MatButtonModule, MatIconModule, ScenarioFeedback],
+  templateUrl: '../../shared/dialogs/scenario-feedback-dialog/scenario-feedback-dialog.html',
+  styleUrl: '../../shared/dialogs/scenario-feedback-dialog/scenario-feedback-dialog.css',
 })
 export class OneOnOneFeedbackDialog {
   private dialogRef = inject(MatDialogRef<OneOnOneFeedbackDialog>);

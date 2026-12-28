@@ -7,7 +7,7 @@
   <form [formGroup]="editForm" class="dialog-form">
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Name</mat-label>
-      <input matInput formControlName="name" placeholder="Agent Name">
+      <input matInput formControlName="name" placeholder="Agent Name" />
       @if (editForm.get('name')?.hasError('required')) {
         <mat-error>Name is required</mat-error>
       }
@@ -74,17 +74,32 @@
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Objective</mat-label>
-      <textarea matInput formControlName="objective" rows="3" placeholder="Agent's objective"></textarea>
+      <textarea
+        matInput
+        formControlName="objective"
+        rows="3"
+        placeholder="Agent's objective"
+      ></textarea>
     </mat-form-field>
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Instructions</mat-label>
-      <textarea matInput formControlName="instructions" rows="3" placeholder="Instructions for the agent"></textarea>
+      <textarea
+        matInput
+        formControlName="instructions"
+        rows="3"
+        placeholder="Instructions for the agent"
+      ></textarea>
     </mat-form-field>
 
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Constraints</mat-label>
-      <textarea matInput formControlName="constraints" rows="3" placeholder="Agent constraints"></textarea>
+      <textarea
+        matInput
+        formControlName="constraints"
+        rows="3"
+        placeholder="Agent constraints"
+      ></textarea>
     </mat-form-field>
 
     <mat-form-field appearance="outline" class="full-width">
@@ -96,14 +111,8 @@
 
 <mat-dialog-actions align="end">
   <button mat-button (click)="onCancel()">Cancel</button>
-  <button 
-    mat-raised-button 
-    color="primary" 
-    (click)="onSave()"
-    [disabled]="!editForm.valid"
-  >
+  <button mat-raised-button color="primary" (click)="onSave()" [disabled]="!editForm.valid">
     <mat-icon>save</mat-icon>
     Save Changes
   </button>
 </mat-dialog-actions>
-

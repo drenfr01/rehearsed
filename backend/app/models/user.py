@@ -2,7 +2,6 @@
 
 from typing import (
     TYPE_CHECKING,
-    List,
 )
 
 import bcrypt
@@ -33,7 +32,7 @@ class User(BaseModel, table=True):
     id: int = Field(default=None, primary_key=True)
     email: str = Field(unique=True, index=True)
     hashed_password: str
-    sessions: List["Session"] = Relationship(back_populates="user")
+    sessions: list["Session"] = Relationship(back_populates="user")
     is_admin: bool = Field(default=False)
     is_approved: bool = Field(default=False)
 

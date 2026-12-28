@@ -42,7 +42,17 @@ describe('AdminScenarios', () => {
   });
 
   it('should load scenarios on init', () => {
-    const mockScenarios = [{ id: 1, name: 'S1', description: 'd', overview: 'o', system_instructions: 'si', initial_prompt: 'ip', teaching_objectives: 'to' }];
+    const mockScenarios = [
+      {
+        id: 1,
+        name: 'S1',
+        description: 'd',
+        overview: 'o',
+        system_instructions: 'si',
+        initial_prompt: 'ip',
+        teaching_objectives: 'to',
+      },
+    ];
     fixture.detectChanges();
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/admin/scenarios`).flush(mockScenarios);
     expect(component.scenarios().length).toBe(1);

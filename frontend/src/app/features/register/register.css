@@ -73,7 +73,9 @@
   background-color: #ffebee;
   color: #c62828;
   border-left: 4px solid #f44336;
-  animation: fadeIn 0.3s ease-out, pulse 1s ease-in-out;
+  animation:
+    fadeIn 0.3s ease-out,
+    pulse 1s ease-in-out;
 }
 
 .password-match-indicator.no-match mat-icon {
@@ -92,7 +94,8 @@
 }
 
 @keyframes pulse {
-  0%, 100% {
+  0%,
+  100% {
     transform: scale(1);
   }
   50% {

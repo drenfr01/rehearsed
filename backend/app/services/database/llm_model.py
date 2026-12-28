@@ -1,11 +1,8 @@
 """LLM model database repository."""
 
-from typing import List, Optional
-
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
-from app.core.logging import logger
 from app.models.llm_model import LlmModel
 
 
@@ -21,18 +18,18 @@ class LlmModelRepository:
         """Get the database engine from private attribute."""
         return self._engine
 
-    async def get_all_models(self) -> List[LlmModel]:
+    async def get_all_models(self) -> list[LlmModel]:
         """Get all available LLM models."""
         with Session(self.engine) as session:
             statement = select(LlmModel).order_by(LlmModel.name)
             return list(session.exec(statement).all())
 
-    async def get_model(self, model_id: int) -> Optional[LlmModel]:
+    async def get_model(self, model_id: int) -> LlmModel | None:
         """Get a specific LLM model by ID."""
         with Session(self.engine) as session:
             return session.get(LlmModel, model_id)
 
-    async def get_model_by_name(self, name: str) -> Optional[LlmModel]:
+    async def get_model_by_name(self, name: str) -> LlmModel | None:
         """Get a specific LLM model by name."""
         with Session(self.engine) as session:
             statement = select(LlmModel).where(LlmModel.name == name)

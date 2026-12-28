@@ -1,4 +1,5 @@
 """This file contains the scenario seed data for the application."""
+
 import os
 
 from sqlmodel import Session, select
@@ -14,15 +15,16 @@ scenarios = [
         overview="Scenario 1 overview",
         system_instructions="Scenario 1 system instructions",
         initial_prompt="Scenario 1 initial prompt",
-        owner_id=None  # Global scenario (admin-created)
+        owner_id=None,  # Global scenario (admin-created)
     )
 ]
 
+
 def load_scenario_data() -> list[Scenario]:
     """Load the scenario data from the file."""
-    with open(os.path.join(os.path.dirname(__file__), "scenario_data.yaml"), "r") as f:
+    with open(os.path.join(os.path.dirname(__file__), "scenario_data.yaml")) as f:
         scenario_data_yaml = safe_load(f)
-    
+
     scenarios = []
     for scenario_data in scenario_data_yaml:
         scenario = Scenario(
@@ -35,17 +37,16 @@ def load_scenario_data() -> list[Scenario]:
             owner_id=scenario_data.get("owner_id"),  # None for global scenarios
         )
         scenarios.append(scenario)
-    
+
     return scenarios
+
 
 def seed_scenario_data():
     """Seed the scenario data into the database."""
     with Session(database_service.engine) as session:
         # Only check for global scenarios (owner_id is None)
         # User-created scenarios should not prevent seeding global ones
-        global_scenarios_exist = session.exec(
-            select(Scenario).where(Scenario.owner_id.is_(None))
-        ).first()
+        global_scenarios_exist = session.exec(select(Scenario).where(Scenario.owner_id.is_(None))).first()
         if global_scenarios_exist:
             return
         for scenario in load_scenario_data():

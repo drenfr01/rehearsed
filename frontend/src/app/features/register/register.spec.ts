@@ -12,11 +12,7 @@ describe('Register', () => {
     localStorage.clear();
     await TestBed.configureTestingModule({
       imports: [Register],
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
 
     fixture = TestBed.createComponent(Register);

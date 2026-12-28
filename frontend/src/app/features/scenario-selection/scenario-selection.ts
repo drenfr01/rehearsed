@@ -43,15 +43,15 @@ export class ScenarioSelection {
   protected allScenarios = signal<Scenario[]>([]);
   private destroyRef = inject(DestroyRef);
   private router = inject(Router);
-  
+
   // Computed signals for global and local scenarios
-  protected globalScenarios = computed(() => 
-    this.allScenarios().filter(s => s.is_global === true || s.owner_id === null)
+  protected globalScenarios = computed(() =>
+    this.allScenarios().filter((s) => s.is_global === true || s.owner_id === null),
   );
-  protected myScenarios = computed(() => 
-    this.allScenarios().filter(s => s.is_global === false && s.owner_id !== null)
+  protected myScenarios = computed(() =>
+    this.allScenarios().filter((s) => s.is_global === false && s.owner_id !== null),
   );
-  
+
   form = new FormGroup({
     selectedScenario: new FormControl<Scenario | null>(null, [Validators.required]),
   });
@@ -86,7 +86,9 @@ export class ScenarioSelection {
     this.isCopying.set(true);
     const subscription = this.userContentService.copyGlobalScenario(scenario.id).subscribe({
       next: (newScenario) => {
-        this.snackBar.open(`Copied "${scenario.name}" to My Scenarios`, 'Close', { duration: 3000 });
+        this.snackBar.open(`Copied "${scenario.name}" to My Scenarios`, 'Close', {
+          duration: 3000,
+        });
         // Reload scenarios to include the new copy
         this.loadScenarios();
         this.isCopying.set(false);
@@ -111,10 +113,10 @@ export class ScenarioSelection {
 
   onSubmit() {
     if (this.form.invalid) return;
-    
+
     const selectedScenario = this.form.value.selectedScenario;
     if (selectedScenario) {
-      this.isLoading.set(true)
+      this.isLoading.set(true);
       const subscription = this.scenarioService.setCurrentScenario(selectedScenario.id).subscribe({
         error: (error: Error) => {
           this.error.set(error.message);

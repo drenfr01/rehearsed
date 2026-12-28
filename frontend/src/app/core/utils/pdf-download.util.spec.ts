@@ -47,9 +47,7 @@ describe('downloadFeedbackAsPdf', () => {
   it('should render the title "Session Summary"', async () => {
     await downloadFeedbackAsPdf(structuredFeedback);
     const textCalls = mockPdf.text.calls.allArgs();
-    const titleCall = textCalls.find(
-      (args: any[]) => args[0] === 'Session Summary',
-    );
+    const titleCall = textCalls.find((args: any[]) => args[0] === 'Session Summary');
     expect(titleCall).toBeTruthy();
   });
 
@@ -68,9 +66,7 @@ describe('downloadFeedbackAsPdf', () => {
   it('should strip markdown from section body text', async () => {
     await downloadFeedbackAsPdf(structuredFeedback);
     const splitCalls = mockPdf.splitTextToSize.calls.allArgs().map((a: any[]) => a[0]);
-    const lessonText = splitCalls.find((t: string) =>
-      t.includes('active listening'),
-    );
+    const lessonText = splitCalls.find((t: string) => t.includes('active listening'));
     expect(lessonText).toBeTruthy();
     expect(lessonText).not.toContain('**');
   });

@@ -1,14 +1,13 @@
 """Custom middleware for tracking metrics and other cross-cutting concerns."""
 
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
 from app.core.metrics import (
-    db_connections,
     http_request_duration_seconds,
     http_requests_total,
 )

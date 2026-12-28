@@ -1,7 +1,6 @@
 """Database fixtures for testing."""
 
 import os
-from typing import Generator
 
 import pytest
 from sqlmodel import (
@@ -9,12 +8,6 @@ from sqlmodel import (
     SQLModel,
     create_engine,
 )
-
-from app.models.agent import Agent, AgentPersonality, AgentVoice
-from app.models.feedback import Feedback
-from app.models.scenario import Scenario
-from app.models.session import Session as ChatSession
-from app.models.user import User
 
 
 @pytest.fixture(scope="function")

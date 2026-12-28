@@ -119,6 +119,7 @@ class RegistrationResponse(BaseModel):
     message: str = Field(..., description="Success message")
     email: str = Field(..., description="The registered email address")
 
+
 class DeleteUserResponse(BaseModel):
     """Response model for user deletion.
 
@@ -127,6 +128,7 @@ class DeleteUserResponse(BaseModel):
     """
 
     message: str = Field(..., description="The success message")
+
 
 class SessionResponse(BaseModel):
     """Response model for session creation.

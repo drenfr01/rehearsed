@@ -9,9 +9,10 @@ agent_personalities = [
     AgentPersonality(
         name="Default Student Personality",
         personality_description="A typical 8th-grade student personality",
-        owner_id=None  # Global personality (admin-created)
+        owner_id=None,  # Global personality (admin-created)
     )
 ]
+
 
 def seed_agent_personality_data():
     """Seed the agent personality data into the database."""
@@ -26,4 +27,3 @@ def seed_agent_personality_data():
         for personality in agent_personalities:
             session.add(personality)
         session.commit()
-

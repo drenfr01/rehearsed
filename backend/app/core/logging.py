@@ -12,8 +12,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import (
     Any,
-    Dict,
-    List,
 )
 
 import structlog
@@ -75,7 +73,7 @@ class JsonlFileHandler(logging.Handler):
         super().close()
 
 
-def get_structlog_processors(include_file_info: bool = True) -> List[Any]:
+def get_structlog_processors(include_file_info: bool = True) -> list[Any]:
     """Get the structlog processors based on configuration.
 
     Args:
@@ -133,8 +131,7 @@ def setup_logging() -> None:
     # Get shared processors
     shared_processors = get_structlog_processors(
         # Include detailed file info only in development and test
-        include_file_info=settings.ENVIRONMENT
-        in [Environment.DEVELOPMENT, Environment.TEST]
+        include_file_info=settings.ENVIRONMENT in [Environment.DEVELOPMENT, Environment.TEST]
     )
 
     # Configure standard logging

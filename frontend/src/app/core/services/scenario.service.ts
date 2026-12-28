@@ -43,22 +43,25 @@ export class ScenarioService {
     return this.httpClient.get<Scenario[]>(`${environment.baseUrl}/api/v1/scenario/get-all`).pipe(
       tap((scenarios: Scenario[]) => {
         this.scenarios.set(scenarios);
-      })
+      }),
     );
   }
 
   setCurrentScenario(scenarioId: number): Observable<Scenario> {
-    return this.httpClient.post<Scenario>(`${environment.baseUrl}/api/v1/scenario/set-current-by-id`, {
-      scenario_id: scenarioId,
-    }).pipe(
-      tap((scenario: Scenario) => {
-        this.currentScenario.set(scenario);
+    return this.httpClient
+      .post<Scenario>(`${environment.baseUrl}/api/v1/scenario/set-current-by-id`, {
+        scenario_id: scenarioId,
       })
-    );
+      .pipe(
+        tap((scenario: Scenario) => {
+          this.currentScenario.set(scenario);
+        }),
+      );
   }
 
   getAgentsByScenario(scenarioId: number): Observable<Agent[]> {
-    return this.httpClient.get<Agent[]>(`${environment.baseUrl}/api/v1/scenario/${scenarioId}/agents`);
+    return this.httpClient.get<Agent[]>(
+      `${environment.baseUrl}/api/v1/scenario/${scenarioId}/agents`,
+    );
   }
-
 }

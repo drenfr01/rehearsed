@@ -17,9 +17,7 @@
   left: -50%;
   width: 200%;
   height: 200%;
-  background: radial-gradient(circle, 
-    rgba(255, 255, 255, 0.1) 0%, 
-    transparent 70%);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.1) 0%, transparent 70%);
   animation: rotate 20s linear infinite;
 }
 
@@ -37,14 +35,17 @@
   max-width: 90vw;
   height: 90vh;
   padding: 0;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1),
-              0 16px 64px rgba(0, 0, 0, 0.08);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.1),
+    0 16px 64px rgba(0, 0, 0, 0.08);
   border-radius: 16px !important;
   backdrop-filter: blur(10px);
   position: relative;
   z-index: 1;
   animation: fadeInUp 0.6s ease-out;
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  transition:
+    transform 0.3s ease,
+    box-shadow 0.3s ease;
   display: flex;
   flex-direction: column;
 }
@@ -151,7 +152,9 @@ mat-card-content {
   line-height: 1.6;
   word-wrap: break-word;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .message-bubble:hover {
@@ -198,7 +201,9 @@ mat-card-content {
   padding: 0 !important;
   background: transparent !important;
   color: #757575 !important;
-  transition: transform 0.2s ease, color 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    color 0.2s ease;
   margin-top: -4px;
 }
 
@@ -295,27 +300,27 @@ mat-card-content {
 }
 
 .agent-light-purple .assistant-icon {
-  background-color: #BA68C8;
+  background-color: #ba68c8;
   color: white;
 }
 
 .agent-dark-purple .assistant-icon {
-  background-color: #673AB7;
+  background-color: #673ab7;
   color: white;
 }
 
 .agent-mustard .assistant-icon {
-  background-color: #CDA434;
+  background-color: #cda434;
   color: white;
 }
 
 .agent-light-blue .assistant-icon {
-  background-color: #03A9F4;
+  background-color: #03a9f4;
   color: white;
 }
 
 .agent-coral .assistant-icon {
-  background-color: #FF7F50;
+  background-color: #ff7f50;
   color: white;
 }
 
@@ -400,12 +405,13 @@ mat-card-content {
   transform: scale(0.95);
 }
 
-.mic-button[color="warn"] {
+.mic-button[color='warn'] {
   animation: pulse 1.5s ease-in-out infinite;
 }
 
 @keyframes pulse {
-  0%, 100% {
+  0%,
+  100% {
     box-shadow: 0 4px 12px rgba(244, 67, 54, 0.3);
   }
   50% {
@@ -415,9 +421,11 @@ mat-card-content {
 
 /* Recorded Audio Display Styles */
 .recorded-audio-container {
-  background: linear-gradient(135deg, 
-    var(--mat-sys-tertiary-container) 0%, 
-    var(--mat-sys-secondary-container) 100%);
+  background: linear-gradient(
+    135deg,
+    var(--mat-sys-tertiary-container) 0%,
+    var(--mat-sys-secondary-container) 100%
+  );
   border-radius: 12px;
   padding: 1rem;
   margin-top: 0.5rem;
@@ -453,7 +461,8 @@ mat-card-content {
 }
 
 @keyframes pulseIcon {
-  0%, 100% {
+  0%,
+  100% {
     opacity: 1;
   }
   50% {
@@ -478,7 +487,9 @@ mat-card-content {
   padding: 0 !important;
   color: var(--mat-sys-on-tertiary-container);
   opacity: 0.7;
-  transition: opacity 0.2s ease, transform 0.2s ease;
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
 }
 
 .clear-audio-button:hover {
@@ -514,7 +525,9 @@ mat-card-content {
 .play-recorded-button {
   flex-shrink: 0;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .play-recorded-button:hover {
@@ -660,7 +673,9 @@ mat-card-content {
   border: 1px solid #d1b7e0;
   border-radius: 8px;
   animation: feedbackSlide 0.3s ease-out;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
   margin-bottom: 0.75rem;
 }
 
@@ -712,7 +727,8 @@ mat-card-content {
 }
 
 @keyframes pulse {
-  0%, 100% {
+  0%,
+  100% {
     opacity: 0.5;
     transform: scale(1);
   }
@@ -734,7 +750,8 @@ mat-card-content {
 }
 
 @keyframes shake {
-  0%, 100% {
+  0%,
+  100% {
     transform: translateX(0);
   }
   25% {
@@ -830,4 +847,3 @@ mat-card-content {
     min-width: auto;
   }
 }
-

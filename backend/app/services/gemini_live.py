@@ -7,7 +7,7 @@ and Gemini's multimodal live endpoint.
 
 import base64
 import struct
-from typing import AsyncGenerator
+from collections.abc import AsyncGenerator
 
 from google import genai
 from google.genai.types import (
@@ -126,7 +126,7 @@ class GeminiLiveSession:
                 turn_complete=True,
             )
 
-    async def receive_messages(self) -> AsyncGenerator[dict, None]:
+    async def receive_messages(self) -> AsyncGenerator[dict]:
         """Yield messages from the Gemini Live session.
 
         The SDK's receive() iterator breaks after each turn_complete, so we

@@ -1,5 +1,9 @@
 import { HttpClient } from '@angular/common/http';
-import { LoginResponse, RegistrationResponse, SessionResponse } from '../models/login-session.model';
+import {
+  LoginResponse,
+  RegistrationResponse,
+  SessionResponse,
+} from '../models/login-session.model';
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { Observable, tap } from 'rxjs';
 import { Router } from '@angular/router';
@@ -71,33 +75,36 @@ export class AuthService {
     formData.append('username', username);
     formData.append('password', password);
     formData.append('grant_type', 'password');
-    return this.httpClient.post<LoginResponse>(`${environment.baseUrl}/api/v1/auth/login`, formData.toString(), {
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-    }).pipe(
-      tap((response: LoginResponse) => {
-        this.storeLoginTokens(response.access_token);
-        const subscription = this.createSession().subscribe({
-          error: (error) => {
-            console.error(error);
-          }
-        });
-        this.destroyRef.onDestroy(() => {
-          subscription.unsubscribe();
-        });
+    return this.httpClient
+      .post<LoginResponse>(`${environment.baseUrl}/api/v1/auth/login`, formData.toString(), {
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
       })
-    );
-
+      .pipe(
+        tap((response: LoginResponse) => {
+          this.storeLoginTokens(response.access_token);
+          const subscription = this.createSession().subscribe({
+            error: (error) => {
+              console.error(error);
+            },
+          });
+          this.destroyRef.onDestroy(() => {
+            subscription.unsubscribe();
+          });
+        }),
+      );
   }
 
   createSession(): Observable<SessionResponse> {
-    return this.httpClient.post<SessionResponse>(`${environment.baseUrl}/api/v1/auth/session`, {}).pipe(
-      tap((response: SessionResponse) => {
-        this.storeSessionToken(response.token.access_token);
-        this.chatGraph.resetGraphMessages();
-      })
-    );
+    return this.httpClient
+      .post<SessionResponse>(`${environment.baseUrl}/api/v1/auth/session`, {})
+      .pipe(
+        tap((response: SessionResponse) => {
+          this.storeSessionToken(response.token.access_token);
+          this.chatGraph.resetGraphMessages();
+        }),
+      );
   }
 
   /**
@@ -109,7 +116,7 @@ export class AuthService {
   register(email: string, password: string): Observable<RegistrationResponse> {
     return this.httpClient.post<RegistrationResponse>(
       `${environment.baseUrl}/api/v1/auth/register`,
-      { email, password }
+      { email, password },
     );
   }
 }

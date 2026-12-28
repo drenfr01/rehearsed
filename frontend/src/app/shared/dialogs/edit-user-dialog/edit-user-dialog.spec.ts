@@ -10,7 +10,11 @@ describe('EditUserDialog', () => {
 
   const mockData: EditUserDialogData = {
     user: {
-      id: 1, email: 'user@test.com', is_admin: false, is_approved: true, created_at: '2025-01-01',
+      id: 1,
+      email: 'user@test.com',
+      is_admin: false,
+      is_approved: true,
+      created_at: '2025-01-01',
     },
   };
 

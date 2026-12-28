@@ -6,6 +6,4 @@ import { Component } from '@angular/core';
   templateUrl: './classroom-feedback.html',
   styleUrl: './classroom-feedback.css',
 })
-export class ClassroomFeedback {
-
-}
+export class ClassroomFeedback {}

@@ -1,7 +1,5 @@
 """Session database repository."""
 
-from typing import List, Optional
-
 from fastapi import HTTPException
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
@@ -12,20 +10,20 @@ from app.models.session import Session as ChatSession
 
 class SessionRepository:
     """Repository for Session model database operations."""
-    
+
     def __init__(self, engine: Engine):
         """Initialize session repository with database engine.
-        
+
         Args:
             engine: The SQLModel Engine instance
         """
         self._engine = engine
-    
+
     @property
     def engine(self) -> Engine:
         """Get the database engine."""
         return self._engine
-    
+
     async def create_session(self, session_id: str, user_id: int, name: str = "") -> ChatSession:
         """Create a new chat session.
 
@@ -64,7 +62,7 @@ class SessionRepository:
             logger.info("session_deleted", session_id=session_id)
             return True
 
-    async def get_session(self, session_id: str) -> Optional[ChatSession]:
+    async def get_session(self, session_id: str) -> ChatSession | None:
         """Get a session by ID.
 
         Args:
@@ -77,7 +75,7 @@ class SessionRepository:
             chat_session = session.get(ChatSession, session_id)
             return chat_session
 
-    async def get_user_sessions(self, user_id: int) -> List[ChatSession]:
+    async def get_user_sessions(self, user_id: int) -> list[ChatSession]:
         """Get all sessions for a user.
 
         Args:

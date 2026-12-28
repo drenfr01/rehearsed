@@ -38,18 +38,20 @@ export class Login {
 
   onSubmit() {
     this.isLoading.set(true);
-    const subscription = this.authService.login(this.form.value.email!, this.form.value.password!).subscribe({
-      next: () => {
-        this.router.navigate(['/app/scenario-selection'], { replaceUrl: true });
-      },
-      error: (error: Error) => {
-        this.error.set(error.message);
-        this.isLoading.set(false);
-      },
-      complete: () => {
-        this.isLoading.set(false);
-      },
-    });
+    const subscription = this.authService
+      .login(this.form.value.email!, this.form.value.password!)
+      .subscribe({
+        next: () => {
+          this.router.navigate(['/app/scenario-selection'], { replaceUrl: true });
+        },
+        error: (error: Error) => {
+          this.error.set(error.message);
+          this.isLoading.set(false);
+        },
+        complete: () => {
+          this.isLoading.set(false);
+        },
+      });
 
     this.destroyRef.onDestroy(() => {
       subscription.unsubscribe();

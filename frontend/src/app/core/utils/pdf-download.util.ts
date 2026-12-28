@@ -20,20 +20,20 @@ export const pdfDeps = {
 
 function stripMarkdown(md: string): string {
   return md
-    .replace(/^#{1,6}\s+/gm, '')        // headings
-    .replace(/\*\*(.+?)\*\*/g, '$1')    // bold
-    .replace(/\*(.+?)\*/g, '$1')        // italic
-    .replace(/__(.+?)__/g, '$1')        // bold alt
-    .replace(/_(.+?)_/g, '$1')          // italic alt
-    .replace(/~~(.+?)~~/g, '$1')        // strikethrough
-    .replace(/`(.+?)`/g, '$1')          // inline code
-    .replace(/^\s*[-*+]\s+/gm, '  - ')  // unordered lists
-    .replace(/^\s*\d+\.\s+/gm, '  - ')  // ordered lists -> normalized
+    .replace(/^#{1,6}\s+/gm, '') // headings
+    .replace(/\*\*(.+?)\*\*/g, '$1') // bold
+    .replace(/\*(.+?)\*/g, '$1') // italic
+    .replace(/__(.+?)__/g, '$1') // bold alt
+    .replace(/_(.+?)_/g, '$1') // italic alt
+    .replace(/~~(.+?)~~/g, '$1') // strikethrough
+    .replace(/`(.+?)`/g, '$1') // inline code
+    .replace(/^\s*[-*+]\s+/gm, '  - ') // unordered lists
+    .replace(/^\s*\d+\.\s+/gm, '  - ') // ordered lists -> normalized
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') // links
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1') // images
-    .replace(/^>\s?/gm, '')             // blockquotes
-    .replace(/^---+$/gm, '')            // horizontal rules
-    .replace(/\n{3,}/g, '\n\n')         // collapse excessive newlines
+    .replace(/^>\s?/gm, '') // blockquotes
+    .replace(/^---+$/gm, '') // horizontal rules
+    .replace(/\n{3,}/g, '\n\n') // collapse excessive newlines
     .trim();
 }
 
@@ -46,7 +46,7 @@ function buildSections(data: SummaryFeedbackResponse): FeedbackSection[] {
     { title: 'Areas for Growth', body: data.areas_for_growth },
     { title: 'Next Steps', body: data.next_steps },
     { title: 'Celebration', body: data.celebration },
-  ].filter(s => s.body?.trim());
+  ].filter((s) => s.body?.trim());
 }
 
 function lineHeightMm(fontSize: number): number {

@@ -2,25 +2,23 @@
 
 import asyncio
 import uuid
+from collections.abc import AsyncGenerator
 from typing import (
-    AsyncGenerator,
-    Dict,
     Literal,
-    Optional,
 )
 from urllib.parse import quote_plus
 
+import psycopg
 from asgiref.sync import sync_to_async
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     BaseMessage,
     ToolMessage,
     convert_to_openai_messages,
 )
-from langchain_core.language_models import BaseChatModel
 from langfuse import observe, propagate_attributes
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, StateSnapshot
-import psycopg
 from psycopg_pool import AsyncConnectionPool
 
 from app.core.config import (
@@ -32,7 +30,6 @@ from app.core.langgraph.tools import tools
 from app.core.llm import create_chat_llm
 from app.core.logging import logger
 from app.core.metrics import llm_inference_duration_seconds
-from app.core.prompts import SYSTEM_PROMPT
 from app.schemas import (
     ChatResponse,
     GraphState,
@@ -57,20 +54,20 @@ class LangGraphAgent:
 
     def __init__(self):
         """Initialize the LangGraph Agent with necessary components."""
-        self._llm_student: Optional[BaseChatModel] = None
-        self._llm_student_choice: Optional[BaseChatModel] = None
-        self._llm_inline_feedback: Optional[BaseChatModel] = None
-        self._llm_summary_feedback: Optional[BaseChatModel] = None
+        self._llm_student: BaseChatModel | None = None
+        self._llm_student_choice: BaseChatModel | None = None
+        self._llm_inline_feedback: BaseChatModel | None = None
+        self._llm_summary_feedback: BaseChatModel | None = None
         self.tools_by_name = {tool.name: tool for tool in tools}
-        self._connection_pool: Optional[AsyncConnectionPool] = None
+        self._connection_pool: AsyncConnectionPool | None = None
         # Store graphs per scenario_id for dynamic agent support
-        self._graphs: Dict[int, CompiledStateGraph] = {}
+        self._graphs: dict[int, CompiledStateGraph] = {}
         # Keep _graph for backwards compatibility (default scenario)
-        self._current_scenario_id: Optional[int] = None
+        self._current_scenario_id: int | None = None
 
     async def _resolve_model_name(self, agent_type: str, fallback: str) -> str:
         """Look up the configured model name for an agent type from the database.
-        
+
         Falls back to the provided default if no database config exists.
         """
         try:
@@ -99,7 +96,11 @@ class LangGraphAgent:
         """Lazy-load the student-choice LLM."""
         if self._llm_student_choice is None:
             self._llm_student_choice = create_chat_llm(settings.LLM_ANSWERING_STUDENT_MODEL)
-            logger.info("llm_student_choice_initialized", model=settings.LLM_ANSWERING_STUDENT_MODEL, environment=settings.ENVIRONMENT.value)
+            logger.info(
+                "llm_student_choice_initialized",
+                model=settings.LLM_ANSWERING_STUDENT_MODEL,
+                environment=settings.ENVIRONMENT.value,
+            )
         return self._llm_student_choice
 
     @property
@@ -107,7 +108,9 @@ class LangGraphAgent:
         """Lazy-load the inline feedback LLM."""
         if self._llm_inline_feedback is None:
             self._llm_inline_feedback = create_chat_llm(settings.LLM_MODEL)
-            logger.info("llm_inline_feedback_initialized", model=settings.LLM_MODEL, environment=settings.ENVIRONMENT.value)
+            logger.info(
+                "llm_inline_feedback_initialized", model=settings.LLM_MODEL, environment=settings.ENVIRONMENT.value
+            )
         return self._llm_inline_feedback
 
     @property
@@ -115,12 +118,14 @@ class LangGraphAgent:
         """Lazy-load the summary feedback LLM."""
         if self._llm_summary_feedback is None:
             self._llm_summary_feedback = create_chat_llm(settings.LLM_MODEL)
-            logger.info("llm_summary_feedback_initialized", model=settings.LLM_MODEL, environment=settings.ENVIRONMENT.value)
+            logger.info(
+                "llm_summary_feedback_initialized", model=settings.LLM_MODEL, environment=settings.ENVIRONMENT.value
+            )
         return self._llm_summary_feedback
 
     async def _ensure_llms_from_config(self) -> None:
         """Resolve all 4 LLM instances from the database config.
-        
+
         Only initialises instances that haven't been created yet.
         """
         if self._llm_student is None:
@@ -145,7 +150,7 @@ class LangGraphAgent:
 
     def invalidate_llms(self) -> None:
         """Clear all cached LLM instances and graphs.
-        
+
         Called when an admin changes the agent-LLM configuration so that
         the next request picks up the new models.
         """
@@ -182,8 +187,8 @@ class LangGraphAgent:
                     # Note: psycopg_pool uses libpq connection strings, NOT SQLAlchemy URLs
                     # So we use 'postgresql://' here, not 'postgresql+psycopg2://'
                     connection_url = (
-                    f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
-                    f"@/rehearsed?host=/cloudsql/{settings.POSTGRES_HOST}"
+                        f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
+                        f"@/rehearsed?host=/cloudsql/{settings.POSTGRES_HOST}"
                     )
 
                 else:
@@ -305,7 +310,7 @@ class LangGraphAgent:
             return "continue"
 
     @observe(name="create_graph")
-    async def create_graph(self, scenario_id: int, tts_service: GeminiTextToSpeech) -> Optional[CompiledStateGraph]:
+    async def create_graph(self, scenario_id: int, tts_service: GeminiTextToSpeech) -> CompiledStateGraph | None:
         """Create and configure the LangGraph workflow for a specific scenario.
 
         Args:
@@ -319,13 +324,13 @@ class LangGraphAgent:
         if scenario_id in self._graphs:
             logger.info("graph_cache_hit", scenario_id=scenario_id)
             return self._graphs[scenario_id]
-        
+
         # Build a new graph for this scenario
         connection_pool = await self._get_connection_pool()
-        
+
         # Ensure all LLMs are resolved from config
         await self._ensure_llms_from_config()
-        
+
         # Build graph with all 4 LLMs
         langgraph_builder = LangGraphBuilder(
             llm=self.llm_student,
@@ -336,16 +341,16 @@ class LangGraphAgent:
             llm_summary_feedback=self.llm_summary_feedback,
         )
         graph = await langgraph_builder.build_graph(scenario_id)
-        
+
         # Cache the graph
         self._graphs[scenario_id] = graph
         self._current_scenario_id = scenario_id
-        
+
         return graph
-    
-    async def rebuild_graph(self, scenario_id: int, tts_service: GeminiTextToSpeech) -> Optional[CompiledStateGraph]:
+
+    async def rebuild_graph(self, scenario_id: int, tts_service: GeminiTextToSpeech) -> CompiledStateGraph | None:
         """Rebuild the graph for a specific scenario.
-        
+
         This should be called when agents are added, updated, or deleted
         to ensure the graph reflects the current state of agents.
 
@@ -360,7 +365,7 @@ class LangGraphAgent:
         if scenario_id in self._graphs:
             del self._graphs[scenario_id]
             logger.info("graph_cache_invalidated", scenario_id=scenario_id)
-        
+
         # Rebuild the graph
         connection_pool = await self._get_connection_pool()
         await self._ensure_llms_from_config()
@@ -373,17 +378,16 @@ class LangGraphAgent:
             llm_summary_feedback=self.llm_summary_feedback,
         )
         graph = await langgraph_builder.build_graph(scenario_id)
-        
+
         # Cache the new graph
         self._graphs[scenario_id] = graph
-        
-        
+
         logger.info("graph_rebuilt", scenario_id=scenario_id)
         return graph
-    
+
     async def invalidate_graph(self, scenario_id: int) -> None:
         """Invalidate the cached graph for a specific scenario.
-        
+
         The graph will be rebuilt on next use.
 
         Args:
@@ -392,21 +396,20 @@ class LangGraphAgent:
         if scenario_id in self._graphs:
             del self._graphs[scenario_id]
             logger.info("graph_cache_invalidated", scenario_id=scenario_id)
-            
 
     def _hydrate_chat_response(self, response: GraphState) -> ChatResponse:
-        response_interrupt = response.get('__interrupt__')
+        response_interrupt = response.get("__interrupt__")
         chat_response = ChatResponse(
-            messages = self.__process_messages(response['messages']),
-            inline_feedback = response.get('inline_feedback', []),
-            student_responses = response.get('student_responses', []),
-            answering_student = response.get('answering_student', 0),
-            summary_feedback = response.get('summary_feedback', ''),
+            messages=self.__process_messages(response["messages"]),
+            inline_feedback=response.get("inline_feedback", []),
+            student_responses=response.get("student_responses", []),
+            answering_student=response.get("answering_student", 0),
+            summary_feedback=response.get("summary_feedback", ""),
         )
         if response_interrupt:
             interrupt_value = response_interrupt[0].value
-            chat_response.interrupt_task = interrupt_value.get('task', '')
-            chat_response.interrupt_value = interrupt_value.get('student_response', '')
+            chat_response.interrupt_task = interrupt_value.get("task", "")
+            chat_response.interrupt_value = interrupt_value.get("student_response", "")
 
         return chat_response
 
@@ -421,14 +424,14 @@ class LangGraphAgent:
         tts_service: GeminiTextToSpeech,
     ) -> ChatResponse:
         """Get a resumption response from the LLM.
-        
+
         Args:
             resumption_text: The text to resume with.
             session_id: The session ID for Langfuse tracking.
             user_id: The user ID for Langfuse tracking.
             scenario_id: The scenario ID to use for the graph.
             tts_service: The text-to-speech service instance.
-            
+
         Returns:
             ChatResponse: The response from the LLM.
         """
@@ -440,10 +443,10 @@ class LangGraphAgent:
         ):
             try:
                 graph = await self.create_graph(scenario_id, tts_service)
-                
+
                 if graph is None:
                     raise Exception("Failed to create graph")
-                    
+
                 config = {
                     "configurable": {"thread_id": session_id},
                     "metadata": {
@@ -454,13 +457,14 @@ class LangGraphAgent:
                         "debug": False,
                     },
                 }
-                
+
                 # Get current conversation state and start feedback immediately
                 # This allows feedback to run in parallel with graph execution
                 feedback_id = uuid.uuid4().hex
                 feedback_started_early = False
                 try:
                     from langchain_core.messages import HumanMessage
+
                     state: StateSnapshot = await sync_to_async(graph.get_state)(config)
                     current_messages = list(state.values.get("messages", [])) if state.values else []
                     # Add the new user message to context for feedback
@@ -472,25 +476,19 @@ class LangGraphAgent:
                         messages=current_messages,
                     )
                     # Fire feedback task immediately (runs in parallel with graph)
-                    asyncio.create_task(
-                        generate_feedback_and_store(feedback_id, self.llm_inline_feedback, session_id)
-                    )
+                    asyncio.create_task(generate_feedback_and_store(feedback_id, self.llm_inline_feedback, session_id))
                     feedback_started_early = True
                     logger.info("async_feedback_started_early", feedback_id=feedback_id, session_id=session_id)
                 except Exception as e:
                     logger.warning("early_feedback_start_failed", error=str(e), feedback_id=feedback_id)
                     # Will fall back to starting feedback after execution
-                
+
                 # Execute graph (feedback may be running in parallel)
-                response: GraphState = await graph.ainvoke(
-                    Command(
-                        resume={"response": resumption_text}
-                    ), config
-                )
-                
+                response: GraphState = await graph.ainvoke(Command(resume={"response": resumption_text}), config)
+
                 # Hydrate response
                 result = self._hydrate_chat_response(response)
-                
+
                 # If early feedback start failed, start it now with full response messages
                 if not feedback_started_early:
                     feedback_cache.put_pending(
@@ -499,14 +497,12 @@ class LangGraphAgent:
                         scenario_id=scenario_id,
                         messages=response["messages"],
                     )
-                    asyncio.create_task(
-                        generate_feedback_and_store(feedback_id, self.llm_inline_feedback, session_id)
-                    )
+                    asyncio.create_task(generate_feedback_and_store(feedback_id, self.llm_inline_feedback, session_id))
                     logger.info("async_feedback_started_fallback", feedback_id=feedback_id, session_id=session_id)
-                
+
                 # Attach the feedback_id
                 result.feedback_request_id = feedback_id
-                
+
                 return result
             except Exception as e:
                 logger.error(f"Error getting response: {str(e)}")
@@ -550,11 +546,9 @@ class LangGraphAgent:
                 messages=langchain_messages,
             )
             # Fire feedback task immediately (runs in parallel with graph)
-            _ = asyncio.create_task(
-                generate_feedback_and_store(feedback_id, self.llm_inline_feedback, session_id)
-            )
+            _ = asyncio.create_task(generate_feedback_and_store(feedback_id, self.llm_inline_feedback, session_id))
             logger.info("async_feedback_started_early", feedback_id=feedback_id, session_id=session_id)
-            
+
             config = {
                 "configurable": {"thread_id": session_id},
                 "metadata": {
@@ -566,7 +560,7 @@ class LangGraphAgent:
                 },
             }
 
-            last_error: Optional[Exception] = None
+            last_error: Exception | None = None
             for attempt in range(2):
                 try:
                     graph = await self.create_graph(scenario_id, tts_service)
@@ -594,13 +588,13 @@ class LangGraphAgent:
             raise last_error  # should not reach here
 
     async def get_stream_response(
-        self, 
-        messages: list[Message], 
-        session_id: str, 
-        user_id: Optional[str] = None,
-        scenario_id: Optional[int] = None,
-        tts_service: Optional[GeminiTextToSpeech] = None,
-    ) -> AsyncGenerator[str, None]:
+        self,
+        messages: list[Message],
+        session_id: str,
+        user_id: str | None = None,
+        scenario_id: int | None = None,
+        tts_service: GeminiTextToSpeech | None = None,
+    ) -> AsyncGenerator[str]:
         """Get a stream response from the LLM.
 
         Args:
@@ -652,10 +646,10 @@ class LangGraphAgent:
                     raise stream_error
 
     async def get_chat_history(
-        self, 
-        session_id: str, 
-        scenario_id: Optional[int] = None,
-        tts_service: Optional[GeminiTextToSpeech] = None,
+        self,
+        session_id: str,
+        scenario_id: int | None = None,
+        tts_service: GeminiTextToSpeech | None = None,
     ) -> list[Message]:
         """Get the chat history for a given thread ID.
 
@@ -669,14 +663,12 @@ class LangGraphAgent:
         """
         if tts_service is None:
             raise ValueError("tts_service is required for get_chat_history")
-        
+
         graph = await self.create_graph(scenario_id, tts_service)
         if graph is None:
             return []
 
-        state: StateSnapshot = await sync_to_async(graph.get_state)(
-            config={"configurable": {"thread_id": session_id}}
-        )
+        state: StateSnapshot = await sync_to_async(graph.get_state)(config={"configurable": {"thread_id": session_id}})
         return self.__process_messages(state.values["messages"]) if state.values else []
 
     def __process_messages(self, messages: list[BaseMessage]) -> list[Message]:

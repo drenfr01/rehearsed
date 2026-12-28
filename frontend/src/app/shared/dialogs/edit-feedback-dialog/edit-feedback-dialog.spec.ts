@@ -10,11 +10,27 @@ describe('EditFeedbackDialog', () => {
 
   const mockData: EditFeedbackDialogData = {
     feedback: {
-      id: 1, feedback_type: 'inline', scenario_id: 1,
-      objective: 'obj', instructions: 'inst', constraints: 'con',
-      context: 'ctx', output_format: 'fmt', created_at: '2025-01-01',
+      id: 1,
+      feedback_type: 'inline',
+      scenario_id: 1,
+      objective: 'obj',
+      instructions: 'inst',
+      constraints: 'con',
+      context: 'ctx',
+      output_format: 'fmt',
+      created_at: '2025-01-01',
     },
-    scenarios: [{ id: 1, name: 'S1', description: 'd', overview: 'o', system_instructions: 'si', initial_prompt: 'ip', teaching_objectives: 'to' }],
+    scenarios: [
+      {
+        id: 1,
+        name: 'S1',
+        description: 'd',
+        overview: 'o',
+        system_instructions: 'si',
+        initial_prompt: 'ip',
+        teaching_objectives: 'to',
+      },
+    ],
   };
 
   beforeEach(async () => {
@@ -65,7 +81,9 @@ describe('EditFeedbackDialog', () => {
   describe('onSave', () => {
     it('should close dialog with form value when valid', () => {
       component.onSave();
-      expect(dialogRefSpy.close).toHaveBeenCalledWith(jasmine.objectContaining({ feedback_type: 'inline' }));
+      expect(dialogRefSpy.close).toHaveBeenCalledWith(
+        jasmine.objectContaining({ feedback_type: 'inline' }),
+      );
     });
 
     it('should not close when form is invalid', () => {

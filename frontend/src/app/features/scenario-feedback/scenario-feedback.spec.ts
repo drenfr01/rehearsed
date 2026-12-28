@@ -11,10 +11,7 @@ describe('ScenarioFeedback', () => {
     localStorage.clear();
     await TestBed.configureTestingModule({
       imports: [ScenarioFeedback],
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
 
     fixture = TestBed.createComponent(ScenarioFeedback);

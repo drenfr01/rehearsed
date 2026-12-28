@@ -14,7 +14,11 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
 import { UserContentService } from '../../core/services/user-content.service';
 import { AgentPersonality, AgentPersonalityCreate } from '../../core/models/agent.model';
-import { EditPersonalityDialog, EditPersonalityDialogData, EditPersonalityDialogResult } from '../../shared/dialogs/edit-personality-dialog/edit-personality-dialog';
+import {
+  EditPersonalityDialog,
+  EditPersonalityDialogData,
+  EditPersonalityDialogResult,
+} from '../../shared/dialogs/edit-personality-dialog/edit-personality-dialog';
 
 @Component({
   selector: 'app-user-personalities',
@@ -87,19 +91,23 @@ export class UserPersonalities implements OnInit {
   createPersonality() {
     if (this.createPersonalityForm.valid) {
       const personalityData: AgentPersonalityCreate = this.createPersonalityForm.value;
-      const subscription = this.userContentService.createAgentPersonality(personalityData).subscribe({
-        next: (personality) => {
-          this.personalities.update(personalities => [...personalities, personality]);
-          this.snackBar.open('Agent personality created successfully', 'Close', { duration: 3000 });
-          this.createPersonalityForm.reset();
-          this.showCreateForm.set(false);
-        },
-        error: (error) => {
-          console.error('Failed to create agent personality', error);
-          const errorMessage = error.error?.detail || 'Failed to create agent personality';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-        },
-      });
+      const subscription = this.userContentService
+        .createAgentPersonality(personalityData)
+        .subscribe({
+          next: (personality) => {
+            this.personalities.update((personalities) => [...personalities, personality]);
+            this.snackBar.open('Agent personality created successfully', 'Close', {
+              duration: 3000,
+            });
+            this.createPersonalityForm.reset();
+            this.showCreateForm.set(false);
+          },
+          error: (error) => {
+            console.error('Failed to create agent personality', error);
+            const errorMessage = error.error?.detail || 'Failed to create agent personality';
+            this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
+          },
+        });
       this.destroyRef.onDestroy(() => subscription.unsubscribe());
     }
   }
@@ -119,19 +127,21 @@ export class UserPersonalities implements OnInit {
   }
 
   private saveEdit(personalityId: number, data: EditPersonalityDialogResult) {
-    const subscription = this.userContentService.updateAgentPersonality(personalityId, data).subscribe({
-      next: (updatedPersonality) => {
-        this.personalities.update(personalities => 
-          personalities.map(p => p.id === personalityId ? updatedPersonality : p)
-        );
-        this.snackBar.open('Agent personality updated successfully', 'Close', { duration: 3000 });
-      },
-      error: (error) => {
-        console.error('Failed to update agent personality', error);
-        const errorMessage = error.error?.detail || 'Failed to update agent personality';
-        this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-      },
-    });
+    const subscription = this.userContentService
+      .updateAgentPersonality(personalityId, data)
+      .subscribe({
+        next: (updatedPersonality) => {
+          this.personalities.update((personalities) =>
+            personalities.map((p) => (p.id === personalityId ? updatedPersonality : p)),
+          );
+          this.snackBar.open('Agent personality updated successfully', 'Close', { duration: 3000 });
+        },
+        error: (error) => {
+          console.error('Failed to update agent personality', error);
+          const errorMessage = error.error?.detail || 'Failed to update agent personality';
+          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
+        },
+      });
     this.destroyRef.onDestroy(() => subscription.unsubscribe());
   }
 
@@ -139,7 +149,9 @@ export class UserPersonalities implements OnInit {
     if (confirm(`Are you sure you want to delete agent personality "${name}"?`)) {
       const subscription = this.userContentService.deleteAgentPersonality(personalityId).subscribe({
         next: () => {
-          this.personalities.update(personalities => personalities.filter(p => p.id !== personalityId));
+          this.personalities.update((personalities) =>
+            personalities.filter((p) => p.id !== personalityId),
+          );
           this.snackBar.open('Agent personality deleted successfully', 'Close', { duration: 3000 });
         },
         error: (error) => {
@@ -157,4 +169,3 @@ export class UserPersonalities implements OnInit {
     return new Date(dateString).toLocaleString();
   }
 }
-

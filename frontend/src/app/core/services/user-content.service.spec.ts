@@ -36,7 +36,14 @@ describe('UserContentService', () => {
     });
 
     it('createScenario should POST /scenarios', () => {
-      const data = { name: 'S', description: 'd', overview: 'o', system_instructions: 'si', initial_prompt: 'ip', teaching_objectives: 'to' };
+      const data = {
+        name: 'S',
+        description: 'd',
+        overview: 'o',
+        system_instructions: 'si',
+        initial_prompt: 'ip',
+        teaching_objectives: 'to',
+      };
       service.createScenario(data).subscribe();
       const req = httpTesting.expectOne(`${baseUrl}/scenarios`);
       expect(req.request.method).toBe('POST');
@@ -169,7 +176,14 @@ describe('UserContentService', () => {
     });
 
     it('createFeedback should POST /feedback', () => {
-      const data = { feedback_type: 'inline' as const, scenario_id: 1, objective: 'o', instructions: 'i', constraints: 'c', context: 'ctx' };
+      const data = {
+        feedback_type: 'inline' as const,
+        scenario_id: 1,
+        objective: 'o',
+        instructions: 'i',
+        constraints: 'c',
+        context: 'ctx',
+      };
       service.createFeedback(data).subscribe();
       const req = httpTesting.expectOne(`${baseUrl}/feedback`);
       expect(req.request.method).toBe('POST');

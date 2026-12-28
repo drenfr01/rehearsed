@@ -3,7 +3,6 @@
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Optional
 
 from jose import JWTError, jwt
 
@@ -18,8 +17,8 @@ VALID_TOKEN_TYPES = {"user", "session"}
 def create_access_token(
     subject: str,
     token_type: str,
-    expires_delta: Optional[timedelta] = None,
-    extra_claims: Optional[dict] = None,
+    expires_delta: timedelta | None = None,
+    extra_claims: dict | None = None,
 ) -> Token:
     """Create a signed JWT with a typed claim and optional extra claims."""
     if token_type not in VALID_TOKEN_TYPES:
@@ -43,9 +42,7 @@ def create_access_token(
             raise ValueError(f"extra_claims keys must be in {ALLOWED_EXTRA_CLAIMS}")
         to_encode.update(extra_claims)
 
-    encoded_jwt = jwt.encode(
-        to_encode, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
-    )
+    encoded_jwt = jwt.encode(to_encode, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
     return Token(access_token=encoded_jwt, expires_at=expire)
 
 
@@ -58,26 +55,22 @@ def _validate_token_format(token: str) -> None:
         raise ValueError("Token format is invalid - expected JWT format")
 
 
-def _decode_payload(token: str) -> Optional[dict]:
+def _decode_payload(token: str) -> dict | None:
     _validate_token_format(token)
     try:
-        return jwt.decode(
-            token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM]
-        )
+        return jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
     except JWTError as e:
         logger.error("token_verification_failed", error=str(e))
         return None
 
 
-def verify_token(token: str, expected_type: str) -> Optional[str]:
+def verify_token(token: str, expected_type: str) -> str | None:
     """Verify a JWT and return the subject if the type claim matches *expected_type*."""
     payload = _decode_payload(token)
     if payload is None:
         return None
     if payload.get("type") != expected_type:
-        logger.warning(
-            "token_type_mismatch", expected=expected_type, got=payload.get("type")
-        )
+        logger.warning("token_type_mismatch", expected=expected_type, got=payload.get("type"))
         return None
     subject = payload.get("sub")
     if subject is None:
@@ -85,7 +78,7 @@ def verify_token(token: str, expected_type: str) -> Optional[str]:
     return subject
 
 
-def verify_token_any_type(token: str) -> Optional[tuple[str, str]]:
+def verify_token_any_type(token: str) -> tuple[str, str] | None:
     """Verify a JWT and return ``(subject, token_type)`` for any valid token type."""
     payload = _decode_payload(token)
     if payload is None:

@@ -232,7 +232,14 @@ describe('AdminService', () => {
     });
 
     it('createScenario should POST /scenarios', () => {
-      const data = { name: 'New', description: 'd', overview: 'o', system_instructions: 's', initial_prompt: 'p', teaching_objectives: 't' };
+      const data = {
+        name: 'New',
+        description: 'd',
+        overview: 'o',
+        system_instructions: 's',
+        initial_prompt: 'p',
+        teaching_objectives: 't',
+      };
       service.createScenario(data).subscribe();
       const req = httpTesting.expectOne(`${baseUrl}/scenarios`);
       expect(req.request.method).toBe('POST');
@@ -272,7 +279,14 @@ describe('AdminService', () => {
     });
 
     it('createFeedback should POST /feedback', () => {
-      const data = { feedback_type: 'inline' as const, scenario_id: 1, objective: 'o', instructions: 'i', constraints: 'c', context: 'ctx' };
+      const data = {
+        feedback_type: 'inline' as const,
+        scenario_id: 1,
+        objective: 'o',
+        instructions: 'i',
+        constraints: 'c',
+        context: 'ctx',
+      };
       service.createFeedback(data).subscribe();
       const req = httpTesting.expectOne(`${baseUrl}/feedback`);
       expect(req.request.method).toBe('POST');

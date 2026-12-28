@@ -58,6 +58,16 @@ class ScenarioRepository:
             scenarios = session.exec(statement).all()
             return scenarios
 
+    async def get_global_scenarios(self) -> list[Scenario]:
+        """Get only global scenarios (those with no owner).
+
+        Returns:
+            list[Scenario]: List of global scenarios.
+        """
+        with Session(self.engine) as session:
+            statement = select(Scenario).where(Scenario.owner_id.is_(None)).order_by(Scenario.created_at)
+            return list(session.exec(statement).all())
+
     async def create_scenario(
         self,
         name: str,
@@ -231,6 +241,8 @@ class ScenarioRepository:
             original = session.get(Scenario, scenario_id)
             if not original:
                 raise HTTPException(status_code=404, detail="Scenario not found")
+            if original.owner_id is not None and original.owner_id != user_id:
+                raise HTTPException(status_code=403, detail="Access denied to this scenario")
 
             # Create the copy with user's owner_id
             new_scenario = Scenario(
@@ -239,6 +251,7 @@ class ScenarioRepository:
                 overview=original.overview,
                 system_instructions=original.system_instructions,
                 initial_prompt=original.initial_prompt,
+                teaching_objectives=original.teaching_objectives or "",
                 owner_id=user_id,
             )
             session.add(new_scenario)

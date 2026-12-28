@@ -17,10 +17,6 @@ from tests.integration.test_api.helpers import create_scenario, create_user_with
 class TestGetAllScenarios:
     """Test GET /api/v1/scenario/get-all."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="PR 3: unauthenticated GET /scenario/get-all currently returns private scenarios",
-    )
     async def test_unauthenticated_returns_global_only(
         self,
         async_client: AsyncClient,
@@ -87,10 +83,6 @@ class TestGetAllScenarios:
         assert response.status_code == 200
         assert any(s["id"] == global_s.id for s in response.json())
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="PR 3: invalid bearer fallback on GET /scenario/get-all currently returns private scenarios",
-    )
     async def test_invalid_bearer_falls_back_to_global(
         self,
         async_client: AsyncClient,
@@ -132,16 +124,76 @@ class TestScenarioByIdAndSelection:
     async def test_set_current_scenario_by_id(
         self,
         async_client: AsyncClient,
+        authenticated_headers: dict,
         test_scenario: Scenario,
     ):
-        """POST /set-current-by-id sets and returns the scenario."""
+        """POST /set-current-by-id sets and returns the scenario for authenticated callers."""
         response = await async_client.post(
             "/api/v1/scenario/set-current-by-id",
+            headers=authenticated_headers,
             json={"scenario_id": test_scenario.id},
         )
 
         assert response.status_code == 200
         assert response.json()["id"] == test_scenario.id
+
+    async def test_get_by_id_enforces_ownership(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+    ):
+        """Private scenarios are visible only to owner; missing ID returns 404."""
+        owner, owner_headers = create_user_with_headers(db_session, "getowner")
+        _, other_headers = create_user_with_headers(db_session, "getother")
+        local_s = create_scenario(db_session, "Owner Private Get", owner_id=owner.id)
+
+        assert (
+            await async_client.get(f"/api/v1/scenario/get-by-id/{local_s.id}", headers=owner_headers)
+        ).status_code == 200
+        assert (
+            await async_client.get(f"/api/v1/scenario/get-by-id/{local_s.id}", headers=other_headers)
+        ).status_code == 403
+        assert (await async_client.get(f"/api/v1/scenario/get-by-id/{local_s.id}")).status_code == 403
+        assert (await async_client.get("/api/v1/scenario/get-by-id/999999")).status_code == 404
+
+    async def test_set_current_scenario_requires_auth_and_ownership(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+        test_scenario: Scenario,
+    ):
+        """POST /set-current-by-id requires auth (401) and enforces ownership (403/404)."""
+        owner, owner_headers = create_user_with_headers(db_session, "setowner")
+        _, other_headers = create_user_with_headers(db_session, "setother")
+        local_s = create_scenario(db_session, "Owner Private Set", owner_id=owner.id)
+
+        anon = await async_client.post(
+            "/api/v1/scenario/set-current-by-id",
+            json={"scenario_id": test_scenario.id},
+        )
+        assert anon.status_code == 401
+
+        other = await async_client.post(
+            "/api/v1/scenario/set-current-by-id",
+            headers=other_headers,
+            json={"scenario_id": local_s.id},
+        )
+        assert other.status_code == 403
+
+        own = await async_client.post(
+            "/api/v1/scenario/set-current-by-id",
+            headers=owner_headers,
+            json={"scenario_id": local_s.id},
+        )
+        assert own.status_code == 200
+        assert own.json()["id"] == local_s.id
+
+        missing = await async_client.post(
+            "/api/v1/scenario/set-current-by-id",
+            headers=owner_headers,
+            json={"scenario_id": 999999},
+        )
+        assert missing.status_code == 404
 
 
 @pytest.mark.integration

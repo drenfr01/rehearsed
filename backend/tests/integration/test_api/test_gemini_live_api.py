@@ -157,6 +157,54 @@ class TestSummaryFeedbackEndpoint:
         )
         assert response.status_code == 422
 
+    async def test_summary_feedback_enforces_scenario_access(
+        self,
+        async_client: AsyncClient,
+        authenticated_headers: dict,
+        db_session,
+    ):
+        """Summary feedback returns 404 for missing scenario and 403 for another user's scenario."""
+        import uuid
+
+        from app.models.scenario import Scenario
+        from app.models.user import User
+
+        missing = await async_client.post(
+            "/api/v1/gemini-live/summary-feedback",
+            headers=authenticated_headers,
+            json={"scenario_id": 999999, "transcript": []},
+        )
+        assert missing.status_code == 404
+
+        other = User(
+            email=f"live-owner-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password=User.hash_password("ValidPassword123!"),
+            is_approved=True,
+        )
+        db_session.add(other)
+        db_session.commit()
+        db_session.refresh(other)
+
+        private_s = Scenario(
+            name="Private Live Scenario",
+            description="Private",
+            overview="Private",
+            system_instructions="Private",
+            initial_prompt="Hi",
+            teaching_objectives="Obj",
+            owner_id=other.id,
+        )
+        db_session.add(private_s)
+        db_session.commit()
+        db_session.refresh(private_s)
+
+        forbidden = await async_client.post(
+            "/api/v1/gemini-live/summary-feedback",
+            headers=authenticated_headers,
+            json={"scenario_id": private_s.id, "transcript": []},
+        )
+        assert forbidden.status_code == 403
+
 
 class _FakeGeminiLiveSession:
     """In-memory fake matching GeminiLiveSession's interface."""
@@ -294,3 +342,49 @@ class TestGeminiLiveWebSocket:
 
         mock_logger.warning.assert_any_call("gemini_live_ws_invalid_json", session_id=test_chat_session.id)
         mock_logger.error.assert_not_called()
+
+    def test_ws_rejects_untrusted_origin_before_handshake(self, ws_client: TestClient, auth_token: str):
+        """Untrusted Origin header is rejected with code 4003 before accepting."""
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with ws_client.websocket_connect(
+                f"/api/v1/gemini-live/ws?token={auth_token}",
+                headers={"origin": "https://evil.example.com"},
+            ) as ws:
+                ws.receive_text()
+        assert exc_info.value.code == 4003
+
+    def test_ws_accepts_allowed_origin(self, ws_client: TestClient, auth_token: str):
+        """Trusted Origin from ALLOWED_ORIGINS is accepted."""
+        from app.core.config import settings
+
+        with ws_client.websocket_connect(
+            f"/api/v1/gemini-live/ws?token={auth_token}",
+            headers={"origin": settings.ALLOWED_ORIGINS[0]},
+        ) as ws:
+            ws.send_json({"type": "end"})
+
+    def test_ws_setup_denies_other_users_private_scenario(
+        self,
+        ws_client: TestClient,
+        auth_token: str,
+        db_session,
+        test_agent,
+    ):
+        """WS setup targeting another user's private scenario returns an access denied error frame."""
+        from tests.integration.test_api.helpers import create_scenario, create_user_with_headers
+
+        other, _ = create_user_with_headers(db_session, "ws-owner")
+        private_s = create_scenario(db_session, "Private WS Scenario", owner_id=other.id)
+
+        with ws_client.websocket_connect(f"/api/v1/gemini-live/ws?token={auth_token}") as ws:
+            ws.send_json(
+                {
+                    "type": "setup",
+                    "scenario_id": private_s.id,
+                    "agent_id": test_agent.id,
+                }
+            )
+            err = ws.receive_json()
+            assert err["type"] == "error"
+            assert "Access denied" in err["message"]
+            ws.send_json({"type": "end"})

@@ -35,7 +35,9 @@ export class ChatGraphService {
   private httpClient = inject(HttpClient);
   private readonly GRAPH_MESSAGES_KEY = 'chat_graph_messages';
   private readonly INLINE_FEEDBACK_KEY = 'chat_inline_feedback';
+  private readonly MAX_AUDIO_CACHE_ENTRIES = 20;
 
+  private audioCache = new Map<string, string>();
   private graphMessages = signal<Message[]>(this.loadGraphMessagesFromStorage());
   private ttsStatusById = signal<Map<string, TtsStatus>>(new Map());
 
@@ -55,17 +57,45 @@ export class ChatGraphService {
   loadedFeedbackStatus = this.feedbackStatus.asReadonly();
 
   constructor() {
-    // Effect to persist graphMessages to localStorage
+    // Effect to persist graphMessages (without base64 audio payloads) to localStorage
     effect(() => {
-      const messages = this.graphMessages();
-      localStorage.setItem(this.GRAPH_MESSAGES_KEY, JSON.stringify(messages));
+      const messages = this.stripAudioForStorage(this.graphMessages());
+      try {
+        localStorage.setItem(this.GRAPH_MESSAGES_KEY, JSON.stringify(messages));
+      } catch (error) {
+        console.warn('Failed to persist graph messages to localStorage:', error);
+      }
     });
 
     // Effect to persist inlineFeedback to localStorage
     effect(() => {
       const feedback = this.inlineFeedback();
-      localStorage.setItem(this.INLINE_FEEDBACK_KEY, JSON.stringify(feedback));
+      try {
+        localStorage.setItem(this.INLINE_FEEDBACK_KEY, JSON.stringify(feedback));
+      } catch (error) {
+        console.warn('Failed to persist inline feedback to localStorage:', error);
+      }
     });
+  }
+
+  private stripAudioForStorage(messages: Message[]): Message[] {
+    return messages.map(({ audio_base64: _audio, ...rest }) => rest);
+  }
+
+  private cacheAudio(audioId: string, audioBase64: string): void {
+    if (this.audioCache.has(audioId)) {
+      this.audioCache.delete(audioId);
+    }
+    this.audioCache.set(audioId, audioBase64);
+
+    while (this.audioCache.size > this.MAX_AUDIO_CACHE_ENTRIES) {
+      const oldestKey = this.audioCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.audioCache.delete(oldestKey);
+      this.graphMessages.update((messages) =>
+        messages.map((m) => (m.audio_id === oldestKey ? { ...m, audio_base64: undefined } : m)),
+      );
+    }
   }
 
   private loadGraphMessagesFromStorage(): Message[] {
@@ -120,11 +150,8 @@ export class ChatGraphService {
   ensureTtsAudio(audioId: string): Observable<string> {
     if (!audioId) return EMPTY;
 
-    const existing = this.graphMessages().find(
-      (m) => m.audio_id === audioId && !!m.audio_base64,
-    )?.audio_base64;
-    // Uses of in RxJS to emit an observable value that emits the existing audio base64 (if present)
-    if (existing) return of(existing);
+    const cached = this.audioCache.get(audioId);
+    if (cached) return of(cached);
 
     // Poll until ready (short, bounded) so audio becomes available quickly without blocking chat.
     // While polling, mark status pending. If we time out or error, mark failed (enables retry UX).
@@ -143,6 +170,7 @@ export class ChatGraphService {
       take(1),
       tap((audioBase64) => {
         hasAudio = true;
+        this.cacheAudio(audioId, audioBase64);
         this.setTtsStatus(audioId, 'ready');
         this.patchMessageAudioBase64(audioId, audioBase64);
       }),
@@ -207,6 +235,7 @@ export class ChatGraphService {
   }
 
   resetGraphMessages() {
+    this.audioCache.clear();
     this.graphMessages.set([]);
     this.inlineFeedback.set([]);
     localStorage.removeItem(this.GRAPH_MESSAGES_KEY);
@@ -300,8 +329,10 @@ export class ChatGraphService {
             this.interruptionType.set(response.interrupt_value_type);
             this.graphMessages.set([...this.graphMessages(), responseMessage]);
 
-            // Start background prefetch so audio becomes available ASAP (lazy, but prewarmed).
-            if (responseMessage.audio_id && !responseMessage.audio_base64) {
+            // Cache inline audio in bounded memory cache; otherwise start background prefetch.
+            if (responseMessage.audio_id && responseMessage.audio_base64) {
+              this.cacheAudio(responseMessage.audio_id, responseMessage.audio_base64);
+            } else if (responseMessage.audio_id && !responseMessage.audio_base64) {
               this.ensureTtsAudio(responseMessage.audio_id).subscribe();
             }
           } else if (response.interrupt_task) {

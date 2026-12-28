@@ -15,7 +15,8 @@ from fastapi.security import (
     HTTPBearer,
 )
 
-from app.api.v1.deps import get_database_service
+from app.api.v1.auth import get_current_user_from_any_token
+from app.api.v1.deps import assert_scenario_access, get_database_service
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
@@ -110,7 +111,7 @@ async def get_all_scenarios(
             scenarios = await database_service.scenarios.get_scenarios_for_user(user.id)
         else:
             # Return only global scenarios
-            scenarios = await database_service.scenarios.get_all_scenarios()
+            scenarios = await database_service.scenarios.get_global_scenarios()
 
         return [
             ScenarioWithOwnerResponse(
@@ -138,6 +139,7 @@ async def get_all_scenarios(
 async def get_scenario_by_id(
     request: Request,
     scenario_id: int,
+    user: User | None = Depends(get_optional_user),
     database_service: DatabaseService = Depends(get_database_service),
 ) -> Scenario:
     """Return a scenario by its ID.
@@ -145,21 +147,27 @@ async def get_scenario_by_id(
     Args:
         request: The FastAPI request object for rate limiting.
         scenario_id: The ID of the scenario to get.
+        user: The optional authenticated user.
         database_service: The database service instance.
 
     Returns:
         Scenario: The scenario with the given ID.
 
     Raises:
-        HTTPException: If there's an error processing the request.
+        HTTPException: If the scenario is not found, access is denied, or an error occurs.
     """
     try:
         logger.info(
             "get_scenario_by_id_request_received",
+            scenario_id=scenario_id,
+            user_id=user.id if user else None,
         )
 
-        return await database_service.scenarios.get_scenario(scenario_id)
+        scenario = await database_service.scenarios.get_scenario(scenario_id)
+        return assert_scenario_access(scenario, user.id if user else None)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("get_scenario_by_id_request_failed", error=str(e), exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -170,28 +178,36 @@ async def get_scenario_by_id(
 async def set_current_scenario_by_id(
     request: Request,
     scenario_request: ScenarioRequest,
+    user: User = Depends(get_current_user_from_any_token),
     database_service: DatabaseService = Depends(get_database_service),
 ) -> Scenario:
-    """Return a scenario by its ID.
+    """Set the current scenario by its ID after verifying access.
 
     Args:
         request: The FastAPI request object for rate limiting.
         scenario_request: The request object containing the scenario ID.
+        user: The authenticated user.
         database_service: The database service instance.
 
     Returns:
         Scenario: The scenario that was set.
 
     Raises:
-        HTTPException: If there's an error processing the request.
+        HTTPException: If the scenario is not found, access is denied, or an error occurs.
     """
     try:
         logger.info(
             "set_current_scenario_by_id_request_received",
+            scenario_id=scenario_request.scenario_id,
+            user_id=user.id,
         )
 
+        scenario = await database_service.scenarios.get_scenario(scenario_request.scenario_id)
+        assert_scenario_access(scenario, user.id)
         return database_service.scenarios.set_scenario(scenario_request.scenario_id)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("set_current_scenario_by_id_request_failed", error=str(e), exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -226,15 +242,9 @@ async def get_scenario_agents(
             user_id=user.id if user else None,
         )
 
-        # Verify scenario exists
+        # Verify scenario exists and caller has access
         scenario = await database_service.scenarios.get_scenario(scenario_id)
-        if not scenario:
-            raise HTTPException(status_code=404, detail="Scenario not found")
-
-        # Check access: global scenarios are accessible to all, user-local only to owner
-        if scenario.owner_id is not None:
-            if user is None or scenario.owner_id != user.id:
-                raise HTTPException(status_code=403, detail="Access denied to this scenario")
+        assert_scenario_access(scenario, user.id if user else None)
 
         agents = await database_service.agents.get_agents_by_scenario(scenario_id)
 

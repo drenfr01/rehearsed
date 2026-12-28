@@ -135,7 +135,9 @@ class Settings:
         self.DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "t", "yes")
 
         # CORS Settings
-        self.ALLOWED_ORIGINS = parse_list_from_env("ALLOWED_ORIGINS", ["*"])
+        self.ALLOWED_ORIGINS = parse_list_from_env("ALLOWED_ORIGINS", ["http://localhost:4200"])
+        if "*" in self.ALLOWED_ORIGINS:
+            raise ValueError("ALLOWED_ORIGINS must not contain wildcard '*'")
 
         # Langfuse Configuration
         self.LANGFUSE_PUBLIC_KEY = os.getenv("LANGFUSE_PUBLIC_KEY", "")

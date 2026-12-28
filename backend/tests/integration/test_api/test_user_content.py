@@ -122,23 +122,36 @@ class TestUserContentScenarios:
         )
         assert delete.status_code == 403
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Pre-existing bug: copy_scenario_to_user omits NOT NULL teaching_objectives; fix in PR 4a",
-    )
     async def test_copy_global_scenario_succeeds(
         self,
         async_client: AsyncClient,
         db_session: Session,
         test_scenario: Scenario,
     ):
-        """POST /user-content/scenarios/{id}/copy should return 200."""
+        """POST /user-content/scenarios/{id}/copy should return 200 and copy teaching_objectives."""
         _, headers_a = create_user_with_headers(db_session, "uacopy")
         copy_resp = await async_client.post(
             f"/api/v1/user-content/scenarios/{test_scenario.id}/copy",
             headers=headers_a,
         )
         assert copy_resp.status_code == 200
+        assert copy_resp.json()["teaching_objectives"] == (test_scenario.teaching_objectives or "")
+
+    async def test_copy_other_users_scenario_forbidden(
+        self,
+        async_client: AsyncClient,
+        db_session: Session,
+    ):
+        """Copying another user's private scenario returns 403."""
+        owner, _ = create_user_with_headers(db_session, "copyowner")
+        _, intruder_headers = create_user_with_headers(db_session, "copyintruder")
+        private_s = create_scenario(db_session, "Private Copy Target", owner_id=owner.id)
+
+        resp = await async_client.post(
+            f"/api/v1/user-content/scenarios/{private_s.id}/copy",
+            headers=intruder_headers,
+        )
+        assert resp.status_code == 403
 
     @pytest.mark.xfail(
         strict=True,

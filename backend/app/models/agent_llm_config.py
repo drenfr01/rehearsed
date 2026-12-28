@@ -4,7 +4,7 @@ from datetime import (
     UTC,
     datetime,
 )
-from enum import Enum
+from enum import StrEnum
 from typing import (
     TYPE_CHECKING,
     Optional,
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from app.models.llm_model import LlmModel
 
 
-class AgentType(str, Enum):
+class AgentType(StrEnum):
     """Enumeration of agent types that use LLMs."""
 
     STUDENT_AGENT = "student_agent"

@@ -4,7 +4,7 @@ from datetime import (
     UTC,
     datetime,
 )
-from enum import Enum
+from enum import StrEnum
 from typing import (
     TYPE_CHECKING,
     Optional,
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from app.models.user import User
 
 
-class FeedbackType(str, Enum):
+class FeedbackType(StrEnum):
     """Enumeration of feedback types."""
 
     INLINE = "inline"

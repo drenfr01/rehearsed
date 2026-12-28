@@ -134,7 +134,7 @@ async def _handle_gemini_session(
                         await websocket.send_json({"type": "error", "message": "Scenario or agent not found"})
                         continue
 
-                    langfuse.update_current_trace(
+                    langfuse.update_current_span(
                         metadata={
                             "scenario_id": scenario_id,
                             "scenario_name": scenario.name,

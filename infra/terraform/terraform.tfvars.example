@@ -1,0 +1,14 @@
+project_id                      = "your-gcp-project-id"
+region                          = "us-central1"
+environment                     = "staging"
+backend_image                   = "us-central1-docker.pkg.dev/your-gcp-project-id/rehearsed/backend:TAG"
+cloud_sql_connection_name       = "your-gcp-project-id:us-central1:rehearsed-sql"
+cloud_run_service_account_email = "rehearsed-backend@your-gcp-project-id.iam.gserviceaccount.com"
+allowed_origins = [
+  "https://your-staging-app.example.com",
+]
+postgres_db              = "rehearsed"
+postgres_user            = "postgres"
+postgres_password_secret = "rehearsed-postgres-password"
+jwt_secret_key_secret    = "rehearsed-jwt-secret-key"
+enable_migration_job     = true

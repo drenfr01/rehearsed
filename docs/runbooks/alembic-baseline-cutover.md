@@ -75,16 +75,18 @@ cd backend
 DATABASE_URL="$TARGET_DB_URL" uv run alembic stamp b2b6536faafe
 ```
 
-### 5. Verify zero drift
+### 5. Verify zero drift (and apply any post-baseline migrations)
 
 ```bash
 cd backend
 DATABASE_URL="$TARGET_DB_URL" uv run alembic current
+DATABASE_URL="$TARGET_DB_URL" uv run alembic upgrade head
 DATABASE_URL="$TARGET_DB_URL" uv run alembic check
 ```
 
 Expected output:
-- `alembic current` prints `b2b6536faafe (head)`.
+- Before `upgrade head`, `alembic current` prints `b2b6536faafe`.
+- `alembic upgrade head` applies any incremental migrations added after the baseline (starting with the `TIMESTAMP` → `TIMESTAMPTZ` conversion for `sqlmodel 0.0.53` / `asyncpg`).
 - `alembic check` exits `0` with `No new upgrade operations detected.`
 
 ### 6. Clean up temporary files

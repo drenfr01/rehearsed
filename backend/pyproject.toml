@@ -5,55 +5,36 @@ description = "Teacher Simulation"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "alembic>=1.14.0",
+    "asgiref>=3.8.1",
+    "bcrypt>=4.3.0",
+    "email-validator>=2.2.0",
     "fastapi[standard]>=0.115.12",
+    "google-cloud-speech>=2.34.0",
+    "google-cloud-texttospeech>=2.33.0",
+    "google-genai>=1.56.0",
     "langchain>=0.3.25",
     "langchain-core>=0.3.58",
-    "langchain-openai>=0.3.16",
+    "langchain-google-genai>=4.1.2",
     "langfuse>=3.10.0",
     "langgraph>=0.4.1",
     "langgraph-checkpoint-postgres>=2.0.19",
-    "passlib[bcrypt]>=1.7.4",
+    "prometheus-client>=0.19.0",
     "psycopg2-binary>=2.9.10",
     "pydantic[email]>=2.11.1",
     "pydantic-settings>=2.8.1",
+    "pyjwt>=2.10.1",
     "python-dotenv>=1.1.0",
-    "python-jose[cryptography]>=3.4.0",
     "python-multipart>=0.0.20",
+    "slowapi>=0.1.9",
     "sqlmodel>=0.0.24",
     "structlog>=25.2.0",
-    "supabase>=2.15.0",
     "uvicorn>=0.34.0",
-    "bcrypt>=4.3.0",
-    "slowapi>=0.1.9",
-    "email-validator>=2.2.0",
-    "prometheus-client>=0.19.0",
-    "starlette-prometheus>=0.7.0",
-    "asgiref>=3.8.1",
-    "duckduckgo-search>=3.9.0",
-    "langchain-community>=0.3.20",
-    "tqdm>=4.67.1",
-    "colorama>=0.4.6",
-    "ddgs>=9.6.0",
-    "langchain-google-genai>=4.1.2",
-    "black>=25.1.0",
-    "pylint>=4.0.2",
-    "mypy>=1.18.2",
-    "isort>=6.0.1",
-    "google-cloud-texttospeech>=2.33.0",
-    "google-cloud-speech>=2.34.0",
-    "pytest-asyncio>=1.3.0",
-    "pytest-cov>=7.0.0",
-    "google-genai>=1.56.0",
-    "alembic>=1.14.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "black",
-    "isort",
-    "flake8",
     "ruff",
-    "djlint==1.36.4",
     "ty",
     "complexipy",
     "import-linter",
@@ -61,7 +42,16 @@ dev = [
 ]
 
 [dependency-groups]
-test = ["httpx>=0.28.1", "pytest>=8.3.5"]
+test = [
+    "httpx>=0.28.1",
+    "pytest>=8.3.5",
+    "pytest-asyncio>=1.3.0",
+    "pytest-cov>=7.0.0",
+]
+eval = [
+    "tqdm>=4.67.1",
+    "colorama>=0.4.6",
+]
 
 
 [tool.pytest.ini_options]
@@ -74,41 +64,8 @@ markers = [
 python_files = ["test_*.py", "*_test.py", "tests.py"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
-
-[tool.black]
-line-length = 119
-exclude = "venv|migrations"
-
-[tool.flake8]
-docstring-convention = "all"
-ignore = ["D107", "D212", "E501", "W503", "W605", "D203", "D100"]
-exclude = "venv|migrations"
-max-line-length = 119
-
-# radon
-radon-max-cc = 10
-
-[tool.isort]
-profile = "black"
-multi_line_output = "VERTICAL_HANGING_INDENT"
-force_grid_wrap = 2
-line_length = 119
-skip = ["migrations", "venv"]
-
-[tool.pylint."messages control"]
-disable = [
-    "line-too-long",
-    "trailing-whitespace",
-    "missing-function-docstring",
-    "consider-using-f-string",
-    "import-error",
-    "too-few-public-methods",
-    "redefined-outer-name",
-]
-
-[tool.pylint.master]
-ignore = "migrations"
 
 [tool.ruff]
 line-length = 119

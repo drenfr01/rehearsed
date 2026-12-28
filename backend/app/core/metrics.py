@@ -4,14 +4,14 @@ This module sets up and configures Prometheus metrics for monitoring the applica
 """
 
 from prometheus_client import (
+    CONTENT_TYPE_LATEST,
     Counter,
     Gauge,
     Histogram,
+    generate_latest,
 )
-from starlette_prometheus import (
-    PrometheusMiddleware,
-    metrics,
-)
+from starlette.requests import Request
+from starlette.responses import Response
 
 # Request metrics
 http_requests_total = Counter("http_requests_total", "Total number of HTTP requests", ["method", "endpoint", "status"])
@@ -42,14 +42,15 @@ llm_stream_duration_seconds = Histogram(
 )
 
 
+async def metrics_endpoint(request: Request) -> Response:
+    """Expose Prometheus metrics in text exposition format."""
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
 def setup_metrics(app):
-    """Set up Prometheus metrics middleware and endpoints.
+    """Set up Prometheus metrics endpoint on the FastAPI app.
 
     Args:
         app: FastAPI application instance
     """
-    # Add Prometheus middleware
-    app.add_middleware(PrometheusMiddleware)
-
-    # Add metrics endpoint
-    app.add_route("/metrics", metrics)
+    app.add_route("/metrics", metrics_endpoint)

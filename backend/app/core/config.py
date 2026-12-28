@@ -7,7 +7,7 @@ configuration value parsing.
 
 import logging
 import os
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -16,7 +16,7 @@ _config_logger = logging.getLogger(__name__)
 
 
 # Define environment types
-class Environment(str, Enum):
+class Environment(StrEnum):
     """Application environment types.
 
     Defines the possible environments the application can run in:

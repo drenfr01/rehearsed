@@ -70,10 +70,12 @@ class TestCreateChatLlm:
             )
 
     def test_bind_tools_called_when_requested(self):
+        fake_tools = [MagicMock()]
         with (
             patch("app.core.llm.ChatGoogleGenerativeAI") as mock_llm_class,
             patch("app.core.llm.settings") as mock_settings,
             patch("app.core.llm._get_model_kwargs", return_value={}),
+            patch("app.core.llm.tools", fake_tools),
         ):
             mock_settings.DEFAULT_LLM_TEMPERATURE = 0.2
             mock_settings.GOOGLE_CLOUD_PROJECT = "test-project"
@@ -84,7 +86,25 @@ class TestCreateChatLlm:
 
             create_chat_llm("gemini-4-hydrogen", bind_tools=True)
 
-            mock_instance.bind_tools.assert_called_once()
+            mock_instance.bind_tools.assert_called_once_with(fake_tools)
+
+    def test_bind_tools_skipped_when_tools_empty(self):
+        with (
+            patch("app.core.llm.ChatGoogleGenerativeAI") as mock_llm_class,
+            patch("app.core.llm.settings") as mock_settings,
+            patch("app.core.llm._get_model_kwargs", return_value={}),
+            patch("app.core.llm.tools", []),
+        ):
+            mock_settings.DEFAULT_LLM_TEMPERATURE = 0.2
+            mock_settings.GOOGLE_CLOUD_PROJECT = "test-project"
+            mock_settings.GOOGLE_CLOUD_LOCATION = "us-central1"
+            mock_settings.MAX_TOKENS = 200000
+            mock_instance = MagicMock()
+            mock_llm_class.return_value = mock_instance
+
+            create_chat_llm("gemini-4-hydrogen", bind_tools=True)
+
+            mock_instance.bind_tools.assert_not_called()
 
     def test_bind_tools_not_called_by_default(self):
         with (

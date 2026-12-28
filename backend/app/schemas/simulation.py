@@ -45,6 +45,8 @@ class DeleteSimulationSessionResponse(BaseModel):
     """Confirmation payload returned when deleting a simulation run."""
 
     message: str = Field(..., description="Deletion confirmation message")
+    deleted_artifacts: int = Field(default=0, ge=0, description="Number of session artifacts purged")
+    adk_session_cleared: bool = Field(default=True, description="Whether ADK session history was purged")
 
 
 class SessionTurnRequest(BaseModel):

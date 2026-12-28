@@ -1,39 +1,21 @@
 service: default
-runtime: nodejs22
+runtime: nodejs24
 handlers:
-  # Serve static files from the 'dist' folder (where Angular builds its output)
-  - url: /(.*\.js)
-    static_files: dist/browser/\1 # Adjust path based on your Angular build output
-    upload: dist/browser/(.*\.js)
+  # Serve static AudioWorklet processor scripts with explicit JavaScript MIME type
+  - url: /worklets/(.*\.js)
+    static_files: dist/frontend/browser/worklets/\1
+    upload: dist/frontend/browser/worklets/(.*\.js)
+    mime_type: application/javascript
     secure: always
 
-  - url: /(.*\.css)
-    static_files: dist/browser/\1
-    upload: dist/browser/(.*\.css)
+  # Serve compiled Angular 22 static assets
+  - url: /(.*\.(js|mjs|css|png|jpg|jpeg|svg|webp|woff2|ico|json))
+    static_files: dist/frontend/browser/\1
+    upload: dist/frontend/browser/(.*\.(js|mjs|css|png|jpg|jpeg|svg|webp|woff2|ico|json))
     secure: always
 
-  - url: /(.*\.png)
-    static_files: dist/browser/\1
-    upload: dist/browser/(.*\.png)
-    secure: always
-
-  - url: /(.*\.jpg)
-    static_files: dist/browser/\1
-    upload: dist/browser/(.*\.jpg)
-    secure: always
-
-  - url: /(.*\.svg)
-    static_files: dist/browser/\1
-    upload: dist/browser/(.*\.svg)
-    secure: always
-
-  - url: /favicon.ico
-    static_files: dist/browser/favicon.ico
-    upload: dist/browser/favicon.ico
-    secure: always
-
-  # Catch-all for Angular routing: serve index.html for all other URLs
+  # Catch-all for Angular client-side routing: serve index.html
   - url: /.*
-    static_files: dist/browser/index.html
-    upload: dist/browser/.*
+    static_files: dist/frontend/browser/index.html
+    upload: dist/frontend/browser/index.html
     secure: always

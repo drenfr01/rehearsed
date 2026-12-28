@@ -61,12 +61,14 @@ class _LiveSessionDeps:
 
 @dataclass(slots=True)
 class _LiveSessionState:
-    """Mutable per-connection activity timestamps and latest resumption handle."""
+    """Mutable per-connection activity timestamps, usage counters, and resumption handle."""
 
     started_at: float = field(default_factory=time.monotonic)
     last_activity_at: float = field(default_factory=time.monotonic)
     resumption_handle: str | None = None
     ended_reason: str | None = None
+    turn_count: int = 0
+    total_tokens: int = 0
 
     def touch(self) -> None:
         """Record activity from either the client or Gemini Live stream."""
@@ -325,6 +327,17 @@ async def _acquire_live_lease(
     return None
 
 
+async def _check_and_enforce_live_caps(websocket: WebSocket, state: _LiveSessionState) -> bool:
+    """Emit ``session_ended`` and close when turn or token session budgets are exceeded."""
+    if state.turn_count < settings.MAX_TURNS_PER_SESSION and state.total_tokens < settings.MAX_SESSION_TOTAL_TOKENS:
+        return False
+    state.ended_reason = "session_cap_reached"
+    with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+        await websocket.send_json({"type": "session_ended", "reason": "session_cap_reached"})
+    await _safe_close(websocket, _WS_CLOSE_TIMEOUT, "session_cap_reached")
+    return True
+
+
 async def _relay_adk_to_ws(
     websocket: WebSocket,
     live_orchestrator: ADKLiveOrchestrator,
@@ -336,12 +349,17 @@ async def _relay_adk_to_ws(
     try:
         async for frame in live_orchestrator.open_live_stream(spec, queue):
             state.touch()
+            state.total_tokens += frame.token_count
             if frame.resumption_handle:
                 state.resumption_handle = frame.resumption_handle
             if frame.audio_bytes is not None:
                 await websocket.send_bytes(frame.audio_bytes)
             if frame.json_payload is not None:
                 await websocket.send_json(frame.json_payload)
+                if frame.json_payload.get("type") == "turn_complete":
+                    state.turn_count += 1
+            if await _check_and_enforce_live_caps(websocket, state):
+                return
     except asyncio.CancelledError:
         raise
     except (WebSocketDisconnect, RuntimeError):

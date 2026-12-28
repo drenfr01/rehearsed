@@ -567,6 +567,18 @@ export type DeleteScenarioResponse = {
  */
 export type DeleteSimulationSessionResponse = {
     /**
+     * Adk Session Cleared
+     *
+     * Whether ADK session history was purged
+     */
+    adk_session_cleared?: boolean;
+    /**
+     * Deleted Artifacts
+     *
+     * Number of session artifacts purged
+     */
+    deleted_artifacts?: number;
+    /**
      * Message
      *
      * Deletion confirmation message

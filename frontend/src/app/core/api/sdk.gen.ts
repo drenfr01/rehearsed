@@ -659,7 +659,7 @@ export const sessionsCreateSimulationSession = <ThrowOnError extends boolean = f
 /**
  * Delete Simulation Session
  *
- * Delete a simulation run owned by the authenticated user (cascades child records).
+ * Delete a simulation run across artifacts, ADK session history, and Postgres.
  */
 export const sessionsDeleteSimulationSession = <ThrowOnError extends boolean = false>(options: Options<SessionsDeleteSimulationSessionData, ThrowOnError>): RequestResult<SessionsDeleteSimulationSessionResponses, SessionsDeleteSimulationSessionErrors, ThrowOnError> => (options.client ?? client).delete<SessionsDeleteSimulationSessionResponses, SessionsDeleteSimulationSessionErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

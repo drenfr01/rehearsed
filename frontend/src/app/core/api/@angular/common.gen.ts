@@ -648,7 +648,7 @@ export const sessionsCreateSimulationSessionRequest = <ThrowOnError extends bool
 /**
  * Delete Simulation Session
  *
- * Delete a simulation run owned by the authenticated user (cascades child records).
+ * Delete a simulation run across artifacts, ADK session history, and Postgres.
  */
 export const sessionsDeleteSimulationSessionRequest = <ThrowOnError extends boolean = false>(options: Options<SessionsDeleteSimulationSessionData, ThrowOnError>): HttpRequest<SessionsDeleteSimulationSessionResponse> => (options?.client ?? client).requestOptions<SessionsDeleteSimulationSessionResponse, ThrowOnError>({
     responseStyle: 'data',
@@ -1560,7 +1560,7 @@ export const sessionsCreateSimulationSessionResource = <ThrowOnError extends boo
 /**
  * Delete Simulation Session
  *
- * Delete a simulation run owned by the authenticated user (cascades child records).
+ * Delete a simulation run across artifacts, ADK session history, and Postgres.
  */
 export const sessionsDeleteSimulationSessionResource = <ThrowOnError extends boolean = false>(options: () => Options<SessionsDeleteSimulationSessionData, ThrowOnError> | undefined) => httpResource<SessionsDeleteSimulationSessionResponse>(() => {
     const opts = options ? options() : undefined;

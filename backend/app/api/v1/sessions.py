@@ -48,6 +48,7 @@ from app.services.database.base import DatabaseService
 from app.services.database.simulation_session import TurnLeaseResult, TurnLeaseState
 from app.services.database.uow import UnitOfWork
 from app.services.research_export import build_export_zip, build_research_export, render_export_csv
+from app.services.session_cleanup import cascade_delete_simulation_run
 from app.services.session_turn import SessionTurnParams, execute_session_turn_events, stream_with_heartbeats
 
 router = APIRouter()
@@ -185,12 +186,23 @@ async def delete_simulation_session(
     run_id: str,
     user: User = Depends(get_current_user_from_any_token),
     uow: UnitOfWork = Depends(get_uow),
+    orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
+    artifact_service: BaseArtifactService = Depends(get_artifact_service),
 ) -> DeleteSimulationSessionResponse:
-    """Delete a simulation run owned by the authenticated user (cascades child records)."""
+    """Delete a simulation run across artifacts, ADK session history, and Postgres."""
     assert user.id is not None  # noqa: S101
     run = await _get_owned_run(uow, run_id, user.id)
-    await uow.simulation_sessions.delete_run(run)
-    return DeleteSimulationSessionResponse(message="Simulation session deleted successfully")
+    result = await cascade_delete_simulation_run(
+        run=run,
+        uow=uow,
+        orchestrator=orchestrator,
+        artifact_service=artifact_service,
+    )
+    return DeleteSimulationSessionResponse(
+        message="Simulation session deleted successfully",
+        deleted_artifacts=result.deleted_artifacts,
+        adk_session_cleared=result.adk_session_cleared,
+    )
 
 
 _MAX_TURN_AUDIO_BYTES = 10 * 1024 * 1024
@@ -316,13 +328,47 @@ def _build_preview_whiteboard_context(
     )
 
 
+def _assert_within_session_caps(turn_count: int, total_tokens: int) -> None:
+    """Reject new turns once per-session turn or token budgets are exhausted."""
+    if turn_count >= settings.MAX_TURNS_PER_SESSION:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Session turn limit reached ({settings.MAX_TURNS_PER_SESSION} turns).",
+        )
+    if total_tokens >= settings.MAX_SESSION_TOTAL_TOKENS:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Session token budget reached ({settings.MAX_SESSION_TOTAL_TOKENS} tokens).",
+        )
+
+
+def _assert_board_version_matches(
+    body: SessionTurnRequest,
+    *,
+    board_version: int,
+    elements: list[dict[str, object]],
+    strokes: list[dict[str, object]],
+) -> None:
+    """Raise ``409 Conflict`` when the client whiteboard version is stale."""
+    if body.base_version is not None and body.base_version != board_version:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Whiteboard version conflict.",
+                "board_version": board_version,
+                "elements": elements,
+                "freehand_strokes": strokes,
+            },
+        )
+
+
 async def _prepare_turn_lease(
     database_service: DatabaseService,
     run_id: str,
     user_id: int,
     body: SessionTurnRequest,
 ) -> _PreparedTurn:
-    """Run short Tx 1 validating input, ownership, backend pinning, version, and lease."""
+    """Run short Tx 1 validating input, ownership, backend pinning, caps, version, and lease."""
     audio_bytes = _decode_turn_audio(body)
     snapshot_bytes = _decode_snapshot_bytes(body)
 
@@ -344,20 +390,10 @@ async def _prepare_turn_lease(
             body.turn_id,
             lease_seconds=settings.TURN_LEASE_TTL_SECONDS,
         )
-        if (
-            lease.state == TurnLeaseState.ACQUIRED
-            and body.base_version is not None
-            and body.base_version != board_version
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "message": "Whiteboard version conflict.",
-                    "board_version": board_version,
-                    "elements": elements,
-                    "freehand_strokes": strokes,
-                },
-            )
+        if lease.state == TurnLeaseState.ACQUIRED:
+            turn_count, total_tokens = await uow.simulation_sessions.get_session_usage_totals(run_id)
+            _assert_within_session_caps(turn_count, total_tokens)
+            _assert_board_version_matches(body, board_version=board_version, elements=elements, strokes=strokes)
 
     if lease.state == TurnLeaseState.IN_PROGRESS:
         raise HTTPException(status_code=409, detail="Turn is already in progress.")

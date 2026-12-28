@@ -636,6 +636,19 @@
       "DeleteSimulationSessionResponse": {
         "description": "Confirmation payload returned when deleting a simulation run.",
         "properties": {
+          "adk_session_cleared": {
+            "default": true,
+            "description": "Whether ADK session history was purged",
+            "title": "Adk Session Cleared",
+            "type": "boolean"
+          },
+          "deleted_artifacts": {
+            "default": 0,
+            "description": "Number of session artifacts purged",
+            "minimum": 0.0,
+            "title": "Deleted Artifacts",
+            "type": "integer"
+          },
           "message": {
             "description": "Deletion confirmation message",
             "title": "Message",
@@ -4445,7 +4458,7 @@
     },
     "/api/v1/sessions/{run_id}": {
       "delete": {
-        "description": "Delete a simulation run owned by the authenticated user (cascades child records).",
+        "description": "Delete a simulation run across artifacts, ADK session history, and Postgres.",
         "operationId": "sessions_delete_simulation_session",
         "parameters": [
           {

@@ -1,3 +1,14 @@
+locals {
+  optional_secret_env_vars = {
+    for k, v in {
+      GEMINI_LIVE_API_KEY   = var.gemini_live_api_key_secret
+      LANGFUSE_PUBLIC_KEY   = var.langfuse_public_key_secret
+      LANGFUSE_SECRET_KEY   = var.langfuse_secret_key_secret
+      RESEARCH_SUBJECT_SALT = var.research_subject_salt_secret
+    } : k => v if length(trimspace(v)) > 0
+  }
+}
+
 resource "google_cloud_run_v2_service" "backend" {
   name     = "${var.cloud_run_service_name}-${var.environment}"
   location = var.region
@@ -7,6 +18,11 @@ resource "google_cloud_run_v2_service" "backend" {
   template {
     service_account = var.cloud_run_service_account_email
     timeout         = "3600s"
+
+    scaling {
+      min_instance_count = var.min_instance_count
+      max_instance_count = var.max_instance_count
+    }
 
     volumes {
       name = "cloudsql"
@@ -32,8 +48,48 @@ resource "google_cloud_run_v2_service" "backend" {
         value = var.environment
       }
       env {
+        name  = "APP_VERSION"
+        value = var.app_version
+      }
+      env {
+        name  = "ORCHESTRATOR_BACKEND"
+        value = "adk"
+      }
+      env {
         name  = "ALLOWED_ORIGINS"
         value = join(",", var.allowed_origins)
+      }
+      env {
+        name  = "GOOGLE_CLOUD_PROJECT"
+        value = var.project_id
+      }
+      env {
+        name  = "GOOGLE_CLOUD_LOCATION"
+        value = var.google_cloud_location
+      }
+      env {
+        name  = "GEMINI_LIVE_BACKEND"
+        value = var.gemini_live_backend
+      }
+      env {
+        name  = "GEMINI_LIVE_MODEL"
+        value = var.gemini_live_model
+      }
+      env {
+        name  = "GEMINI_LIVE_LOCATION"
+        value = var.gemini_live_location
+      }
+      env {
+        name  = "MODEL_ARMOR_TEMPLATE"
+        value = var.model_armor_template
+      }
+      env {
+        name  = "MAX_TURNS_PER_SESSION"
+        value = tostring(var.max_turns_per_session)
+      }
+      env {
+        name  = "MAX_SESSION_TOTAL_TOKENS"
+        value = tostring(var.max_session_total_tokens)
       }
       env {
         name  = "GCS_ARTIFACTS_BUCKET"
@@ -66,6 +122,19 @@ resource "google_cloud_run_v2_service" "backend" {
           secret_key_ref {
             secret  = var.jwt_secret_key_secret
             version = "latest"
+          }
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.optional_secret_env_vars
+        content {
+          name = env.key
+          value_source {
+            secret_key_ref {
+              secret  = env.value
+              version = "latest"
+            }
           }
         }
       }

@@ -211,6 +211,8 @@ class Settings:
         self.ADK_POSTGRES_MAX_OVERFLOW = int(os.getenv("ADK_POSTGRES_MAX_OVERFLOW", "5"))
         self.TURN_LEASE_TTL_SECONDS = int(os.getenv("TURN_LEASE_TTL_SECONDS", "120"))
         self.SSE_HEARTBEAT_INTERVAL_SECONDS = float(os.getenv("SSE_HEARTBEAT_INTERVAL_SECONDS", "15.0"))
+        self.MAX_TURNS_PER_SESSION = int(os.getenv("MAX_TURNS_PER_SESSION", "50"))
+        self.MAX_SESSION_TOTAL_TOKENS = int(os.getenv("MAX_SESSION_TOTAL_TOKENS", "250000"))
 
         # Research, Versioning & Artifact Storage
         self.APP_VERSION = os.getenv("APP_VERSION", "dev")

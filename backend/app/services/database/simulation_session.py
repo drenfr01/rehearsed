@@ -82,6 +82,21 @@ def _ensure_utc(value: datetime | None) -> datetime | None:
     return value
 
 
+def _extract_turn_tokens(payload: dict[str, Any] | None) -> int:
+    """Extract prompt + completion token counts from a completed turn replay payload."""
+    if not isinstance(payload, dict):
+        return 0
+    student_response = payload.get("student_response")
+    if not isinstance(student_response, dict):
+        return 0
+    telemetry = student_response.get("telemetry")
+    if not isinstance(telemetry, dict):
+        return 0
+    prompt_tokens = int(telemetry.get("prompt_tokens", 0) or 0)
+    completion_tokens = int(telemetry.get("completion_tokens", 0) or 0)
+    return prompt_tokens + completion_tokens
+
+
 class SimulationSessionRepository:
     """Async repository for practice run records and initial whiteboard state."""
 
@@ -407,6 +422,17 @@ class SimulationSessionRepository:
         await self._session.flush()
         await self._session.refresh(existing)
         return TurnLeaseResult(state=TurnLeaseState.ACQUIRED, record=existing)
+
+    async def get_session_usage_totals(self, session_id: str) -> tuple[int, int]:
+        """Return ``(completed_turn_count, cumulative_tokens)`` for ``session_id``."""
+        statement = select(TurnIdempotency).where(
+            col(TurnIdempotency.session_id) == session_id,
+            col(TurnIdempotency.status) == TurnStatus.COMPLETED,
+        )
+        result = await self._session.execute(statement)
+        rows = result.scalars().all()
+        total_tokens = sum(_extract_turn_tokens(row.response_payload) for row in rows)
+        return len(rows), total_tokens
 
     async def finalize_turn_lease(
         self,

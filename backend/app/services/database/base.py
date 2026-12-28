@@ -7,7 +7,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import QueuePool
 from sqlmodel import create_engine
 
-from app.core.config import Environment, settings
+from app.core.config import settings
+from app.core.database_url import PostgresConnectionConfig, build_postgres_url
 from app.core.logging import logger
 from app.services.database.agent import AgentRepository
 from app.services.database.agent_llm_config import AgentLlmConfigRepository
@@ -68,15 +69,15 @@ class DatabaseService:
         if env_url:
             return env_url
 
-        if settings.ENVIRONMENT == Environment.PRODUCTION:
-            return (
-                f"postgresql+psycopg2://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
-                f"@/rehearsed?host=/cloudsql/{settings.POSTGRES_HOST}"
-            )
-        return (
-            f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
-            f"@{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
+        config = PostgresConnectionConfig(
+            host=settings.POSTGRES_HOST,
+            port=settings.POSTGRES_PORT,
+            database=settings.POSTGRES_DB,
+            user=settings.POSTGRES_USER,
+            password=settings.POSTGRES_PASSWORD,
+            environment=settings.ENVIRONMENT.value,
         )
+        return build_postgres_url(config, drivername="postgresql+psycopg2")
 
     def _get_connection_url(self) -> str:
         """Backward-compatible wrapper around :meth:`get_connection_url`."""

@@ -120,32 +120,44 @@ async def get_current_session(
     return session
 
 
-async def resolve_user_from_token(token: str, database_service: DatabaseService) -> User | None:
+class InvalidTokenError(Exception):
+    """Raised when a bearer token cannot be resolved to an existing user."""
+
+
+async def resolve_user_from_token(token: str, database_service: DatabaseService) -> User:
     """Resolve a User from either a user JWT or a session JWT.
 
-    Returns ``None`` if the token is invalid, expired, or its backing record does not exist.
-    Raises ``ValueError`` if the token string fails format validation.
+    Raises:
+        InvalidTokenError: If the token is malformed, invalid, expired, or its backing record is missing.
     """
-    cleaned_token = sanitize_string(token)
-    result = verify_token_any_type(cleaned_token)
+    try:
+        cleaned_token = sanitize_string(token)
+        result = verify_token_any_type(cleaned_token)
+    except ValueError as ve:
+        raise InvalidTokenError(str(ve)) from ve
+
     if result is None:
-        return None
+        raise InvalidTokenError("Token verification failed")
 
     subject, token_type = result
+    user: User | None = None
     if token_type == TokenType.USER:
         try:
             user_id = int(subject)
-        except (ValueError, TypeError):
-            return None
-        return await database_service.users.get_user(user_id)
-
-    if token_type == TokenType.SESSION:
+        except (ValueError, TypeError) as err:
+            raise InvalidTokenError("Invalid user token subject") from err
+        user = await database_service.users.get_user(user_id)
+    elif token_type == TokenType.SESSION:
         session = await database_service.sessions.get_session(sanitize_string(subject))
         if session is None:
-            return None
-        return await database_service.users.get_user(session.user_id)
+            raise InvalidTokenError("Session not found")
+        user = await database_service.users.get_user(session.user_id)
+    else:
+        raise InvalidTokenError(f"Unsupported token type: {token_type}")
 
-    return None
+    if user is None:
+        raise InvalidTokenError("User not found")
+    return user
 
 
 async def get_current_user_from_any_token(
@@ -159,14 +171,10 @@ async def get_current_user_from_any_token(
     and GET /auth/sessions.
     """
     try:
-        user = await resolve_user_from_token(credentials.credentials, database_service)
-    except ValueError as ve:
-        logger.warning("token_validation_failed", error=str(ve))
+        return await resolve_user_from_token(credentials.credentials, database_service)
+    except InvalidTokenError as err:
+        logger.warning("token_validation_failed", error=str(err))
         raise unauthorized_exception()
-
-    if user is None:
-        raise unauthorized_exception()
-    return user
 
 
 @router.post("/register", response_model=RegistrationResponse, status_code=201)

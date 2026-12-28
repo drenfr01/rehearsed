@@ -9,6 +9,7 @@ from sqlmodel import Session
 from app.models.agent import Agent, AgentPersonality, AgentVoice
 from app.models.scenario import Scenario
 from app.models.user import User
+from app.utils.auth import create_access_token
 from tests.integration.test_api.helpers import create_scenario, create_user_with_headers
 
 
@@ -83,25 +84,32 @@ class TestGetAllScenarios:
         assert response.status_code == 200
         assert any(s["id"] == global_s.id for s in response.json())
 
-    async def test_invalid_bearer_falls_back_to_global(
+    async def test_invalid_or_deleted_session_bearer_returns_401(
         self,
         async_client: AsyncClient,
         db_session: Session,
-        test_user: User,
     ):
-        """Malformed/invalid bearer tokens fall back to unauthenticated global view."""
-        global_s = create_scenario(db_session, "Global Fallback", owner_id=None)
-        private_s = create_scenario(db_session, "Private Hidden", owner_id=test_user.id)
+        """Explicitly supplied invalid or deleted-session bearer tokens return 401."""
+        global_s = create_scenario(db_session, "Global Protected Check", owner_id=None)
 
-        response = await async_client.get(
+        bad_all = await async_client.get(
             "/api/v1/scenario/get-all",
             headers={"Authorization": "Bearer not-a-valid-token"},
         )
+        assert bad_all.status_code == 401
 
-        assert response.status_code == 200
-        ids = {s["id"] for s in response.json()}
-        assert global_s.id in ids
-        assert private_s.id not in ids
+        missing_sess_tok = create_access_token("missing-scenario-sess", token_type="session")
+        missing_sess = await async_client.get(
+            "/api/v1/scenario/get-all",
+            headers={"Authorization": f"Bearer {missing_sess_tok.access_token}"},
+        )
+        assert missing_sess.status_code == 401
+
+        bad_by_id = await async_client.get(
+            f"/api/v1/scenario/get-by-id/{global_s.id}",
+            headers={"Authorization": "Bearer not-a-valid-token"},
+        )
+        assert bad_by_id.status_code == 401
 
 
 @pytest.mark.integration

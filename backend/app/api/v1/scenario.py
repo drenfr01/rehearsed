@@ -15,7 +15,7 @@ from fastapi.security import (
     HTTPBearer,
 )
 
-from app.api.v1.auth import get_current_user_from_any_token, resolve_user_from_token
+from app.api.v1.auth import get_current_user_from_any_token
 from app.api.v1.deps import assert_scenario_access, get_database_service
 from app.core.config import settings
 from app.core.limiter import limiter
@@ -53,13 +53,13 @@ async def get_optional_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
     database_service: DatabaseService = Depends(get_database_service),
 ) -> User | None:
-    """Get the current user from the token if provided, otherwise return None."""
+    """Return the authenticated user when Bearer credentials are provided, or None if anonymous.
+
+    Raises 401 when Bearer credentials are explicitly supplied but invalid or expired.
+    """
     if credentials is None:
         return None
-    try:
-        return await resolve_user_from_token(credentials.credentials, database_service)
-    except ValueError:
-        return None
+    return await get_current_user_from_any_token(credentials, database_service)
 
 
 @router.get("/get-all", response_model=list[ScenarioWithOwnerResponse])

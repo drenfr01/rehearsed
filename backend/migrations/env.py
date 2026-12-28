@@ -35,11 +35,20 @@ def include_object(object_, name, type_, reflected, compare_to):
     return not (type_ == "table" and name in EXCLUDED_TABLES)
 
 
+def _normalize_sync_url(raw_url: str) -> str:
+    """Ensure Postgres URLs use the installed psycopg2 sync driver without importing app settings."""
+    if raw_url.startswith("postgresql+asyncpg://"):
+        return raw_url.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
+    if raw_url.startswith("postgresql://"):
+        return raw_url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    return raw_url
+
+
 def get_database_url():
     """Resolve the sync database URL for migrations without eagerly loading app Settings."""
     override = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
     if override:
-        return override
+        return _normalize_sync_url(override)
     from app.services.database import build_database_url
 
     return build_database_url(async_driver=False)

@@ -4,6 +4,8 @@ This module provides endpoints for scenario interactions, including getting
 all scenarios available to a user (global + user-local).
 """
 
+from typing import Optional
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -15,7 +17,6 @@ from fastapi.security import (
     HTTPBearer,
 )
 
-from app.api.v1.auth import get_current_user_from_any_token
 from app.api.v1.deps import assert_scenario_access, get_uow
 from app.core.config import settings
 from app.core.limiter import limiter
@@ -23,13 +24,10 @@ from app.core.logging import logger
 from app.models.scenario import Scenario
 from app.models.user import User
 from app.schemas.agent import AgentResponse
-from app.schemas.scenario import (
-    ScenarioRequest,
-    ScenarioWithOwnerResponse,
-)
+from app.schemas.scenario import ScenarioWithOwnerResponse
 from app.services.content_service import to_agent_response
 from app.services.database.uow import UnitOfWork
-from app.utils.auth import TokenType, verify_token_any_type
+from app.utils.auth import verify_token_any_type
 from app.utils.sanitization import sanitize_string
 
 router = APIRouter()
@@ -61,13 +59,13 @@ async def get_optional_user(
 
         subject, token_type = result
 
-        if token_type == TokenType.SESSION:
+        if token_type == "session":  # noqa: S105
             subject = sanitize_string(subject)
             session = await uow.sessions.get_session(subject)
             if session is None:
                 return None
             return await uow.users.get_user(session.user_id)
-        elif token_type == TokenType.USER:
+        elif token_type == "user":  # noqa: S105
             try:
                 user_id = int(subject)
                 return await uow.users.get_user(user_id)
@@ -171,37 +169,6 @@ async def get_scenario_by_id(
         raise
     except Exception as e:
         logger.error("get_scenario_by_id_request_failed", error=str(e), exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/set-current-by-id", response_model=Scenario)
-@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["set_scenario_by_id"][0])
-async def set_current_scenario_by_id(
-    request: Request,
-    scenario_request: ScenarioRequest,
-    credentials: HTTPAuthorizationCredentials | None = Depends(security),
-    user: User = Depends(get_current_user_from_any_token),
-    uow: UnitOfWork = Depends(get_uow),
-) -> Scenario:
-    """Persist the caller's selected scenario on their session (no global RAM state)."""
-    try:
-        logger.info(
-            "set_current_scenario_by_id_request_received",
-            scenario_id=scenario_request.scenario_id,
-            user_id=user.id,
-        )
-
-        scenario = assert_scenario_access(await uow.scenarios.get_scenario(scenario_request.scenario_id), user.id)
-        if credentials is not None:
-            result = verify_token_any_type(sanitize_string(credentials.credentials))
-            if result is not None and result[1] == "session":  # noqa: S105
-                await uow.sessions.set_session_scenario(sanitize_string(result[0]), scenario.id)
-        return scenario
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("set_current_scenario_by_id_request_failed", error=str(e), exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 

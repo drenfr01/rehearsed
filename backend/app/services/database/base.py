@@ -37,11 +37,20 @@ def _convert_url_to_async(raw_url: str) -> str:
     return raw_url
 
 
+def normalize_sync_database_url(raw_url: str) -> str:
+    """Ensure Postgres URLs use the installed psycopg2 sync driver."""
+    if raw_url.startswith("postgresql+asyncpg://"):
+        return raw_url.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
+    if raw_url.startswith("postgresql://"):
+        return raw_url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    return raw_url
+
+
 def build_database_url(*, async_driver: bool) -> URL | str:
     """Build a SQLAlchemy database URL safely for sync or async drivers."""
     override = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
     if override:
-        return _convert_url_to_async(override) if async_driver else override
+        return _convert_url_to_async(override) if async_driver else normalize_sync_database_url(override)
 
     drivername = "postgresql+asyncpg" if async_driver else "postgresql+psycopg2"
     if settings.ENVIRONMENT == Environment.PRODUCTION:

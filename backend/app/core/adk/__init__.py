@@ -30,7 +30,6 @@ from app.core.adk.voice_ingress import (
     VoiceIngressRequest,
     VoiceIngressResult,
     transcribe_and_route_audio,
-    transcribe_audio_only,
 )
 
 __all__ = [
@@ -65,5 +64,4 @@ __all__ = [
     "setup_adk_telemetry",
     "strip_historical_images_callback",
     "transcribe_and_route_audio",
-    "transcribe_audio_only",
 ]

@@ -5,73 +5,6 @@ export type ClientOptions = {
 };
 
 /**
- * Agent
- *
- * Agent model for storing chat agent prompts and metadata.
- *
- * Attributes:
- * id: The primary key
- * name: Name of the session (defaults to empty string)
- * created_at: When the session was created
- * messages: Relationship to session messages
- * user: Relationship to the session owner
- */
-export type Agent = {
-    /**
-     * Agent Personality Id
-     */
-    agent_personality_id: number;
-    /**
-     * Avatar Gcs Uri
-     */
-    avatar_gcs_uri?: string;
-    /**
-     * Constraints
-     */
-    constraints?: string;
-    /**
-     * Context
-     */
-    context?: string;
-    /**
-     * Created At
-     */
-    created_at?: string;
-    /**
-     * Display Text Color
-     */
-    display_text_color?: string;
-    /**
-     * Id
-     */
-    id: string;
-    /**
-     * Instructions
-     */
-    instructions?: string;
-    /**
-     * Name
-     */
-    name?: string;
-    /**
-     * Objective
-     */
-    objective?: string;
-    /**
-     * Owner Id
-     */
-    owner_id?: number | null;
-    /**
-     * Scenario Id
-     */
-    scenario_id: number;
-    /**
-     * Voice Id
-     */
-    voice_id?: number | null;
-};
-
-/**
  * AgentCreate
  *
  * Request model for creating an agent.
@@ -187,34 +120,6 @@ export type AgentLlmConfigUpdateRequest = {
      */
     llm_model_id: number;
     thinking_level?: ThinkingLevel | null;
-};
-
-/**
- * AgentPersonality
- *
- * Database model for agent personality configurations.
- */
-export type AgentPersonality = {
-    /**
-     * Created At
-     */
-    created_at?: string;
-    /**
-     * Id
-     */
-    id?: number;
-    /**
-     * Name
-     */
-    name: string;
-    /**
-     * Owner Id
-     */
-    owner_id?: number | null;
-    /**
-     * Personality Description
-     */
-    personality_description: string;
 };
 
 /**
@@ -588,151 +493,6 @@ export type BodyAuthUpdateSessionName = {
 };
 
 /**
- * ChatRequest
- *
- * Request model for chat endpoint.
- *
- * Attributes:
- * messages: List of messages in the conversation.
- * is_resumption: Whether the conversation is being resumed.
- * resumption_text: The text to resume the conversation.
- * audio_base64: Optional base64-encoded audio bytes for speech-to-text transcription.
- */
-export type ChatRequest = {
-    /**
-     * Audio Base64
-     *
-     * Optional base64-encoded audio bytes for speech-to-text transcription
-     */
-    audio_base64?: string | null;
-    /**
-     * Is Resumption
-     *
-     * Whether the conversation is being resumed
-     */
-    is_resumption?: boolean;
-    /**
-     * Messages
-     *
-     * List of messages in the conversation
-     */
-    messages: Array<Message>;
-    /**
-     * Resumption Text
-     *
-     * The text to resume the conversation
-     */
-    resumption_text?: string;
-    /**
-     * Scenario Id
-     *
-     * Optional explicit scenario ID for this turn
-     */
-    scenario_id?: number | null;
-};
-
-/**
- * ChatResponse
- *
- * Response model for chat endpoint.
- *
- * Attributes:
- * messages: List of messages in the conversation.
- */
-export type ChatResponse = {
-    /**
-     * Answering Student
-     *
-     * The student number that is answering
-     */
-    answering_student?: number;
-    /**
-     * Appropriate Explanation
-     *
-     * The explanation for why the response is appropriate
-     */
-    appropriate_explanation?: string;
-    /**
-     * Appropriate Response
-     *
-     * Whether the response is appropriate
-     */
-    appropriate_response?: boolean;
-    /**
-     * Feedback Request Id
-     *
-     * ID to poll for async inline feedback if not immediately available
-     */
-    feedback_request_id?: string;
-    /**
-     * Inline Feedback
-     *
-     * List of inline feedback
-     */
-    inline_feedback?: Array<string>;
-    /**
-     * Interrupt
-     *
-     * List of interrupts
-     */
-    interrupt?: Array<Interrupt>;
-    /**
-     * Interrupt Task
-     *
-     * The task to interrupt the conversation
-     */
-    interrupt_task?: string;
-    /**
-     * Interrupt Value
-     *
-     * The value to interrupt the conversation
-     */
-    interrupt_value?: string;
-    /**
-     * Interrupt Value Type
-     *
-     * The type of the interrupt value
-     */
-    interrupt_value_type?: 'text' | 'image' | 'audio' | 'video';
-    /**
-     * Learning Goals Achieved
-     *
-     * Whether the learning goals were achieved
-     */
-    learning_goals_achieved?: boolean;
-    /**
-     * Messages
-     *
-     * List of messages in the conversation
-     */
-    messages?: Array<Message>;
-    /**
-     * Student Responses
-     *
-     * List of student responses
-     */
-    student_responses?: Array<StudentResponse>;
-    /**
-     * Summary
-     *
-     * The summary of the student responses
-     */
-    summary?: string;
-    /**
-     * Summary Feedback
-     *
-     * The summary feedback for the student responses
-     */
-    summary_feedback?: SummaryFeedbackResponse | string;
-    /**
-     * Transcribed Text
-     *
-     * The transcribed text from audio input
-     */
-    transcribed_text?: string;
-};
-
-/**
  * DeleteAgentPersonalityResponse
  *
  * Response model for agent personality deletion.
@@ -1055,42 +815,6 @@ export type HttpValidationError = {
 export type InlineFeedbackStatus = 'ready' | 'failed';
 
 /**
- * Interrupt
- *
- * Information about an interrupt that occurred in a node.
- *
- * !!! version-added "Added in version 0.2.24"
- *
- * !!! version-changed "Changed in version v0.4.0"
- * * `interrupt_id` was introduced as a property
- *
- * !!! version-changed "Changed in version v0.6.0"
- *
- * The following attributes have been removed:
- *
- * * `ns`
- * * `when`
- * * `resumable`
- * * `interrupt_id`, deprecated in favor of `id`
- */
-export type Interrupt = {
-    /**
-     * Id
-     */
-    id: string;
-    /**
-     * Response Schema
-     */
-    response_schema?: {
-        [key: string]: unknown;
-    } | null;
-    /**
-     * Value
-     */
-    value: unknown;
-};
-
-/**
  * LlmModelResponse
  *
  * Response model for LLM models.
@@ -1108,30 +832,6 @@ export type LlmModelResponse = {
      * Name
      */
     name: string;
-};
-
-/**
- * Message
- *
- * Message model for chat endpoint.
- *
- * Attributes:
- * role: The role of the message sender (user or assistant).
- * content: The content of the message.
- */
-export type Message = {
-    /**
-     * Content
-     *
-     * The content of the message
-     */
-    content: string;
-    /**
-     * Role
-     *
-     * The role of the message sender
-     */
-    role: 'user' | 'assistant' | 'system';
 };
 
 /**
@@ -1409,23 +1109,6 @@ export type ScenarioCreateRequest = {
      * Enable shared whiteboard for this scenario
      */
     whiteboard_enabled?: boolean;
-};
-
-/**
- * ScenarioRequest
- *
- * Request model for scenario endpoint.
- *
- * Attributes:
- * scenario_id: The ID of the scenario to get.
- */
-export type ScenarioRequest = {
-    /**
-     * Scenario Id
-     *
-     * The ID of the scenario to get
-     */
-    scenario_id?: number;
 };
 
 /**
@@ -1913,34 +1596,6 @@ export type SimulationSessionResponse = {
 };
 
 /**
- * StudentResponse
- *
- * Model for the student response.
- */
-export type StudentResponse = {
-    /**
-     * Audio Base64
-     *
-     * Base64-encoded audio bytes for the student response
-     */
-    audio_base64?: string;
-    /**
-     * Audio Id
-     *
-     * Identifier for fetching audio lazily
-     */
-    audio_id?: string;
-    student_details: Agent;
-    student_personality: AgentPersonality;
-    /**
-     * Student Response
-     *
-     * The response from the student
-     */
-    student_response: string;
-};
-
-/**
  * SummaryFeedbackApiResponse
  *
  * Response model for summary feedback endpoint.
@@ -1971,7 +1626,7 @@ export type SummaryFeedbackRequest = {
 /**
  * SummaryFeedbackResponse
  *
- * Model for the summary feedback response.
+ * Structured coaching summary returned at the end of a practice session.
  */
 export type SummaryFeedbackResponse = {
     /**
@@ -3158,112 +2813,6 @@ export type AvatarsGetAvatarsResponses = {
 
 export type AvatarsGetAvatarsResponse = AvatarsGetAvatarsResponses[keyof AvatarsGetAvatarsResponses];
 
-export type ChatbotChatData = {
-    body: ChatRequest;
-    path?: never;
-    query?: never;
-    url: '/api/v1/chatbot/chat';
-};
-
-export type ChatbotChatErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ChatbotChatError = ChatbotChatErrors[keyof ChatbotChatErrors];
-
-export type ChatbotChatResponses = {
-    /**
-     * Successful Response
-     */
-    200: ChatResponse;
-};
-
-export type ChatbotChatResponse = ChatbotChatResponses[keyof ChatbotChatResponses];
-
-export type ChatbotChatStreamData = {
-    body: ChatRequest;
-    path?: never;
-    query?: never;
-    url: '/api/v1/chatbot/chat/stream';
-};
-
-export type ChatbotChatStreamErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ChatbotChatStreamError = ChatbotChatStreamErrors[keyof ChatbotChatStreamErrors];
-
-export type ChatbotChatStreamResponses = {
-    /**
-     * Successful Response
-     */
-    200: unknown;
-};
-
-export type ChatbotGetFeedbackData = {
-    body?: never;
-    path: {
-        /**
-         * Feedback Id
-         */
-        feedback_id: string;
-    };
-    query?: never;
-    url: '/api/v1/chatbot/feedback/{feedback_id}';
-};
-
-export type ChatbotGetFeedbackErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ChatbotGetFeedbackError = ChatbotGetFeedbackErrors[keyof ChatbotGetFeedbackErrors];
-
-export type ChatbotGetFeedbackResponses = {
-    /**
-     * Successful Response
-     */
-    200: unknown;
-};
-
-export type ChatbotClearChatHistoryData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/v1/chatbot/messages';
-};
-
-export type ChatbotClearChatHistoryResponses = {
-    /**
-     * Successful Response
-     */
-    200: unknown;
-};
-
-export type ChatbotGetSessionMessagesData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/v1/chatbot/messages';
-};
-
-export type ChatbotGetSessionMessagesResponses = {
-    /**
-     * Successful Response
-     */
-    200: ChatResponse;
-};
-
-export type ChatbotGetSessionMessagesResponse = ChatbotGetSessionMessagesResponses[keyof ChatbotGetSessionMessagesResponses];
-
 export type GeminiLiveGetSummaryFeedbackData = {
     body: SummaryFeedbackRequest;
     path?: never;
@@ -3411,31 +2960,6 @@ export type ScenarioGetScenarioByIdResponses = {
 };
 
 export type ScenarioGetScenarioByIdResponse = ScenarioGetScenarioByIdResponses[keyof ScenarioGetScenarioByIdResponses];
-
-export type ScenarioSetCurrentScenarioByIdData = {
-    body: ScenarioRequest;
-    path?: never;
-    query?: never;
-    url: '/api/v1/scenario/set-current-by-id';
-};
-
-export type ScenarioSetCurrentScenarioByIdErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ScenarioSetCurrentScenarioByIdError = ScenarioSetCurrentScenarioByIdErrors[keyof ScenarioSetCurrentScenarioByIdErrors];
-
-export type ScenarioSetCurrentScenarioByIdResponses = {
-    /**
-     * Successful Response
-     */
-    200: Scenario;
-};
-
-export type ScenarioSetCurrentScenarioByIdResponse = ScenarioSetCurrentScenarioByIdResponses[keyof ScenarioSetCurrentScenarioByIdResponses];
 
 export type ScenarioGetScenarioAgentsData = {
     body?: never;
@@ -3656,34 +3180,6 @@ export type SessionsStreamSessionTurnError = SessionsStreamSessionTurnErrors[key
 export type SessionsStreamSessionTurnResponses = {
     /**
      * Server-Sent Events stream of classroom turn events.
-     */
-    200: unknown;
-};
-
-export type TtsGetTtsAudioData = {
-    body?: never;
-    path: {
-        /**
-         * Audio Id
-         */
-        audio_id: string;
-    };
-    query?: never;
-    url: '/api/v1/tts/{audio_id}';
-};
-
-export type TtsGetTtsAudioErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type TtsGetTtsAudioError = TtsGetTtsAudioErrors[keyof TtsGetTtsAudioErrors];
-
-export type TtsGetTtsAudioResponses = {
-    /**
-     * Successful Response
      */
     200: unknown;
 };

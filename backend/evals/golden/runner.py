@@ -1,9 +1,9 @@
-"""Async runner executing golden pedagogical evaluations against dry-run or LangGraph backends."""
+"""Async runner executing golden pedagogical evaluations against dry-run or ADK backends."""
 
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
 from app.core.protocols import ClassroomOrchestrator
 from evals.golden.fixtures import GOLDEN_SCENARIOS, GoldenScenarioFixture, GoldenTurn
@@ -19,7 +19,7 @@ from evals.golden.scoring import (
     score_routing,
 )
 
-EvalBackend = Literal["dry-run", "langgraph", "adk"]
+EvalBackend = Literal["dry-run", "adk"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,48 +75,6 @@ async def _run_dry_turn(turn: GoldenTurn) -> _BackendTurnOutput:
         reply_text=reply_text,
         guardrail_blocked=blocked,
         telemetry=telemetry,
-    )
-
-
-async def _run_langgraph_turn(
-    agent: Any,
-    session_id: str,
-    scenario_id: int,
-    turn: GoldenTurn,
-    history: list[object],
-) -> _BackendTurnOutput:
-    """Execute one scripted turn against ``LangGraphAgent`` and record total latency."""
-    from app.schemas.chat import Message
-
-    history.append(Message(role="user", content=turn.teacher_text))
-    start = time.perf_counter()
-    response = await agent.get_resumption_response(
-        messages=history,
-        session_id=session_id,
-        user_id=0,
-        scenario_id=scenario_id,
-        resumption_text=turn.teacher_text,
-        resumption_approved=True,
-    )
-    elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
-
-    student_id: str | None = None
-    reply_text = ""
-    if response.student_responses:
-        last_student = response.student_responses[-1]
-        student_id = last_student.student_details.id
-        reply_text = last_student.student_response
-        history.append(Message(role="assistant", content=reply_text))
-    elif response.messages:
-        reply_text = response.messages[-1].content
-        history.append(Message(role="assistant", content=reply_text))
-
-    blocked = not getattr(response, "appropriate_response", True)
-    return _BackendTurnOutput(
-        selected_student_id=student_id,
-        reply_text=reply_text,
-        guardrail_blocked=blocked,
-        telemetry=TurnTelemetry(student_total_ms=elapsed_ms),
     )
 
 
@@ -202,8 +160,10 @@ async def _run_adk_turn(
     )
 
 
-async def _run_live_eval_suite(backend: Literal["langgraph", "adk"], *, use_judge: bool) -> EvalSuiteReport:
-    """Run golden scenarios against the selected live backend (``langgraph`` or ``adk``)."""
+async def _run_adk_eval_suite(*, use_judge: bool) -> EvalSuiteReport:
+    """Run golden scenarios against the live ``ADKClassroomOrchestrator`` backend."""
+    from app.core.adk.orchestrator import ADKClassroomOrchestrator, ADKOrchestratorDeps
+    from app.core.adk.session_service import create_adk_session_service
     from app.services.database import database_service
 
     async with database_service.unit_of_work() as uow:
@@ -211,41 +171,23 @@ async def _run_live_eval_suite(backend: Literal["langgraph", "adk"], *, use_judg
     scenario_by_name = {s.name: s for s in scenarios}
 
     results: list[TurnEvalResult] = []
-    if backend == "adk":
-        from app.core.adk.orchestrator import ADKClassroomOrchestrator, ADKOrchestratorDeps
-        from app.core.adk.session_service import create_adk_session_service
-
-        session_service, adk_engine = create_adk_session_service()
-        orchestrator = ADKClassroomOrchestrator(
-            ADKOrchestratorDeps(database_service=database_service, session_service=session_service)
-        )
-        try:
-            for fixture in GOLDEN_SCENARIOS:
-                scenario = scenario_by_name.get(fixture.scenario_name)
-                if scenario is None or scenario.id is None:
-                    raise ValueError(f"Seeded global scenario '{fixture.scenario_name}' not found")
-                session_id = f"eval-{uuid.uuid4()}"
-                for turn in fixture.turns:
-                    output = await _run_adk_turn(orchestrator, session_id, scenario.id, turn)
-                    results.append(await _score_turn(fixture, turn, output, use_judge=use_judge))
-        finally:
-            if adk_engine is not None:
-                await adk_engine.dispose()
-        return aggregate_report(backend, results)
-
-    from app.core.langgraph.graph_entry import LangGraphAgent
-
-    agent = LangGraphAgent()
-    for fixture in GOLDEN_SCENARIOS:
-        scenario = scenario_by_name.get(fixture.scenario_name)
-        if scenario is None or scenario.id is None:
-            raise ValueError(f"Seeded global scenario '{fixture.scenario_name}' not found")
-        session_id = f"eval-{uuid.uuid4()}"
-        history: list[object] = []
-        for turn in fixture.turns:
-            output = await _run_langgraph_turn(agent, session_id, scenario.id, turn, history)
-            results.append(await _score_turn(fixture, turn, output, use_judge=use_judge))
-    return aggregate_report(backend, results)
+    session_service, adk_engine = create_adk_session_service()
+    orchestrator = ADKClassroomOrchestrator(
+        ADKOrchestratorDeps(database_service=database_service, session_service=session_service)
+    )
+    try:
+        for fixture in GOLDEN_SCENARIOS:
+            scenario = scenario_by_name.get(fixture.scenario_name)
+            if scenario is None or scenario.id is None:
+                raise ValueError(f"Seeded global scenario '{fixture.scenario_name}' not found")
+            session_id = f"eval-{uuid.uuid4()}"
+            for turn in fixture.turns:
+                output = await _run_adk_turn(orchestrator, session_id, scenario.id, turn)
+                results.append(await _score_turn(fixture, turn, output, use_judge=use_judge))
+    finally:
+        if adk_engine is not None:
+            await adk_engine.dispose()
+    return aggregate_report("adk", results)
 
 
 async def run_golden_evals(
@@ -261,4 +203,4 @@ async def run_golden_evals(
                 output = await _run_dry_turn(turn)
                 results.append(await _score_turn(fixture, turn, output, use_judge=use_judge))
         return aggregate_report(backend, results)
-    return await _run_live_eval_suite(backend, use_judge=use_judge)
+    return await _run_adk_eval_suite(use_judge=use_judge)

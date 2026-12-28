@@ -13,7 +13,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run Rehearsed golden pedagogical evaluations.")
     parser.add_argument(
         "--backend",
-        choices=("dry-run", "langgraph", "adk"),
+        choices=("dry-run", "adk"),
         default="dry-run",
         help="Evaluation backend adapter to execute.",
     )

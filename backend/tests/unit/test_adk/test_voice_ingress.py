@@ -12,7 +12,6 @@ from app.core.adk.types import HistorySummary, StudentProfile
 from app.core.adk.voice_ingress import (
     VoiceIngressRequest,
     transcribe_and_route_audio,
-    transcribe_audio_only,
 )
 from app.models.agent_llm_config import ThinkingLevel
 
@@ -85,8 +84,3 @@ class TestVoiceIngress:
         )
         assert result.utterance_text == "What do you notice?"
         assert result.target_student_id is None
-
-    async def test_transcribe_audio_only_returns_trimmed_text(self):
-        client = _mock_client("  How many fish in each tank?  ")
-        text = await transcribe_audio_only(b"webm-bytes", client=client)
-        assert text == "How many fish in each tank?"

@@ -73,7 +73,7 @@ def test_database_service_honors_database_url(monkeypatch):
     monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
     monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost:5432/custom_db")
     service = DatabaseService()
-    assert service.get_connection_url() == "postgresql://user:pass@localhost:5432/custom_db"
+    assert service.get_connection_url() == "postgresql+psycopg2://user:pass@localhost:5432/custom_db"
 
     monkeypatch.setenv("TEST_DATABASE_URL", "sqlite:///:memory:")
     assert service.get_connection_url() == "sqlite:///:memory:"

@@ -76,7 +76,7 @@ async function mockAuthAndScenarios(page: Page) {
     });
   });
 
-  await page.route('**/api/v1/scenario/set-current-by-id', async (route) => {
+  await page.route('**/api/v1/scenario/get-by-id/1', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',

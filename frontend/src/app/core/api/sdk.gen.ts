@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, type Options as Options2, type RequestResult, type TDataShape, urlSearchParamsBodySerializer } from './client';
 import { client } from './client.gen';
-import type { AdminApproveUserData, AdminApproveUserErrors, AdminApproveUserResponses, AdminCreateAgentData, AdminCreateAgentErrors, AdminCreateAgentPersonalityData, AdminCreateAgentPersonalityErrors, AdminCreateAgentPersonalityResponses, AdminCreateAgentResponses, AdminCreateFeedbackData, AdminCreateFeedbackErrors, AdminCreateFeedbackResponses, AdminCreateScenarioData, AdminCreateScenarioErrors, AdminCreateScenarioResponses, AdminCreateUserData, AdminCreateUserErrors, AdminCreateUserResponses, AdminDeleteAgentData, AdminDeleteAgentErrors, AdminDeleteAgentPersonalityData, AdminDeleteAgentPersonalityErrors, AdminDeleteAgentPersonalityResponses, AdminDeleteAgentResponses, AdminDeleteFeedbackData, AdminDeleteFeedbackErrors, AdminDeleteFeedbackResponses, AdminDeleteScenarioData, AdminDeleteScenarioErrors, AdminDeleteScenarioResponses, AdminDeleteUserData, AdminDeleteUserErrors, AdminDeleteUserResponses, AdminGetAgentData, AdminGetAgentErrors, AdminGetAgentPersonalityData, AdminGetAgentPersonalityErrors, AdminGetAgentPersonalityResponses, AdminGetAgentResponses, AdminGetFeedbackData, AdminGetFeedbackErrors, AdminGetFeedbackResponses, AdminGetScenarioData, AdminGetScenarioErrors, AdminGetScenarioResponses, AdminGetUserData, AdminGetUserErrors, AdminGetUserResponses, AdminListAgentPersonalitiesData, AdminListAgentPersonalitiesResponses, AdminListAgentsData, AdminListAgentsResponses, AdminListFeedbackData, AdminListFeedbackResponses, AdminListPendingUsersData, AdminListPendingUsersResponses, AdminListScenariosData, AdminListScenariosResponses, AdminListUsersData, AdminListUsersResponses, AdminRejectUserData, AdminRejectUserErrors, AdminRejectUserResponses, AdminUpdateAgentData, AdminUpdateAgentErrors, AdminUpdateAgentPersonalityData, AdminUpdateAgentPersonalityErrors, AdminUpdateAgentPersonalityResponses, AdminUpdateAgentResponses, AdminUpdateFeedbackData, AdminUpdateFeedbackErrors, AdminUpdateFeedbackResponses, AdminUpdateScenarioData, AdminUpdateScenarioErrors, AdminUpdateScenarioResponses, AdminUpdateUserData, AdminUpdateUserErrors, AdminUpdateUserResponses, AuthCreateSessionData, AuthCreateSessionResponses, AuthDeleteSessionData, AuthDeleteSessionErrors, AuthDeleteSessionResponses, AuthGetUserSessionsData, AuthGetUserSessionsResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthRegisterData, AuthRegisterErrors, AuthRegisterResponses, AuthUpdateSessionNameData, AuthUpdateSessionNameErrors, AuthUpdateSessionNameResponses, AvatarsGetAvatarsData, AvatarsGetAvatarsResponses, ChatbotChatData, ChatbotChatErrors, ChatbotChatResponses, ChatbotChatStreamData, ChatbotChatStreamErrors, ChatbotChatStreamResponses, ChatbotClearChatHistoryData, ChatbotClearChatHistoryResponses, ChatbotGetFeedbackData, ChatbotGetFeedbackErrors, ChatbotGetFeedbackResponses, ChatbotGetSessionMessagesData, ChatbotGetSessionMessagesResponses, DefaultRootData, DefaultRootResponses, GeminiLiveGetSummaryFeedbackData, GeminiLiveGetSummaryFeedbackErrors, GeminiLiveGetSummaryFeedbackResponses, LlmConfigGetAgentLlmConfigsData, LlmConfigGetAgentLlmConfigsResponses, LlmConfigUpdateAgentLlmConfigData, LlmConfigUpdateAgentLlmConfigErrors, LlmConfigUpdateAgentLlmConfigResponses, LlmModelsGetLlmModelsData, LlmModelsGetLlmModelsResponses, ScenarioGetAllScenariosData, ScenarioGetAllScenariosResponses, ScenarioGetScenarioAgentsData, ScenarioGetScenarioAgentsErrors, ScenarioGetScenarioAgentsResponses, ScenarioGetScenarioByIdData, ScenarioGetScenarioByIdErrors, ScenarioGetScenarioByIdResponses, ScenarioSetCurrentScenarioByIdData, ScenarioSetCurrentScenarioByIdErrors, ScenarioSetCurrentScenarioByIdResponses, SessionsCreateSessionSummaryFeedbackData, SessionsCreateSessionSummaryFeedbackErrors, SessionsCreateSessionSummaryFeedbackResponses, SessionsCreateSimulationSessionData, SessionsCreateSimulationSessionErrors, SessionsCreateSimulationSessionResponses, SessionsDeleteSimulationSessionData, SessionsDeleteSimulationSessionErrors, SessionsDeleteSimulationSessionResponses, SessionsGetSessionMessagesData, SessionsGetSessionMessagesErrors, SessionsGetSessionMessagesResponses, SessionsGetSimulationSessionData, SessionsGetSimulationSessionErrors, SessionsGetSimulationSessionResponses, SessionsListSimulationSessionsData, SessionsListSimulationSessionsResponses, SessionsStreamSessionTurnData, SessionsStreamSessionTurnErrors, SessionsStreamSessionTurnResponses, SystemHealthCheckData, SystemHealthCheckResponses, TtsGetTtsAudioData, TtsGetTtsAudioErrors, TtsGetTtsAudioResponses, UserContentCopyAgentPersonalityToLocalData, UserContentCopyAgentPersonalityToLocalErrors, UserContentCopyAgentPersonalityToLocalResponses, UserContentCopyAgentToLocalData, UserContentCopyAgentToLocalErrors, UserContentCopyAgentToLocalResponses, UserContentCopyFeedbackToLocalData, UserContentCopyFeedbackToLocalErrors, UserContentCopyFeedbackToLocalResponses, UserContentCopyScenarioToLocalData, UserContentCopyScenarioToLocalErrors, UserContentCopyScenarioToLocalResponses, UserContentCreateAgentData, UserContentCreateAgentErrors, UserContentCreateAgentPersonalityData, UserContentCreateAgentPersonalityErrors, UserContentCreateAgentPersonalityResponses, UserContentCreateAgentResponses, UserContentCreateFeedbackData, UserContentCreateFeedbackErrors, UserContentCreateFeedbackResponses, UserContentCreateScenarioData, UserContentCreateScenarioErrors, UserContentCreateScenarioResponses, UserContentDeleteAgentData, UserContentDeleteAgentErrors, UserContentDeleteAgentPersonalityData, UserContentDeleteAgentPersonalityErrors, UserContentDeleteAgentPersonalityResponses, UserContentDeleteAgentResponses, UserContentDeleteFeedbackData, UserContentDeleteFeedbackErrors, UserContentDeleteFeedbackResponses, UserContentDeleteScenarioData, UserContentDeleteScenarioErrors, UserContentDeleteScenarioResponses, UserContentGetAgentVoicesData, UserContentGetAgentVoicesResponses, UserContentListMyAgentPersonalitiesData, UserContentListMyAgentPersonalitiesResponses, UserContentListMyAgentsData, UserContentListMyAgentsResponses, UserContentListMyFeedbackData, UserContentListMyFeedbackResponses, UserContentListMyScenariosData, UserContentListMyScenariosResponses, UserContentUpdateAgentData, UserContentUpdateAgentErrors, UserContentUpdateAgentPersonalityData, UserContentUpdateAgentPersonalityErrors, UserContentUpdateAgentPersonalityResponses, UserContentUpdateAgentResponses, UserContentUpdateFeedbackData, UserContentUpdateFeedbackErrors, UserContentUpdateFeedbackResponses, UserContentUpdateScenarioData, UserContentUpdateScenarioErrors, UserContentUpdateScenarioResponses, V1HealthCheckData, V1HealthCheckResponses } from './types.gen';
+import type { AdminApproveUserData, AdminApproveUserErrors, AdminApproveUserResponses, AdminCreateAgentData, AdminCreateAgentErrors, AdminCreateAgentPersonalityData, AdminCreateAgentPersonalityErrors, AdminCreateAgentPersonalityResponses, AdminCreateAgentResponses, AdminCreateFeedbackData, AdminCreateFeedbackErrors, AdminCreateFeedbackResponses, AdminCreateScenarioData, AdminCreateScenarioErrors, AdminCreateScenarioResponses, AdminCreateUserData, AdminCreateUserErrors, AdminCreateUserResponses, AdminDeleteAgentData, AdminDeleteAgentErrors, AdminDeleteAgentPersonalityData, AdminDeleteAgentPersonalityErrors, AdminDeleteAgentPersonalityResponses, AdminDeleteAgentResponses, AdminDeleteFeedbackData, AdminDeleteFeedbackErrors, AdminDeleteFeedbackResponses, AdminDeleteScenarioData, AdminDeleteScenarioErrors, AdminDeleteScenarioResponses, AdminDeleteUserData, AdminDeleteUserErrors, AdminDeleteUserResponses, AdminGetAgentData, AdminGetAgentErrors, AdminGetAgentPersonalityData, AdminGetAgentPersonalityErrors, AdminGetAgentPersonalityResponses, AdminGetAgentResponses, AdminGetFeedbackData, AdminGetFeedbackErrors, AdminGetFeedbackResponses, AdminGetScenarioData, AdminGetScenarioErrors, AdminGetScenarioResponses, AdminGetUserData, AdminGetUserErrors, AdminGetUserResponses, AdminListAgentPersonalitiesData, AdminListAgentPersonalitiesResponses, AdminListAgentsData, AdminListAgentsResponses, AdminListFeedbackData, AdminListFeedbackResponses, AdminListPendingUsersData, AdminListPendingUsersResponses, AdminListScenariosData, AdminListScenariosResponses, AdminListUsersData, AdminListUsersResponses, AdminRejectUserData, AdminRejectUserErrors, AdminRejectUserResponses, AdminUpdateAgentData, AdminUpdateAgentErrors, AdminUpdateAgentPersonalityData, AdminUpdateAgentPersonalityErrors, AdminUpdateAgentPersonalityResponses, AdminUpdateAgentResponses, AdminUpdateFeedbackData, AdminUpdateFeedbackErrors, AdminUpdateFeedbackResponses, AdminUpdateScenarioData, AdminUpdateScenarioErrors, AdminUpdateScenarioResponses, AdminUpdateUserData, AdminUpdateUserErrors, AdminUpdateUserResponses, AuthCreateSessionData, AuthCreateSessionResponses, AuthDeleteSessionData, AuthDeleteSessionErrors, AuthDeleteSessionResponses, AuthGetUserSessionsData, AuthGetUserSessionsResponses, AuthLoginData, AuthLoginErrors, AuthLoginResponses, AuthRegisterData, AuthRegisterErrors, AuthRegisterResponses, AuthUpdateSessionNameData, AuthUpdateSessionNameErrors, AuthUpdateSessionNameResponses, AvatarsGetAvatarsData, AvatarsGetAvatarsResponses, DefaultRootData, DefaultRootResponses, GeminiLiveGetSummaryFeedbackData, GeminiLiveGetSummaryFeedbackErrors, GeminiLiveGetSummaryFeedbackResponses, LlmConfigGetAgentLlmConfigsData, LlmConfigGetAgentLlmConfigsResponses, LlmConfigUpdateAgentLlmConfigData, LlmConfigUpdateAgentLlmConfigErrors, LlmConfigUpdateAgentLlmConfigResponses, LlmModelsGetLlmModelsData, LlmModelsGetLlmModelsResponses, ScenarioGetAllScenariosData, ScenarioGetAllScenariosResponses, ScenarioGetScenarioAgentsData, ScenarioGetScenarioAgentsErrors, ScenarioGetScenarioAgentsResponses, ScenarioGetScenarioByIdData, ScenarioGetScenarioByIdErrors, ScenarioGetScenarioByIdResponses, SessionsCreateSessionSummaryFeedbackData, SessionsCreateSessionSummaryFeedbackErrors, SessionsCreateSessionSummaryFeedbackResponses, SessionsCreateSimulationSessionData, SessionsCreateSimulationSessionErrors, SessionsCreateSimulationSessionResponses, SessionsDeleteSimulationSessionData, SessionsDeleteSimulationSessionErrors, SessionsDeleteSimulationSessionResponses, SessionsGetSessionMessagesData, SessionsGetSessionMessagesErrors, SessionsGetSessionMessagesResponses, SessionsGetSimulationSessionData, SessionsGetSimulationSessionErrors, SessionsGetSimulationSessionResponses, SessionsListSimulationSessionsData, SessionsListSimulationSessionsResponses, SessionsStreamSessionTurnData, SessionsStreamSessionTurnErrors, SessionsStreamSessionTurnResponses, SystemHealthCheckData, SystemHealthCheckResponses, UserContentCopyAgentPersonalityToLocalData, UserContentCopyAgentPersonalityToLocalErrors, UserContentCopyAgentPersonalityToLocalResponses, UserContentCopyAgentToLocalData, UserContentCopyAgentToLocalErrors, UserContentCopyAgentToLocalResponses, UserContentCopyFeedbackToLocalData, UserContentCopyFeedbackToLocalErrors, UserContentCopyFeedbackToLocalResponses, UserContentCopyScenarioToLocalData, UserContentCopyScenarioToLocalErrors, UserContentCopyScenarioToLocalResponses, UserContentCreateAgentData, UserContentCreateAgentErrors, UserContentCreateAgentPersonalityData, UserContentCreateAgentPersonalityErrors, UserContentCreateAgentPersonalityResponses, UserContentCreateAgentResponses, UserContentCreateFeedbackData, UserContentCreateFeedbackErrors, UserContentCreateFeedbackResponses, UserContentCreateScenarioData, UserContentCreateScenarioErrors, UserContentCreateScenarioResponses, UserContentDeleteAgentData, UserContentDeleteAgentErrors, UserContentDeleteAgentPersonalityData, UserContentDeleteAgentPersonalityErrors, UserContentDeleteAgentPersonalityResponses, UserContentDeleteAgentResponses, UserContentDeleteFeedbackData, UserContentDeleteFeedbackErrors, UserContentDeleteFeedbackResponses, UserContentDeleteScenarioData, UserContentDeleteScenarioErrors, UserContentDeleteScenarioResponses, UserContentGetAgentVoicesData, UserContentGetAgentVoicesResponses, UserContentListMyAgentPersonalitiesData, UserContentListMyAgentPersonalitiesResponses, UserContentListMyAgentsData, UserContentListMyAgentsResponses, UserContentListMyFeedbackData, UserContentListMyFeedbackResponses, UserContentListMyScenariosData, UserContentListMyScenariosResponses, UserContentUpdateAgentData, UserContentUpdateAgentErrors, UserContentUpdateAgentPersonalityData, UserContentUpdateAgentPersonalityErrors, UserContentUpdateAgentPersonalityResponses, UserContentUpdateAgentResponses, UserContentUpdateFeedbackData, UserContentUpdateFeedbackErrors, UserContentUpdateFeedbackResponses, UserContentUpdateScenarioData, UserContentUpdateScenarioErrors, UserContentUpdateScenarioResponses, V1HealthCheckData, V1HealthCheckResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -513,128 +513,6 @@ export const authGetUserSessions = <ThrowOnError extends boolean = false>(option
 export const avatarsGetAvatars = <ThrowOnError extends boolean = false>(options?: Options<AvatarsGetAvatarsData, ThrowOnError>): RequestResult<AvatarsGetAvatarsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<AvatarsGetAvatarsResponses, unknown, ThrowOnError>({ url: '/api/v1/avatars', ...options });
 
 /**
- * Chat
- *
- * Process a chat request using LangGraph.
- *
- * Args:
- * request: The FastAPI request object for rate limiting.
- * chat_request: The chat request containing messages.
- * background_tasks: The background tasks to run.
- * session: The current session from the auth token.
- * uow: The request-scoped Unit of Work.
- * text_to_speech_service: The text-to-speech service instance.
- *
- * Returns:
- * ChatResponse: The processed chat response.
- *
- * Raises:
- * HTTPException: If there's an error processing the request.
- */
-export const chatbotChat = <ThrowOnError extends boolean = false>(options: Options<ChatbotChatData, ThrowOnError>): RequestResult<ChatbotChatResponses, ChatbotChatErrors, ThrowOnError> => (options.client ?? client).post<ChatbotChatResponses, ChatbotChatErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/v1/chatbot/chat',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-/**
- * Chat Stream
- *
- * Process a chat request using LangGraph with streaming response.
- *
- * Args:
- * request: The FastAPI request object for rate limiting.
- * chat_request: The chat request containing messages.
- * session: The current session from the auth token.
- * uow: The request-scoped Unit of Work.
- * text_to_speech_service: The text-to-speech service instance.
- *
- * Returns:
- * StreamingResponse: A streaming response of the chat completion.
- *
- * Raises:
- * HTTPException: If there's an error processing the request.
- */
-export const chatbotChatStream = <ThrowOnError extends boolean = false>(options: Options<ChatbotChatStreamData, ThrowOnError>): RequestResult<ChatbotChatStreamResponses, ChatbotChatStreamErrors, ThrowOnError> => (options.client ?? client).post<ChatbotChatStreamResponses, ChatbotChatStreamErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/v1/chatbot/chat/stream',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-/**
- * Get Feedback
- *
- * Get async inline feedback by ID.
- *
- * This endpoint is used for polling feedback that is generated asynchronously
- * after the chat response is returned.
- *
- * Args:
- * request: The FastAPI request object for rate limiting.
- * feedback_id: The unique ID of the feedback request.
- * session: The current session from the auth token.
- *
- * Returns:
- * dict: The feedback status and content if ready.
- * - status: "pending" | "ready" | "failed"
- * - feedback: List of feedback strings (empty if not ready)
- */
-export const chatbotGetFeedback = <ThrowOnError extends boolean = false>(options: Options<ChatbotGetFeedbackData, ThrowOnError>): RequestResult<ChatbotGetFeedbackResponses, ChatbotGetFeedbackErrors, ThrowOnError> => (options.client ?? client).get<ChatbotGetFeedbackResponses, ChatbotGetFeedbackErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/v1/chatbot/feedback/{feedback_id}',
-    ...options
-});
-
-/**
- * Clear Chat History
- *
- * Clear all messages for a session.
- *
- * Args:
- * request: The FastAPI request object for rate limiting.
- * session: The current session from the auth token.
- *
- * Returns:
- * dict: A message indicating the chat history was cleared.
- */
-export const chatbotClearChatHistory = <ThrowOnError extends boolean = false>(options?: Options<ChatbotClearChatHistoryData, ThrowOnError>): RequestResult<ChatbotClearChatHistoryResponses, unknown, ThrowOnError> => (options?.client ?? client).delete<ChatbotClearChatHistoryResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/v1/chatbot/messages',
-    ...options
-});
-
-/**
- * Get Session Messages
- *
- * Get all messages for a session.
- *
- * Args:
- * request: The FastAPI request object for rate limiting.
- * session: The current session from the auth token.
- * uow: The request-scoped Unit of Work.
- * text_to_speech_service: The text-to-speech service instance.
- *
- * Returns:
- * ChatResponse: All messages in the session.
- *
- * Raises:
- * HTTPException: If there's an error retrieving the messages.
- */
-export const chatbotGetSessionMessages = <ThrowOnError extends boolean = false>(options?: Options<ChatbotGetSessionMessagesData, ThrowOnError>): RequestResult<ChatbotGetSessionMessagesResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ChatbotGetSessionMessagesResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/v1/chatbot/messages',
-    ...options
-});
-
-/**
  * Get Summary Feedback
  *
  * Generate summary feedback for a Gemini Live conversation transcript.
@@ -745,21 +623,6 @@ export const scenarioGetScenarioById = <ThrowOnError extends boolean = false>(op
 });
 
 /**
- * Set Current Scenario By Id
- *
- * Persist the caller's selected scenario on their session (no global RAM state).
- */
-export const scenarioSetCurrentScenarioById = <ThrowOnError extends boolean = false>(options: Options<ScenarioSetCurrentScenarioByIdData, ThrowOnError>): RequestResult<ScenarioSetCurrentScenarioByIdResponses, ScenarioSetCurrentScenarioByIdErrors, ThrowOnError> => (options.client ?? client).post<ScenarioSetCurrentScenarioByIdResponses, ScenarioSetCurrentScenarioByIdErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/v1/scenario/set-current-by-id',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-/**
  * Get Scenario Agents
  *
  * Get all agents for a specific scenario.
@@ -865,23 +728,6 @@ export const sessionsStreamSessionTurn = <ThrowOnError extends boolean = false>(
         'Content-Type': 'application/json',
         ...options.headers
     }
-});
-
-/**
- * Get Tts Audio
- *
- * Fetch generated TTS audio for the given audio_id.
- *
- * Returns:
- * - 202 + {status: "pending"} while audio is still generating
- * - 200 + {status: "ready", audio_base64: "..."} when available
- * - 404 if not found / not owned by session
- * - 500 + {status: "failed"} if generation failed (still not exposing internal error)
- */
-export const ttsGetTtsAudio = <ThrowOnError extends boolean = false>(options: Options<TtsGetTtsAudioData, ThrowOnError>): RequestResult<TtsGetTtsAudioResponses, TtsGetTtsAudioErrors, ThrowOnError> => (options.client ?? client).get<TtsGetTtsAudioResponses, TtsGetTtsAudioErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/v1/tts/{audio_id}',
-    ...options
 });
 
 /**

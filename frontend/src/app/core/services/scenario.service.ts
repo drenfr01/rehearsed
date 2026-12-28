@@ -49,9 +49,7 @@ export class ScenarioService {
 
   setCurrentScenario(scenarioId: number): Observable<Scenario> {
     return this.httpClient
-      .post<Scenario>(`${environment.baseUrl}/api/v1/scenario/set-current-by-id`, {
-        scenario_id: scenarioId,
-      })
+      .get<Scenario>(`${environment.baseUrl}/api/v1/scenario/get-by-id/${scenarioId}`)
       .pipe(
         tap((scenario: Scenario) => {
           this.currentScenario.set(scenario);

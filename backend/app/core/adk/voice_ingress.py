@@ -9,7 +9,7 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
 
-from app.core.adk.models import build_thinking_config, build_vertex_client
+from app.core.adk.models import build_thinking_config
 from app.core.adk.types import HistorySummary, StudentProfile
 from app.core.config import settings
 from app.core.logging import logger
@@ -135,28 +135,3 @@ async def transcribe_and_route_audio(
         target_student_id=parsed.target_student_id,
         stt_ms=elapsed_ms,
     )
-
-
-async def transcribe_audio_only(
-    audio_bytes: bytes,
-    *,
-    mime_type: str = "audio/webm",
-    client: genai.Client | None = None,
-) -> str:
-    """Transcribe an audio clip verbatim using Gemini (legacy ``/chatbot/chat`` shim)."""
-    active_client = client if client is not None else build_vertex_client()
-    contents = [
-        types.Part.from_bytes(data=audio_bytes, mime_type=mime_type or "audio/webm"),
-        types.Part(text="Return only the verbatim transcript of this teacher audio clip."),
-    ]
-    config = types.GenerateContentConfig(
-        max_output_tokens=settings.MAX_OUTPUT_TOKENS_VOICE_INGRESS,
-        temperature=0.0,
-        thinking_config=build_thinking_config(ThinkingLevel.MINIMAL, include_thoughts=False),
-    )
-    response = await active_client.aio.models.generate_content(
-        model=settings.LLM_MODEL,
-        contents=contents,
-        config=config,
-    )
-    return (getattr(response, "text", None) or "").strip()

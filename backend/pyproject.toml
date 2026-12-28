@@ -16,12 +16,7 @@ dependencies = [
     "google-cloud-texttospeech>=2.33.0",
     "google-genai>=1.56.0",
     "greenlet>=3.1.0",
-    "langchain>=0.3.25",
-    "langchain-core>=0.3.58",
-    "langchain-google-genai>=4.1.2",
     "langfuse>=3.10.0",
-    "langgraph>=0.4.1",
-    "langgraph-checkpoint-postgres>=2.0.19",
     "openinference-instrumentation-google-adk>=0.1.0",
     "prometheus-client>=0.19.0",
     "psycopg2-binary>=2.9.10",
@@ -101,51 +96,25 @@ convention = "google"
 # Grandfathered existing files with pre-existing type diagnostics.
 # Remove entries as each file is cleaned up.
 exclude = [
-    "app/api/v1/chatbot.py",
-    "app/core/langgraph/graph.py",
-    "app/core/langgraph/graph_entry.py",
-    "app/core/llm.py",
     "app/core/logging.py",
     "app/schemas/scenario.py",
     "app/seed_data/agent_personality_seed_data.py",
     "app/seed_data/agent_seed_data.py",
     "app/seed_data/feedback_seed_data.py",
     "app/seed_data/scenario_seed_data.py",
-    "app/services/feedback_cache.py",
     "app/services/gemini_live.py",
-    "app/services/summary_feedback.py",
-    "app/utils/graph.py",
 ]
 
 [tool.complexipy]
 max-complexity-allowed = 15
 # Grandfathered legacy files exceeding cognitive complexity 15; remove as refactored.
 exclude = [
-    "app/api/v1/chatbot.py",
     "app/api/v1/gemini_live.py",
-    "app/core/langgraph/graph_entry.py",
     "app/services/gemini_live.py",
 ]
 
 [tool.importlinter]
 root_package = "app"
-
-[[tool.importlinter.contracts]]
-name = "Forbid router imports of chatbot"
-type = "forbidden"
-source_modules = [
-    "app.api.v1.admin",
-    "app.api.v1.auth",
-    "app.api.v1.avatars",
-    "app.api.v1.gemini_live",
-    "app.api.v1.llm_config",
-    "app.api.v1.llm_models",
-    "app.api.v1.scenario",
-    "app.api.v1.sessions",
-    "app.api.v1.tts",
-    "app.api.v1.user_content",
-]
-forbidden_modules = ["app.api.v1.chatbot"]
 
 [[tool.importlinter.contracts]]
 name = "Forbid lower layers importing API routers"

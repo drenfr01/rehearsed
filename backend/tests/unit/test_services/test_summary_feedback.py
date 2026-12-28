@@ -1,153 +1,138 @@
-"""Unit tests for summary feedback service."""
+"""Unit tests for the google.genai-backed summary feedback service."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from google import genai
+from google.genai import types
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.agent_llm_config import AgentLlmConfig, AgentType, ThinkingLevel
+from app.models.feedback import Feedback, FeedbackType
+from app.models.llm_model import LlmModel
+from app.models.scenario import Scenario
 from app.schemas.graph import SummaryFeedbackResponse
-from app.services.summary_feedback import generate_summary_feedback
+from app.services.summary_feedback import (
+    NO_SUMMARY_CONFIG_MESSAGE,
+    SUMMARY_GENERATION_FAILED_MESSAGE,
+    generate_summary_feedback,
+)
+
+_SAMPLE_SUMMARY = json.dumps(
+    {
+        "lesson_summary": "Students discussed fractions.",
+        "key_moments": "Asked students to compare halves.",
+        "overall_feedback": "Clear questioning.",
+        "your_strengths": "Encouraged justification.",
+        "areas_for_growth": "Allow more wait time.",
+        "next_steps": "Try partner talk.",
+        "celebration": "Great engagement!",
+    }
+)
 
 
-def _mock_uow(feedback_config, model_name=None):
-    """Build a fake UnitOfWork object exposing async feedback and config repos."""
-    uow = MagicMock()
-    uow.feedback.get_feedback_by_type = AsyncMock(return_value=feedback_config)
-    uow.agent_llm_config.get_model_name_for_agent = AsyncMock(return_value=model_name)
-    return uow
+def _mock_client(*, text: str | None = None, raise_error: Exception | None = None) -> MagicMock:
+    client = MagicMock(spec=genai.Client)
+    client.aio = MagicMock()
+    client.aio.models = MagicMock()
+    if raise_error is not None:
+        client.aio.models.generate_content = AsyncMock(side_effect=raise_error)
+    else:
+        client.aio.models.generate_content = AsyncMock(return_value=SimpleNamespace(text=text))
+    return client
 
 
-def _patch_uow_ctx(uow):
-    """Patch database_service.unit_of_work() to yield ``uow``."""
-    cm = AsyncMock()
-    cm.__aenter__.return_value = uow
-    cm.__aexit__.return_value = None
-    return patch("app.services.summary_feedback.database_service.unit_of_work", return_value=cm)
+async def _seed_scenario_with_summary(db_session: AsyncSession) -> Scenario:
+    model = LlmModel(name="gemini-helium", is_active=True)
+    db_session.add(model)
+    await db_session.flush()
+    db_session.add(
+        AgentLlmConfig(
+            agent_type=AgentType.SUMMARY_FEEDBACK,
+            llm_model_id=model.id,
+            thinking_level=ThinkingLevel.MEDIUM,
+        )
+    )
+    scenario = Scenario(
+        name="Summary Service Scenario",
+        description="Desc",
+        overview="Overview",
+        system_instructions="Sys",
+        initial_prompt="Init",
+        teaching_objectives="Obj",
+    )
+    db_session.add(scenario)
+    await db_session.flush()
+    db_session.add(
+        Feedback(
+            feedback_type=FeedbackType.SUMMARY,
+            scenario_id=scenario.id,
+            objective="Evaluate",
+            instructions="Summarize moves",
+            constraints="Constructive",
+            context="Math",
+        )
+    )
+    await db_session.commit()
+    return scenario
 
 
 @pytest.mark.unit
 class TestGenerateSummaryFeedback:
-    """Test generate_summary_feedback function."""
+    """Verify google.genai summary feedback generation and fallbacks."""
 
-    @pytest.fixture
-    def mock_feedback_config(self):
-        fb = MagicMock()
-        fb.objective = "Evaluate the teacher"
-        fb.instructions = "Give constructive feedback"
-        fb.constraints = "Be concise"
-        fb.context = "Middle school classroom"
-        fb.output_format = "JSON"
-        return fb
+    async def test_success_uses_db_model_and_thinking_level(self, db_session: AsyncSession):
+        scenario = await _seed_scenario_with_summary(db_session)
+        client = _mock_client(text=_SAMPLE_SUMMARY)
 
-    @pytest.fixture
-    def sample_conversation(self):
-        return [
-            {"role": "user", "text": "Hello class, today we'll discuss fractions."},
-            {"role": "agent", "text": "That sounds interesting, teacher!"},
-            {"role": "user", "text": "Can you tell me what 1/2 + 1/4 is?"},
-            {"role": "agent", "text": "I think it's 3/4."},
-        ]
-
-    @pytest.fixture
-    def mock_summary_response(self):
-        return SummaryFeedbackResponse(
-            lesson_summary="The teacher discussed fractions with the student.",
-            key_moments="Excellent questioning technique, good scaffolding",
-            overall_feedback="The teacher performed well overall.",
-            your_strengths="Clear explanations and patience",
-            areas_for_growth="Could provide more examples",
-            next_steps="Try more open-ended questions",
-            celebration="Great job keeping the student engaged!",
+        result = await generate_summary_feedback(
+            scenario.id,
+            [
+                {"role": "user", "text": "Why does 1/2 equal 2/4?"},
+                {"role": "agent", "text": "Same amount of the whole."},
+            ],
+            client=client,
         )
 
-    async def test_generate_summary_feedback_success(
-        self, mock_feedback_config, sample_conversation, mock_summary_response
-    ):
-        uow = _mock_uow(mock_feedback_config)
-        with patch("app.services.summary_feedback.create_chat_llm") as mock_factory:
-            mock_chain = AsyncMock()
-            mock_chain.ainvoke = AsyncMock(return_value={"parsed": mock_summary_response, "raw": ""})
-            mock_llm_instance = MagicMock()
-            mock_llm_instance.with_structured_output.return_value = mock_chain
-            mock_factory.return_value = mock_llm_instance
+        assert isinstance(result, SummaryFeedbackResponse)
+        assert result.lesson_summary == "Students discussed fractions."
+        kwargs = client.aio.models.generate_content.call_args.kwargs
+        assert kwargs["model"] == "gemini-helium"
+        assert kwargs["config"].thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
 
-            result = await generate_summary_feedback(1, sample_conversation, uow=uow)
+    async def test_missing_config_returns_fallback_string(self, db_session: AsyncSession):
+        scenario = Scenario(
+            name="No Config",
+            description="Desc",
+            overview="Overview",
+            system_instructions="Sys",
+            initial_prompt="Init",
+            teaching_objectives="Obj",
+        )
+        db_session.add(scenario)
+        await db_session.commit()
 
-            assert isinstance(result, SummaryFeedbackResponse)
-            assert result.lesson_summary == mock_summary_response.lesson_summary
-            uow.feedback.get_feedback_by_type.assert_called_once_with("summary", 1)
+        result = await generate_summary_feedback(scenario.id, [], client=_mock_client(text=_SAMPLE_SUMMARY))
+        assert result == NO_SUMMARY_CONFIG_MESSAGE
 
-    async def test_generate_summary_feedback_no_feedback_config(self, sample_conversation):
-        uow = _mock_uow(None)
-        with _patch_uow_ctx(uow):
-            result = await generate_summary_feedback(999, sample_conversation)
-            assert isinstance(result, str)
-            assert "No summary feedback configured" in result
+    async def test_api_error_and_invalid_json_return_failure_string(self, db_session: AsyncSession):
+        scenario = await _seed_scenario_with_summary(db_session)
 
-    async def test_generate_summary_feedback_llm_parse_failure(self, mock_feedback_config, sample_conversation):
-        uow = _mock_uow(mock_feedback_config)
-        with patch("app.services.summary_feedback.create_chat_llm") as mock_factory:
-            mock_chain = AsyncMock()
-            mock_chain.ainvoke = AsyncMock(return_value={"parsed": None, "raw": "invalid output"})
-            mock_llm_instance = MagicMock()
-            mock_llm_instance.with_structured_output.return_value = mock_chain
-            mock_factory.return_value = mock_llm_instance
-
-            result = await generate_summary_feedback(1, sample_conversation, uow=uow)
-            assert isinstance(result, str)
-            assert "Could not generate summary feedback" in result
-
-    async def test_generate_summary_feedback_filters_empty_messages(
-        self, mock_feedback_config, mock_summary_response
-    ):
-        conversation_with_empty = [
-            {"role": "user", "text": "Hello"},
-            {"role": "agent", "text": ""},
-            {"role": "user", "text": ""},
-            {"role": "agent", "text": "Hi there"},
-        ]
-        uow = _mock_uow(mock_feedback_config)
-        with patch("app.services.summary_feedback.create_chat_llm") as mock_factory:
-            mock_chain = AsyncMock()
-            mock_chain.ainvoke = AsyncMock(return_value={"parsed": mock_summary_response, "raw": ""})
-            mock_llm_instance = MagicMock()
-            mock_llm_instance.with_structured_output.return_value = mock_chain
-            mock_factory.return_value = mock_llm_instance
-
-            result = await generate_summary_feedback(1, conversation_with_empty, uow=uow)
-            assert isinstance(result, SummaryFeedbackResponse)
-            assert len(mock_chain.ainvoke.call_args[0][0]) == 3
-
-    async def test_generate_summary_feedback_uses_correct_llm_params(
-        self, mock_feedback_config, sample_conversation, mock_summary_response
-    ):
-        uow = _mock_uow(mock_feedback_config, model_name="gemini-4-carbon")
-        with patch("app.services.summary_feedback.create_chat_llm") as mock_factory:
-            mock_chain = AsyncMock()
-            mock_chain.ainvoke = AsyncMock(return_value={"parsed": mock_summary_response, "raw": ""})
-            mock_llm_instance = MagicMock()
-            mock_llm_instance.with_structured_output.return_value = mock_chain
-            mock_factory.return_value = mock_llm_instance
-
-            await generate_summary_feedback(1, sample_conversation, uow=uow)
-
-            mock_factory.assert_called_once_with("gemini-4-carbon")
-            uow.agent_llm_config.get_model_name_for_agent.assert_called_once_with("summary_feedback")
-
-    async def test_generate_summary_feedback_falls_back_on_db_error(
-        self, mock_feedback_config, sample_conversation, mock_summary_response
-    ):
-        uow = _mock_uow(mock_feedback_config)
-        uow.agent_llm_config.get_model_name_for_agent = AsyncMock(side_effect=RuntimeError("DB error"))
-        with (
-            patch("app.services.summary_feedback.create_chat_llm") as mock_factory,
-            patch("app.services.summary_feedback.settings") as mock_settings,
-        ):
-            mock_settings.LLM_MODEL = "gemini-4-hydrogen"
-            mock_chain = AsyncMock()
-            mock_chain.ainvoke = AsyncMock(return_value={"parsed": mock_summary_response, "raw": ""})
-            mock_llm_instance = MagicMock()
-            mock_llm_instance.with_structured_output.return_value = mock_chain
-            mock_factory.return_value = mock_llm_instance
-
-            await generate_summary_feedback(1, sample_conversation, uow=uow)
-            mock_factory.assert_called_once_with("gemini-4-hydrogen")
+        assert (
+            await generate_summary_feedback(
+                scenario.id,
+                [{"role": "user", "text": "Hi"}],
+                client=_mock_client(raise_error=RuntimeError("boom")),
+            )
+            == SUMMARY_GENERATION_FAILED_MESSAGE
+        )
+        assert (
+            await generate_summary_feedback(
+                scenario.id,
+                [{"role": "user", "text": "Hi"}],
+                client=_mock_client(text="{bad-json"),
+            )
+            == SUMMARY_GENERATION_FAILED_MESSAGE
+        )

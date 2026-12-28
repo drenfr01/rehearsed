@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.engine import URL, Engine
@@ -23,9 +22,6 @@ from sqlmodel import create_engine
 from app.core.config import Environment, settings
 from app.core.logging import logger
 from app.services.database.uow import UnitOfWork
-
-if TYPE_CHECKING:
-    from app.models.scenario import Scenario
 
 
 def _convert_url_to_async(raw_url: str) -> str:
@@ -71,13 +67,11 @@ class DatabaseService:
     """Manages lazy sync/async SQLAlchemy engines and request-scoped Units of Work."""
 
     def __init__(self) -> None:
-        """Initialize empty engine slots and transitional scenario state."""
+        """Initialize empty engine slots."""
         self._engine: Engine | None = None
         self._async_engine: AsyncEngine | None = None
         self._async_session_factory: async_sessionmaker[AsyncSession] | None = None
         self._test_connection: AsyncConnection | None = None
-        # Transitional until PR 4b replaces global current_scenario with per-run state.
-        self.current_scenario: Scenario | None = None
         logger.info("database_service_initialized")
 
     def get_connection_url(self) -> str:
@@ -219,7 +213,7 @@ class DatabaseService:
     async def unit_of_work(self) -> AsyncGenerator[UnitOfWork]:
         """Yield a transactional UnitOfWork that commits on exit or rolls back on error."""
         async with self.session() as db_session:
-            uow = UnitOfWork(db_session, db_service=self)
+            uow = UnitOfWork(db_session)
             try:
                 yield uow
                 await db_session.commit()

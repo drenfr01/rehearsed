@@ -11,7 +11,12 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
 import { LlmConfigService } from '../../core/services/llm-config.service';
-import { AgentLlmConfig, AgentType, LlmModel } from '../../core/models/llm-config.model';
+import {
+  AgentLlmConfig,
+  AgentType,
+  LlmModel,
+  ThinkingLevel,
+} from '../../core/models/llm-config.model';
 import { forkJoin } from 'rxjs';
 
 interface AgentConfigRow {
@@ -20,6 +25,7 @@ interface AgentConfigRow {
   description: string;
   icon: string;
   selectedModelId: number | null;
+  selectedThinkingLevel: ThinkingLevel;
 }
 
 const AGENT_LABELS: Record<AgentType, { label: string; description: string; icon: string }> = {
@@ -32,6 +38,11 @@ const AGENT_LABELS: Record<AgentType, { label: string; description: string; icon
     label: 'Student Choice Agent',
     description: 'Selects which student responds to the teacher',
     icon: 'how_to_reg',
+  },
+  voice_ingress: {
+    label: 'Voice Ingress',
+    description: 'Transcribes and routes recorded teacher voice turns',
+    icon: 'mic',
   },
   inline_feedback: {
     label: 'Inline Feedback',
@@ -97,11 +108,17 @@ export class AdminAppConfig implements OnInit {
     this.destroyRef.onDestroy(() => subscription.unsubscribe());
   }
 
+  getAllowedThinkingLevels(modelId: number | null): ThinkingLevel[] {
+    if (modelId === null) return ['low'];
+    return this.llmModels().find((m) => m.id === modelId)?.allowed_thinking_levels ?? ['low'];
+  }
+
   private buildRows(configs: AgentLlmConfig[]) {
     const configMap = new Map(configs.map((c) => [c.agent_type, c]));
     const agentTypes: AgentType[] = [
       'student_agent',
       'student_choice_agent',
+      'voice_ingress',
       'inline_feedback',
       'summary_feedback',
     ];
@@ -112,20 +129,28 @@ export class AdminAppConfig implements OnInit {
         description: AGENT_LABELS[t].description,
         icon: AGENT_LABELS[t].icon,
         selectedModelId: configMap.get(t)?.llm_model_id ?? null,
+        selectedThinkingLevel: configMap.get(t)?.thinking_level ?? 'low',
       })),
     );
   }
 
-  onModelChange(row: AgentConfigRow, newModelId: number) {
+  private persistConfig(row: AgentConfigRow, modelId: number, thinkingLevel: ThinkingLevel) {
     this.savingAgentType.set(row.agent_type);
     const subscription = this.llmConfigService
-      .updateAgentLlmConfig({ agent_type: row.agent_type, llm_model_id: newModelId })
+      .updateAgentLlmConfig({
+        agent_type: row.agent_type,
+        llm_model_id: modelId,
+        thinking_level: thinkingLevel,
+      })
       .subscribe({
         next: (updated) => {
           row.selectedModelId = updated.llm_model_id;
-          this.snackBar.open(`${row.label} model updated to ${updated.llm_model_name}`, 'Close', {
-            duration: 3000,
-          });
+          row.selectedThinkingLevel = updated.thinking_level;
+          this.snackBar.open(
+            `${row.label} updated to ${updated.llm_model_name} (${updated.thinking_level})`,
+            'Close',
+            { duration: 3000 },
+          );
           this.savingAgentType.set(null);
         },
         error: (error) => {
@@ -136,5 +161,18 @@ export class AdminAppConfig implements OnInit {
         },
       });
     this.destroyRef.onDestroy(() => subscription.unsubscribe());
+  }
+
+  onModelChange(row: AgentConfigRow, newModelId: number) {
+    const allowed = this.getAllowedThinkingLevels(newModelId);
+    const nextLevel = allowed.includes(row.selectedThinkingLevel)
+      ? row.selectedThinkingLevel
+      : allowed[0];
+    this.persistConfig(row, newModelId, nextLevel);
+  }
+
+  onThinkingLevelChange(row: AgentConfigRow, newLevel: ThinkingLevel) {
+    if (row.selectedModelId === null) return;
+    this.persistConfig(row, row.selectedModelId, newLevel);
   }
 }

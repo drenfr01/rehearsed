@@ -103,10 +103,10 @@ async def chat(
                 )
                 raise HTTPException(status_code=400, detail="Invalid audio data encoding")
 
-        current_scenario = uow.scenarios.get_current_scenario()
-        if current_scenario is None:
+        scenario_id = chat_request.scenario_id or session.scenario_id
+        if scenario_id is None:
             raise HTTPException(status_code=400, detail="No scenario is currently set. Please set a scenario first.")
-        assert_scenario_access(current_scenario, session.user_id)
+        current_scenario = assert_scenario_access(await uow.scenarios.get_scenario(scenario_id), session.user_id)
 
         if chat_request.is_resumption:
             result: ChatResponse = await agent.get_resumption_response(
@@ -211,20 +211,13 @@ async def chat_stream(
             message_count=len(chat_request.messages),
         )
 
-        current_scenario = uow.scenarios.get_current_scenario()
-        if current_scenario is None:
+        scenario_id = chat_request.scenario_id or session.scenario_id
+        if scenario_id is None:
             raise HTTPException(status_code=400, detail="No scenario is currently set. Please set a scenario first.")
-        assert_scenario_access(current_scenario, session.user_id)
+        current_scenario = assert_scenario_access(await uow.scenarios.get_scenario(scenario_id), session.user_id)
 
         async def event_generator():
-            """Generate streaming events.
-
-            Yields:
-                str: Server-sent events in JSON format.
-
-            Raises:
-                Exception: If there's an error during streaming.
-            """
+            """Generate streaming events."""
             try:
                 full_response = ""
                 with llm_stream_duration_seconds.labels(model=agent.llm.model_name).time():
@@ -232,7 +225,7 @@ async def chat_stream(
                         chat_request.messages,
                         session.id,
                         user_id=session.user_id,
-                        scenario_id=chat_request.scenario_id,
+                        scenario_id=current_scenario.id,
                         tts_service=text_to_speech_service,
                     ):
                         full_response += chunk
@@ -290,11 +283,12 @@ async def get_session_messages(
         HTTPException: If there's an error retrieving the messages.
     """
     try:
-        # Get scenario_id from the current scenario and verify access
-        current_scenario = uow.scenarios.get_current_scenario()
-        if current_scenario is None:
+        # Get scenario_id from the caller's session and verify access
+        if session.scenario_id is None:
             raise ValueError("No scenario is currently set. Please set a scenario before retrieving messages.")
-        assert_scenario_access(current_scenario, session.user_id)
+        current_scenario = assert_scenario_access(
+            await uow.scenarios.get_scenario(session.scenario_id), session.user_id
+        )
         scenario_id = current_scenario.id
         messages = await agent.get_chat_history(
             session.id, scenario_id=scenario_id, tts_service=text_to_speech_service

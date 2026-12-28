@@ -179,23 +179,11 @@ async def get_scenario_by_id(
 async def set_current_scenario_by_id(
     request: Request,
     scenario_request: ScenarioRequest,
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
     user: User = Depends(get_current_user_from_any_token),
     uow: UnitOfWork = Depends(get_uow),
 ) -> Scenario:
-    """Set the current scenario by its ID after verifying access.
-
-    Args:
-        request: The FastAPI request object for rate limiting.
-        scenario_request: The request object containing the scenario ID.
-        user: The authenticated user.
-        uow: The request-scoped Unit of Work.
-
-    Returns:
-        Scenario: The scenario that was set.
-
-    Raises:
-        HTTPException: If the scenario is not found, access is denied, or an error occurs.
-    """
+    """Persist the caller's selected scenario on their session (no global RAM state)."""
     try:
         logger.info(
             "set_current_scenario_by_id_request_received",
@@ -203,9 +191,12 @@ async def set_current_scenario_by_id(
             user_id=user.id,
         )
 
-        scenario = await uow.scenarios.get_scenario(scenario_request.scenario_id)
-        assert_scenario_access(scenario, user.id)
-        return await uow.scenarios.set_scenario(scenario_request.scenario_id)
+        scenario = assert_scenario_access(await uow.scenarios.get_scenario(scenario_request.scenario_id), user.id)
+        if credentials is not None:
+            result = verify_token_any_type(sanitize_string(credentials.credentials))
+            if result is not None and result[1] == "session":  # noqa: S105
+                await uow.sessions.set_session_scenario(sanitize_string(result[0]), scenario.id)
+        return scenario
 
     except HTTPException:
         raise

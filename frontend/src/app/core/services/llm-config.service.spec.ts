@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { LlmConfigService } from './llm-config.service';
-import { AgentLlmConfig } from '../models/llm-config.model';
+import { AgentLlmConfig, LlmModel } from '../models/llm-config.model';
 import { environment } from '../../../environments/environment';
 
 describe('LlmConfigService', () => {
@@ -27,9 +27,17 @@ describe('LlmConfigService', () => {
 
   describe('getLlmModels', () => {
     it('should GET /api/v1/llm-models', () => {
-      const mockModels = [
-        { id: 1, name: 'gemini-4-carbon' },
-        { id: 2, name: 'gemini-4-hydrogen' },
+      const mockModels: LlmModel[] = [
+        {
+          id: 1,
+          name: 'gemini-helium',
+          allowed_thinking_levels: ['minimal', 'low', 'medium', 'high'],
+        },
+        {
+          id: 2,
+          name: 'gemini-4-neon',
+          allowed_thinking_levels: ['low', 'medium', 'high', 'xhigh'],
+        },
       ];
 
       service.getLlmModels().subscribe((models) => {
@@ -45,7 +53,12 @@ describe('LlmConfigService', () => {
   describe('getAgentLlmConfigs', () => {
     it('should GET /api/v1/llm-config', () => {
       const mockConfigs: AgentLlmConfig[] = [
-        { agent_type: 'student_agent', llm_model_id: 1, llm_model_name: 'gemini-4-carbon' },
+        {
+          agent_type: 'student_agent',
+          llm_model_id: 1,
+          llm_model_name: 'gemini-helium',
+          thinking_level: 'low',
+        },
       ];
 
       service.getAgentLlmConfigs().subscribe((configs) => {
@@ -59,12 +72,17 @@ describe('LlmConfigService', () => {
   });
 
   describe('updateAgentLlmConfig', () => {
-    it('should POST /api/v1/llm-config', () => {
-      const update = { agent_type: 'student_agent' as const, llm_model_id: 2 };
+    it('should POST /api/v1/llm-config with thinking_level', () => {
+      const update = {
+        agent_type: 'voice_ingress' as const,
+        llm_model_id: 1,
+        thinking_level: 'minimal' as const,
+      };
       const mockResponse: AgentLlmConfig = {
-        agent_type: 'student_agent',
-        llm_model_id: 2,
-        llm_model_name: 'gemini-4-hydrogen',
+        agent_type: 'voice_ingress',
+        llm_model_id: 1,
+        llm_model_name: 'gemini-helium',
+        thinking_level: 'minimal',
       };
 
       service.updateAgentLlmConfig(update).subscribe((config) => {

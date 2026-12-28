@@ -1,9 +1,6 @@
 """Scenario database repository (async)."""
 
-from __future__ import annotations
-
 import uuid
-from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
 from sqlalchemy import asc, or_
@@ -16,9 +13,6 @@ from app.models.feedback import Feedback
 from app.models.scenario import Scenario
 from app.services.database.params import ScenarioCreateData, ScenarioUpdateData
 
-if TYPE_CHECKING:
-    from app.services.database.base import DatabaseService
-
 
 def _check_owner(owner_id: int | None, resource_owner_id: int | None, action: str) -> None:
     """Raise 403 when an owner-scoped operation targets another user's scenario."""
@@ -29,25 +23,9 @@ def _check_owner(owner_id: int | None, resource_owner_id: int | None, action: st
 class ScenarioRepository:
     """Async repository for Scenario model database operations."""
 
-    def __init__(self, session: AsyncSession, db_service: DatabaseService | None = None) -> None:
+    def __init__(self, session: AsyncSession) -> None:
         """Initialize repository with a request-scoped AsyncSession."""
         self._session = session
-        self._db_service = db_service
-
-    def get_current_scenario(self) -> Scenario | None:
-        """Return the transitional process-local current scenario (retired in PR 4b)."""
-        if self._db_service is None:
-            return None
-        return self._db_service.current_scenario
-
-    async def set_scenario(self, scenario_id: int) -> Scenario:
-        """Load and set the transitional current scenario (retired in PR 4b)."""
-        scenario = await self.get_scenario(scenario_id)
-        if scenario is None:
-            raise HTTPException(status_code=404, detail="Scenario not found")
-        if self._db_service is not None:
-            self._db_service.current_scenario = scenario
-        return scenario
 
     async def get_all_scenarios(self) -> list[Scenario]:
         """Get all scenarios in the system."""
@@ -70,6 +48,10 @@ class ScenarioRepository:
             initial_prompt=data.initial_prompt,
             teaching_objectives=data.teaching_objectives,
             owner_id=data.owner_id,
+            whiteboard_enabled=data.whiteboard_enabled,
+            in_the_moment_feedback_enabled=data.in_the_moment_feedback_enabled,
+            initial_whiteboard_state=data.initial_whiteboard_state,
+            representation_rules=data.representation_rules,
         )
         self._session.add(scenario)
         await self._session.flush()
@@ -101,6 +83,10 @@ class ScenarioRepository:
             "system_instructions",
             "initial_prompt",
             "teaching_objectives",
+            "whiteboard_enabled",
+            "in_the_moment_feedback_enabled",
+            "initial_whiteboard_state",
+            "representation_rules",
         ):
             value = getattr(data, field_name)
             if value is not None:
@@ -205,6 +191,10 @@ class ScenarioRepository:
             system_instructions=original.system_instructions,
             initial_prompt=original.initial_prompt,
             teaching_objectives=original.teaching_objectives or "",
+            whiteboard_enabled=original.whiteboard_enabled,
+            in_the_moment_feedback_enabled=original.in_the_moment_feedback_enabled,
+            initial_whiteboard_state=original.initial_whiteboard_state,
+            representation_rules=original.representation_rules,
             owner_id=user_id,
         )
         self._session.add(new_scenario)

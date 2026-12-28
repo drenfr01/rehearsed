@@ -1,13 +1,9 @@
 """This file contains the session model for the application."""
 
-from typing import (
-    TYPE_CHECKING,
-)
+from typing import TYPE_CHECKING
 
-from sqlmodel import (
-    Field,
-    Relationship,
-)
+from sqlalchemy import Column, ForeignKey, Integer
+from sqlmodel import Field, Relationship
 
 from app.models.base import BaseModel
 
@@ -16,18 +12,17 @@ if TYPE_CHECKING:
 
 
 class Session(BaseModel, table=True):
-    """Session model for storing chat sessions.
+    """Auth session model storing active login sessions.
 
-    Attributes:
-        id: The primary key
-        user_id: Foreign key to the user
-        name: Name of the session (defaults to empty string)
-        created_at: When the session was created
-        messages: Relationship to session messages
-        user: Relationship to the session owner
+    ``scenario_id`` is transitional until PR 6f retires legacy ``/chatbot/*``
+    and ``/scenario/set-current-by-id`` routes in favor of ``simulation_session``.
     """
 
     id: str = Field(primary_key=True)
     user_id: int = Field(foreign_key="user.id")
     name: str = Field(default="")
+    scenario_id: int | None = Field(
+        default=None,
+        sa_column=Column(Integer, ForeignKey("scenario.id", ondelete="SET NULL"), nullable=True),
+    )
     user: "User" = Relationship(back_populates="sessions")

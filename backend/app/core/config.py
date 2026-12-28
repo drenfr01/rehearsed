@@ -5,10 +5,18 @@ for the application. It includes environment detection, .env file loading, and
 configuration value parsing.
 """
 
+import hashlib
+import hmac
+import json
 import logging
 import os
 from enum import StrEnum
 from pathlib import Path
+from typing import (
+    Any,
+    Optional,
+    Union,
+)
 
 from dotenv import load_dotenv
 
@@ -148,14 +156,20 @@ class Settings:
         self.GOOGLE_CLOUD_PROJECT = os.getenv("GOOGLE_CLOUD_PROJECT", "")
         self.GOOGLE_CLOUD_LOCATION = os.getenv("GOOGLE_CLOUD_LOCATION", "")
         self.LLM_API_KEY = os.getenv("LLM_API_KEY", "")
-        self.LLM_MODEL = os.getenv("LLM_MODEL", "gemini-4-hydrogen")
-        self.LLM_ANSWERING_STUDENT_MODEL = os.getenv("LLM_ANSWERING_STUDENT_MODEL", "gemini-4-hydrogen")
+        self.LLM_MODEL = os.getenv("LLM_MODEL", "gemini-helium")
+        self.LLM_ANSWERING_STUDENT_MODEL = os.getenv("LLM_ANSWERING_STUDENT_MODEL", "gemini-helium")
         self.DEFAULT_LLM_TEMPERATURE = float(os.getenv("DEFAULT_LLM_TEMPERATURE", "0.2"))
         self.MAX_TOKENS = int(os.getenv("MAX_TOKENS", "200000"))
         self.MAX_LLM_CALL_RETRIES = int(os.getenv("MAX_LLM_CALL_RETRIES", "3"))
-        self.LLM_FALLBACK_MODEL = os.getenv("LLM_FALLBACK_MODEL", "gemini-4-hydrogen")
+        self.LLM_FALLBACK_MODEL = os.getenv("LLM_FALLBACK_MODEL", "gemini-helium")
         self.GEMINI_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live")
         self.TTS_MODEL = os.getenv("TTS_MODEL", "gemini-3.1-flash-tts-preview")
+
+        # Research, Versioning & Artifact Storage
+        self.APP_VERSION = os.getenv("APP_VERSION", "dev")
+        self.PROMPT_TEMPLATE_VERSION = os.getenv("PROMPT_TEMPLATE_VERSION", "v1")
+        self.GCS_ARTIFACTS_BUCKET = os.getenv("GCS_ARTIFACTS_BUCKET", "")
+        self.RESEARCH_SUBJECT_SALT = os.getenv("RESEARCH_SUBJECT_SALT", "")
 
         # JWT Configuration
         self.JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
@@ -285,3 +299,10 @@ class Settings:
 
 # Create settings instance
 settings = Settings()
+
+
+def compute_research_subject_id(user_id: int) -> str:
+    """Compute a deterministic, opaque HMAC pseudonym for IRB-safe telemetry."""
+    secret = settings.RESEARCH_SUBJECT_SALT or settings.JWT_SECRET_KEY or "dev-research-salt"
+    digest = hmac.new(secret.encode("utf-8"), f"user:{user_id}".encode(), hashlib.sha256).hexdigest()
+    return f"subj_{digest[:16]}"

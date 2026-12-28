@@ -31,6 +31,13 @@ from app.models.feedback import Feedback
 from app.models.llm_model import LlmModel
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
+from app.models.simulation import (
+    InlineFeedbackRecord,
+    SimulationSession,
+    TurnIdempotency,
+    WhiteboardHistory,
+    WhiteboardState,
+)
 from app.models.user import User
 from app.services.database import build_database_url, database_service
 
@@ -53,7 +60,9 @@ def _cleanup_committed_tables(engine: Engine) -> None:
         with engine.begin() as conn:
             conn.execute(
                 text(
-                    'TRUNCATE TABLE "agent_llm_config", "llm_model", "session", '
+                    'TRUNCATE TABLE "whiteboard_history", "whiteboard_state", '
+                    '"inline_feedback", "turn_idempotency", "simulation_session", '
+                    '"agent_llm_config", "llm_model", "session", '
                     '"agent", "agent_voice", "agent_personality", "avatar", '
                     '"feedback", "scenario", "thread", "user" '
                     "RESTART IDENTITY CASCADE"
@@ -63,6 +72,11 @@ def _cleanup_committed_tables(engine: Engine) -> None:
 
     with Session(engine) as session:
         for model in (
+            WhiteboardHistory,
+            WhiteboardState,
+            InlineFeedbackRecord,
+            TurnIdempotency,
+            SimulationSession,
             AgentLlmConfig,
             LlmModel,
             ChatSession,
@@ -141,6 +155,9 @@ def async_test_engine(test_engine: Engine, test_database_url: str) -> Generator[
         @event.listens_for(engine.sync_engine, "connect")
         def _set_sqlite_isolation(dbapi_connection, _connection_record):
             dbapi_connection.isolation_level = None
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
 
         @event.listens_for(engine.sync_engine, "begin")
         def _emit_sqlite_begin(conn):
@@ -153,10 +170,8 @@ def async_test_engine(test_engine: Engine, test_database_url: str) -> Generator[
 
 @pytest.fixture(autouse=True)
 def reset_transitional_state() -> Generator[None]:
-    """Clear transitional current_scenario and test-connection bindings around every test."""
-    database_service.current_scenario = None
+    """Clear test-connection bindings around every test."""
     yield
-    database_service.current_scenario = None
     database_service.bind_test_connection(None)
 
 

@@ -1,10 +1,12 @@
 """Scenario-related Pydantic schemas."""
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import (
     BaseModel,
     Field,
+    field_validator,
 )
 
 from app.models.scenario import Scenario
@@ -71,6 +73,14 @@ class ScenarioCreateRequest(BaseModel):
     system_instructions: str = Field(..., description="System instructions for the scenario", min_length=10)
     initial_prompt: str = Field(..., description="Initial prompt for the scenario", min_length=5)
     teaching_objectives: str = Field(..., description="Teaching objectives for the scenario", min_length=5)
+    whiteboard_enabled: bool = Field(default=False, description="Enable shared whiteboard for this scenario")
+    in_the_moment_feedback_enabled: bool = Field(
+        default=True, description="Enable inline coaching feedback during turns"
+    )
+    initial_whiteboard_state: dict[str, Any] | None = Field(
+        default=None, description="Optional Turn-0 whiteboard seed state"
+    )
+    representation_rules: str = Field(default="", description="Math representation guidelines for student agents")
 
 
 class ScenarioUpdateRequest(BaseModel):
@@ -91,6 +101,12 @@ class ScenarioUpdateRequest(BaseModel):
     system_instructions: str | None = Field(None, description="System instructions for the scenario", min_length=10)
     initial_prompt: str | None = Field(None, description="Initial prompt for the scenario", min_length=5)
     teaching_objectives: str | None = Field(None, description="Teaching objectives for the scenario", min_length=5)
+    whiteboard_enabled: bool | None = Field(None, description="Enable shared whiteboard for this scenario")
+    in_the_moment_feedback_enabled: bool | None = Field(
+        None, description="Enable inline coaching feedback during turns"
+    )
+    initial_whiteboard_state: dict[str, Any] | None = Field(None, description="Optional Turn-0 whiteboard seed state")
+    representation_rules: str | None = Field(None, description="Math representation guidelines for student agents")
 
 
 class ScenarioAdminResponse(BaseModel):
@@ -116,6 +132,14 @@ class ScenarioAdminResponse(BaseModel):
     system_instructions: str = Field(..., description="System instructions for the scenario")
     initial_prompt: str = Field(..., description="Initial prompt for the scenario")
     teaching_objectives: str = Field(..., description="Teaching objectives for the scenario")
+    whiteboard_enabled: bool = Field(default=False, description="Whether shared whiteboard is enabled")
+    in_the_moment_feedback_enabled: bool = Field(
+        default=True, description="Whether inline coaching feedback is enabled"
+    )
+    initial_whiteboard_state: dict[str, Any] | None = Field(
+        default=None, description="Optional Turn-0 whiteboard seed state"
+    )
+    representation_rules: str = Field(default="", description="Math representation guidelines for student agents")
     created_at: datetime = Field(..., description="When the scenario was created")
     owner_id: int | None = Field(None, description="Owner user ID (None means global)")
     is_global: bool = Field(default=True, description="Whether this is a global scenario")
@@ -144,6 +168,14 @@ class ScenarioWithOwnerResponse(BaseModel):
     system_instructions: str = Field(..., description="System instructions for the scenario")
     initial_prompt: str = Field(..., description="Initial prompt for the scenario")
     teaching_objectives: str = Field(..., description="Teaching objectives for the scenario")
+    whiteboard_enabled: bool = Field(default=False, description="Whether shared whiteboard is enabled")
+    in_the_moment_feedback_enabled: bool = Field(
+        default=True, description="Whether inline coaching feedback is enabled"
+    )
+    initial_whiteboard_state: dict[str, Any] | None = Field(
+        default=None, description="Optional Turn-0 whiteboard seed state"
+    )
+    representation_rules: str = Field(default="", description="Math representation guidelines for student agents")
     created_at: datetime | None = Field(None, description="When the scenario was created")
     owner_id: int | None = Field(None, description="Owner user ID (None means global)")
     is_global: bool = Field(default=True, description="Whether this is a global scenario")

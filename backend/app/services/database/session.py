@@ -58,3 +58,15 @@ class SessionRepository:
         await self._session.refresh(chat_session)
         logger.info("session_name_updated", session_id=session_id, name=name)
         return chat_session
+
+    async def set_session_scenario(self, session_id: str, scenario_id: int) -> ChatSession:
+        """Persist the transitional active scenario_id on an auth session."""
+        chat_session = await self._session.get(ChatSession, session_id)
+        if not chat_session:
+            raise HTTPException(status_code=404, detail="Session not found")
+        chat_session.scenario_id = scenario_id
+        self._session.add(chat_session)
+        await self._session.flush()
+        await self._session.refresh(chat_session)
+        logger.info("session_scenario_updated", session_id=session_id, scenario_id=scenario_id)
+        return chat_session

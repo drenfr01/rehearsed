@@ -7,15 +7,18 @@ database sessions, Units of Work, and shared services across API routes.
 from collections.abc import AsyncGenerator
 
 from fastapi import Depends, HTTPException
+from google.adk.artifacts import BaseArtifactService, GcsArtifactService, InMemoryArtifactService
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Environment, settings
 from app.models.scenario import Scenario
 from app.services.database import UnitOfWork, database_service
 from app.services.database.base import DatabaseService
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
 
-# Create a singleton instance
+# Create singleton instances
 text_to_speech_service = GeminiTextToSpeech()
+_artifact_service: BaseArtifactService | None = None
 
 
 def unauthorized_exception() -> HTTPException:
@@ -53,7 +56,7 @@ async def get_db_session() -> AsyncGenerator[AsyncSession]:
 
 def get_uow(session: AsyncSession = Depends(get_db_session)) -> UnitOfWork:
     """Provide a request-scoped UnitOfWork bound to the active AsyncSession."""
-    return UnitOfWork(session, db_service=database_service)
+    return UnitOfWork(session)
 
 
 def get_database_service() -> DatabaseService:
@@ -64,3 +67,14 @@ def get_database_service() -> DatabaseService:
 def get_text_to_speech_service() -> GeminiTextToSpeech:
     """Get the singleton text-to-speech service instance."""
     return text_to_speech_service
+
+
+def get_artifact_service() -> BaseArtifactService:
+    """Return ADK's GcsArtifactService in non-test configured envs, else InMemoryArtifactService."""
+    global _artifact_service
+    if _artifact_service is None:
+        if settings.GCS_ARTIFACTS_BUCKET and settings.ENVIRONMENT != Environment.TEST:
+            _artifact_service = GcsArtifactService(bucket_name=settings.GCS_ARTIFACTS_BUCKET)
+        else:
+            _artifact_service = InMemoryArtifactService()
+    return _artifact_service

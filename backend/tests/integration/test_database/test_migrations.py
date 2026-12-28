@@ -10,6 +10,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from sqlalchemy import text
 from sqlmodel import SQLModel
 
 from app.services.database import DatabaseService
@@ -39,6 +40,20 @@ def test_single_alembic_head():
 def test_alembic_check_zero_drift(test_engine):
     """Applied Alembic migrations must match SQLModel metadata with zero drift."""
     command.check(_alembic_config())
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(
+    os.getenv("TEST_DATABASE_URL", "sqlite:///:memory:").startswith("sqlite"),
+    reason="adk PostgreSQL schema verification runs against PostgreSQL",
+)
+def test_adk_schema_exists_on_postgres(test_engine):
+    """Alembic upgrade head must provision the dedicated ``adk`` Postgres schema."""
+    with test_engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT schema_name FROM information_schema.schemata WHERE schema_name = 'adk'")
+        ).first()
+    assert row is not None, "Expected Postgres schema 'adk' to exist after alembic upgrade head"
 
 
 @pytest.mark.unit

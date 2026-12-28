@@ -6,9 +6,14 @@ from unittest.mock import patch
 import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from app.models.agent_llm_config import AgentLlmConfig, AgentType
+from app.models.agent_llm_config import (
+    AgentLlmConfig,
+    AgentType,
+    ThinkingLevel,
+    get_allowed_thinking_levels,
+)
 from app.models.llm_model import LlmModel
-from app.seed_data.llm_seed_data import LLM_MODEL_NAMES, seed_llm_data
+from app.seed_data.llm_seed_data import DEFAULT_AGENT_LLM_MAP, LLM_MODEL_NAMES, seed_llm_data
 
 
 @pytest.mark.unit
@@ -16,25 +21,28 @@ class TestLlmModel:
     """Test LlmModel model."""
 
     def test_create_llm_model(self):
-        model = LlmModel(name="gemini-4-carbon")
-        assert model.name == "gemini-4-carbon"
+        model = LlmModel(name="gemini-4-neon")
+        assert model.name == "gemini-4-neon"
         assert model.id is None
 
     def test_has_created_at(self):
-        model = LlmModel(name="gemini-4-hydrogen")
+        model = LlmModel(name="gemini-helium")
         assert model.created_at is not None
         assert isinstance(model.created_at, datetime)
 
 
 @pytest.mark.unit
 class TestAgentTypeEnum:
-    """Test AgentType enum."""
+    """Test AgentType and ThinkingLevel enums."""
 
     def test_student_agent_value(self):
         assert AgentType.STUDENT_AGENT.value == "student_agent"
 
     def test_student_choice_agent_value(self):
         assert AgentType.STUDENT_CHOICE_AGENT.value == "student_choice_agent"
+
+    def test_voice_ingress_value(self):
+        assert AgentType.VOICE_INGRESS.value == "voice_ingress"
 
     def test_inline_feedback_value(self):
         assert AgentType.INLINE_FEEDBACK.value == "inline_feedback"
@@ -48,11 +56,31 @@ class TestAgentTypeEnum:
 
     def test_from_string(self):
         assert AgentType("student_agent") == AgentType.STUDENT_AGENT
+        assert AgentType("voice_ingress") == AgentType.VOICE_INGRESS
         assert AgentType("summary_feedback") == AgentType.SUMMARY_FEEDBACK
 
     def test_invalid_type_raises(self):
         with pytest.raises(ValueError):
             AgentType("invalid_agent")
+
+    def test_allowed_thinking_levels_by_model(self):
+        assert get_allowed_thinking_levels("gemini-helium") == (
+            ThinkingLevel.MINIMAL,
+            ThinkingLevel.LOW,
+            ThinkingLevel.MEDIUM,
+            ThinkingLevel.HIGH,
+        )
+        assert get_allowed_thinking_levels("gemini-4-neon") == (
+            ThinkingLevel.LOW,
+            ThinkingLevel.MEDIUM,
+            ThinkingLevel.HIGH,
+            ThinkingLevel.XHIGH,
+        )
+        assert get_allowed_thinking_levels("unknown-future-model") == (
+            ThinkingLevel.LOW,
+            ThinkingLevel.MEDIUM,
+            ThinkingLevel.HIGH,
+        )
 
 
 @pytest.mark.unit
@@ -90,7 +118,7 @@ class TestSeedLlmData:
         SQLModel.metadata.create_all(engine)
         return engine
 
-    def test_seeds_gemini_4_models_on_empty_db(self):
+    def test_seeds_helium_and_neon_with_latency_first_defaults(self):
         engine = self._make_engine()
         with patch("app.seed_data.llm_seed_data.database_service") as mock_db:
             mock_db.engine = engine
@@ -98,26 +126,45 @@ class TestSeedLlmData:
 
         with Session(engine) as session:
             models = session.exec(select(LlmModel)).all()
-            assert {m.name for m in models} == set(LLM_MODEL_NAMES)
-            configs = session.exec(select(AgentLlmConfig)).all()
-            assert len(configs) == len(AgentType)
+            assert {m.name for m in models} == {"gemini-helium", "gemini-4-neon"}
+            assert set(LLM_MODEL_NAMES) == {"gemini-helium", "gemini-4-neon"}
             models_by_id = {m.id: m.name for m in models}
-            assert all(models_by_id[c.llm_model_id] == "gemini-4-hydrogen" for c in configs)
+            configs = {c.agent_type: c for c in session.exec(select(AgentLlmConfig)).all()}
+            assert len(configs) == len(AgentType)
+            for agent_type, (expected_model, expected_thinking) in DEFAULT_AGENT_LLM_MAP.items():
+                assert models_by_id[configs[agent_type].llm_model_id] == expected_model
+                assert configs[agent_type].thinking_level == expected_thinking
 
-    def test_upgrades_prior_generation_models_and_preserves_active_selections(self):
+    def test_remaps_obsolete_models_and_clamps_disallowed_thinking_level(self):
         engine = self._make_engine()
         with Session(engine) as session:
-            old_pro = LlmModel(name="gemini-3.1-pro-preview")
-            old_flash = LlmModel(name="gemini-3-flash-preview")
-            carbon = LlmModel(name="gemini-4-carbon")
-            session.add_all([old_pro, old_flash, carbon])
+            old_hydrogen = LlmModel(name="gemini-4-hydrogen")
+            old_carbon = LlmModel(name="gemini-4-carbon")
+            neon = LlmModel(name="gemini-4-neon")
+            session.add_all([old_hydrogen, old_carbon, neon])
             session.flush()
             session.add_all(
                 [
-                    AgentLlmConfig(agent_type=AgentType.STUDENT_AGENT, llm_model_id=old_flash.id),
-                    AgentLlmConfig(agent_type=AgentType.STUDENT_CHOICE_AGENT, llm_model_id=old_flash.id),
-                    AgentLlmConfig(agent_type=AgentType.INLINE_FEEDBACK, llm_model_id=old_pro.id),
-                    AgentLlmConfig(agent_type=AgentType.SUMMARY_FEEDBACK, llm_model_id=carbon.id),
+                    AgentLlmConfig(
+                        agent_type=AgentType.STUDENT_AGENT,
+                        llm_model_id=old_hydrogen.id,
+                        thinking_level=ThinkingLevel.HIGH,
+                    ),
+                    AgentLlmConfig(
+                        agent_type=AgentType.STUDENT_CHOICE_AGENT,
+                        llm_model_id=old_hydrogen.id,
+                        thinking_level=ThinkingLevel.LOW,
+                    ),
+                    AgentLlmConfig(
+                        agent_type=AgentType.INLINE_FEEDBACK,
+                        llm_model_id=old_carbon.id,
+                        thinking_level=ThinkingLevel.MEDIUM,
+                    ),
+                    AgentLlmConfig(
+                        agent_type=AgentType.SUMMARY_FEEDBACK,
+                        llm_model_id=neon.id,
+                        thinking_level=ThinkingLevel.MINIMAL,  # invalid for gemini-4-neon -> clamped to LOW
+                    ),
                 ]
             )
             session.commit()
@@ -128,10 +175,17 @@ class TestSeedLlmData:
 
         with Session(engine) as session:
             models = session.exec(select(LlmModel)).all()
-            assert {m.name for m in models} == set(LLM_MODEL_NAMES)
+            assert {m.name for m in models} == {"gemini-helium", "gemini-4-neon"}
             models_by_id = {m.id: m.name for m in models}
-            configs = {c.agent_type: models_by_id[c.llm_model_id] for c in session.exec(select(AgentLlmConfig)).all()}
-            assert configs[AgentType.STUDENT_AGENT] == "gemini-4-hydrogen"
-            assert configs[AgentType.STUDENT_CHOICE_AGENT] == "gemini-4-hydrogen"
-            assert configs[AgentType.INLINE_FEEDBACK] == "gemini-4-hydrogen"
-            assert configs[AgentType.SUMMARY_FEEDBACK] == "gemini-4-carbon"
+            configs = {c.agent_type: c for c in session.exec(select(AgentLlmConfig)).all()}
+
+            assert models_by_id[configs[AgentType.STUDENT_AGENT].llm_model_id] == "gemini-helium"
+            assert configs[AgentType.STUDENT_AGENT].thinking_level == ThinkingLevel.LOW
+            assert models_by_id[configs[AgentType.STUDENT_CHOICE_AGENT].llm_model_id] == "gemini-helium"
+            assert configs[AgentType.STUDENT_CHOICE_AGENT].thinking_level == ThinkingLevel.MINIMAL
+            assert models_by_id[configs[AgentType.VOICE_INGRESS].llm_model_id] == "gemini-helium"
+            assert configs[AgentType.VOICE_INGRESS].thinking_level == ThinkingLevel.MINIMAL
+            assert models_by_id[configs[AgentType.INLINE_FEEDBACK].llm_model_id] == "gemini-helium"
+            assert configs[AgentType.INLINE_FEEDBACK].thinking_level == ThinkingLevel.LOW
+            assert models_by_id[configs[AgentType.SUMMARY_FEEDBACK].llm_model_id] == "gemini-4-neon"
+            assert configs[AgentType.SUMMARY_FEEDBACK].thinking_level == ThinkingLevel.LOW

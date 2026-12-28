@@ -69,6 +69,7 @@ class ChatRequest(BaseModel):
     audio_base64: str | None = Field(
         default=None, description="Optional base64-encoded audio bytes for speech-to-text transcription"
     )
+    scenario_id: int | None = Field(default=None, description="Optional explicit scenario ID for this turn")
 
 
 class ChatResponse(BaseModel):

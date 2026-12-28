@@ -29,7 +29,9 @@ EXCLUDED_TABLES = frozenset(
 
 
 def include_object(object_, name, type_, reflected, compare_to):
-    """Exclude externally managed tables from Alembic autogenerate diffs."""
+    """Exclude externally managed tables and the ADK schema from Alembic diffs."""
+    if getattr(object_, "schema", None) == "adk":
+        return False
     return not (type_ == "table" and name in EXCLUDED_TABLES)
 
 
@@ -53,6 +55,7 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         include_object=include_object,
+        include_schemas=False,
         compare_type=True,
     )
 

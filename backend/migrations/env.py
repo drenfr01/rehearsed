@@ -1,6 +1,5 @@
 """Alembic migration environment configuration."""
 
-import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -35,12 +34,9 @@ def include_object(object_, name, type_, reflected, compare_to):
 
 def get_database_url() -> str:
     """Resolve the database URL for migrations without eagerly loading app Settings."""
-    url = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
-    if url:
-        return url
-    from app.services.database import DatabaseService
+    from app.core.database_url import resolve_database_url_from_env
 
-    return DatabaseService().get_connection_url()
+    return resolve_database_url_from_env()
 
 
 def run_migrations_offline() -> None:

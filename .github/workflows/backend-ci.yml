@@ -77,10 +77,8 @@ jobs:
         working-directory: backend
         run: uv run lint-imports
 
-      - name: Audit Python dependencies (advisory)
+      - name: Audit Python dependencies
         working-directory: backend
-        # TODO(PR 1b): make blocking after PR 1b dependency cleanup & uv lock upgrade
-        continue-on-error: true
         run: uv run pip-audit
 
       - name: Verify Alembic single head, upgrade, drift check, and downgrade (no JWT_SECRET_KEY)

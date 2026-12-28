@@ -51,6 +51,6 @@ def create_chat_llm(
         google_api_key=None,
         **_get_model_kwargs(),
     )
-    if bind_tools:
+    if bind_tools and tools:
         llm = llm.bind_tools(tools)
     return llm

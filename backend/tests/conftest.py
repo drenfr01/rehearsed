@@ -2,8 +2,10 @@
 
 import os
 
-# Must be set before any app imports so Settings() sees the test environment
+# Must be set before any app imports so Settings() sees the test environment.
+# PyJWT rejects empty HMAC keys (and warns on <32-byte HS256 keys), which happens in CI/fresh clones without .env.
 os.environ["APP_ENV"] = "test"
+os.environ["JWT_SECRET_KEY"] = os.environ.get("JWT_SECRET_KEY") or "test-only-jwt-secret-key-at-least-32-bytes"
 
 import uuid
 from collections.abc import AsyncGenerator, Generator

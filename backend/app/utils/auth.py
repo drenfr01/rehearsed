@@ -5,7 +5,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import PyJWTError
 
 from app.core.config import settings
 from app.core.logging import logger
@@ -68,7 +69,7 @@ def _decode_payload(token: str) -> dict | None:
     _validate_token_format(token)
     try:
         return jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
-    except JWTError as e:
+    except PyJWTError as e:
         logger.error("token_verification_failed", error=str(e))
         return None
 

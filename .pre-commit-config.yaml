@@ -35,6 +35,14 @@ repos:
         files: ^frontend/
         pass_filenames: false
 
+      # --- Infra fast static gates (pre-commit) ---
+      - id: terraform-fmt
+        name: Terraform format check
+        entry: bash -c 'cd infra/terraform && terraform fmt -check -recursive'
+        language: system
+        files: ^infra/terraform/
+        pass_filenames: false
+
       # --- Heavier checks (pre-push) ---
       - id: backend-uv-lock-check
         name: Backend lockfile check (uv lock --check)

@@ -2,8 +2,8 @@
 
 from datetime import timedelta
 
+import jwt
 import pytest
-from jose import jwt
 
 from app.core.config import settings
 from app.utils.auth import create_access_token, verify_token, verify_token_any_type
@@ -110,18 +110,14 @@ class TestVerifyTokenAnyType:
 
     def test_unknown_type_returns_none(self):
         """Tokens with fabricated type claims are rejected at the utility layer."""
-        from jose import jwt as jose_jwt
-
         payload = {"sub": "42", "type": "admin", "exp": 9999999999}
-        forged = jose_jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+        forged = jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
         assert verify_token_any_type(forged) is None
 
     def test_missing_type_returns_none(self):
         """Tokens without a type claim are rejected."""
-        from jose import jwt as jose_jwt
-
         payload = {"sub": "42", "exp": 9999999999}
-        forged = jose_jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+        forged = jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
         assert verify_token_any_type(forged) is None
 
     def test_invalid_format_raises(self):

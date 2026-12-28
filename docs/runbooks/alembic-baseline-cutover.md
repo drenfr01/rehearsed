@@ -40,14 +40,14 @@ pg_dump --format=custom --no-owner --no-privileges \
      "$TARGET_DB_URL" > target_schema.sql
    ```
 
-2. Spin up a throwaway local Postgres DB, run `uv run alembic upgrade head`, and
+2. Spin up a throwaway local Postgres DB, run `uv run alembic upgrade b2b6536faafe`, and
    dump its schema:
 
    ```bash
    createdb rehearsed_baseline_ref
    cd backend
    DATABASE_URL="postgresql://postgres:postgres@localhost:5432/rehearsed_baseline_ref" \
-     uv run alembic upgrade head
+     uv run alembic upgrade b2b6536faafe
    pg_dump --schema-only --no-owner --no-privileges \
      --exclude-table='alembic_version' \
      "postgresql://postgres:postgres@localhost:5432/rehearsed_baseline_ref" \
@@ -75,16 +75,18 @@ cd backend
 DATABASE_URL="$TARGET_DB_URL" uv run alembic stamp b2b6536faafe
 ```
 
-### 5. Verify zero drift
+### 5. Verify zero drift (and apply any post-baseline migrations)
 
 ```bash
 cd backend
 DATABASE_URL="$TARGET_DB_URL" uv run alembic current
+DATABASE_URL="$TARGET_DB_URL" uv run alembic upgrade head
 DATABASE_URL="$TARGET_DB_URL" uv run alembic check
 ```
 
 Expected output:
-- `alembic current` prints `b2b6536faafe (head)`.
+- Before `upgrade head`, `alembic current` prints `b2b6536faafe`.
+- `alembic upgrade head` applies any incremental migrations added after the baseline (starting with the `TIMESTAMP` → `TIMESTAMPTZ` conversion for `sqlmodel 0.0.53` / `asyncpg`).
 - `alembic check` exits `0` with `No new upgrade operations detected.`
 
 ### 6. Clean up temporary files

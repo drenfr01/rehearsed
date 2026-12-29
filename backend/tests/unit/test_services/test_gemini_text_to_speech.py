@@ -15,21 +15,7 @@ class TestGeminiTextToSpeech:
 
     def test_initialization(self):
         service = GeminiTextToSpeech()
-        assert service._client is None
         assert service._async_client is None
-
-    def test_client_lazy_loading(self):
-        service = GeminiTextToSpeech()
-        with patch("app.services.gemini_text_to_speech.texttospeech") as mock_tts:
-            mock_tts.TextToSpeechClient.return_value = MagicMock()
-            client = service.client
-            assert client is not None
-            mock_tts.TextToSpeechClient.assert_called_once()
-
-            # Second access should return cached instance
-            client2 = service.client
-            assert client2 is client
-            assert mock_tts.TextToSpeechClient.call_count == 1
 
     def test_async_client_lazy_loading(self):
         service = GeminiTextToSpeech()

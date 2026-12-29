@@ -189,3 +189,34 @@ class TestSeedLlmData:
             assert configs[AgentType.INLINE_FEEDBACK].thinking_level == ThinkingLevel.LOW
             assert models_by_id[configs[AgentType.SUMMARY_FEEDBACK].llm_model_id] == "gemini-4-neon"
             assert configs[AgentType.SUMMARY_FEEDBACK].thinking_level == ThinkingLevel.LOW
+
+
+@pytest.mark.unit
+class TestResolveThinkingLevel:
+    """Direct unit tests for AgentLlmConfigRepository's thinking level resolver."""
+
+    def test_explicit_valid_and_invalid_levels(self):
+        from app.services.database.agent_llm_config import _resolve_thinking_level
+
+        assert _resolve_thinking_level("gemini-helium", ThinkingLevel.MINIMAL, None) == ThinkingLevel.MINIMAL
+        assert _resolve_thinking_level("gemini-4-neon", ThinkingLevel.XHIGH, None) == ThinkingLevel.XHIGH
+        with pytest.raises(ValueError, match="not supported"):
+            _resolve_thinking_level("gemini-4-neon", ThinkingLevel.MINIMAL, None)
+
+    def test_omitted_level_preserves_valid_or_clamps_invalid(self):
+        from app.services.database.agent_llm_config import _resolve_thinking_level
+
+        valid_existing = AgentLlmConfig(
+            agent_type=AgentType.SUMMARY_FEEDBACK,
+            llm_model_id=1,
+            thinking_level=ThinkingLevel.HIGH,
+        )
+        assert _resolve_thinking_level("gemini-4-neon", None, valid_existing) == ThinkingLevel.HIGH
+
+        invalid_existing = AgentLlmConfig(
+            agent_type=AgentType.VOICE_INGRESS,
+            llm_model_id=1,
+            thinking_level=ThinkingLevel.MINIMAL,
+        )
+        assert _resolve_thinking_level("gemini-4-neon", None, invalid_existing) == ThinkingLevel.LOW
+        assert _resolve_thinking_level("gemini-helium", None, None) == ThinkingLevel.MINIMAL

@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { Router } from '@angular/router';
@@ -21,7 +21,7 @@ describe('AuthService', () => {
   beforeEach(() => {
     localStorage.clear();
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     service = TestBed.inject(AuthService);
     httpTesting = TestBed.inject(HttpTestingController);
@@ -137,7 +137,7 @@ describe('AuthService', () => {
       expect(service.token()).toBe(sessionToken);
     });
 
-    it('should propagate createSession errors to login subscribers', () => {
+    it('should propagate createSession errors and clear stored tokens', () => {
       let receivedError: unknown = null;
       service.login('user@test.com', 'pass').subscribe({
         error: (err) => {
@@ -157,6 +157,11 @@ describe('AuthService', () => {
         .flush({ detail: 'boom' }, { status: 500, statusText: 'Server Error' });
 
       expect(receivedError).toBeTruthy();
+      expect(service.isLoggedIn()).toBeFalse();
+      expect(service.token()).toBeNull();
+      expect(service.isAdmin()).toBeFalse();
+      expect(localStorage.getItem('token')).toBeNull();
+      expect(localStorage.getItem('userToken')).toBeNull();
     });
   });
 
@@ -227,7 +232,7 @@ describe('AuthService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])],
+        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
       });
       const freshService = TestBed.inject(AuthService);
 
@@ -242,7 +247,7 @@ describe('AuthService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])],
+        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
       });
       const freshService = TestBed.inject(AuthService);
 
@@ -257,7 +262,7 @@ describe('AuthService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])],
+        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
       });
       const freshService = TestBed.inject(AuthService);
 

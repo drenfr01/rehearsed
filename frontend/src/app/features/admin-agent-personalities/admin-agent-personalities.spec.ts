@@ -1,10 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient, withXhr } from '@angular/common/http';
-import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { AdminAgentPersonalities } from './admin-agent-personalities';
 import { environment } from '../../../environments/environment';
+import { AdminAgentPersonalities } from './admin-agent-personalities';
 
 describe('AdminAgentPersonalities', () => {
   let component: AdminAgentPersonalities;
@@ -14,12 +13,7 @@ describe('AdminAgentPersonalities', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [AdminAgentPersonalities],
-      providers: [
-        provideHttpClient(withXhr()),
-        provideHttpClientTesting(),
-        provideAnimations(),
-        provideRouter([]),
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
 
     httpTesting = TestBed.inject(HttpTestingController);
@@ -31,36 +25,47 @@ describe('AdminAgentPersonalities', () => {
     httpTesting.verify();
   });
 
-  function flushInit() {
-    fixture.detectChanges();
-    httpTesting.expectOne(`${environment.baseUrl}/api/v1/admin/agent-personalities`).flush([]);
-  }
-
-  it('should create', () => {
-    flushInit();
-    expect(component).toBeTruthy();
-  });
-
-  it('should load personalities on init', () => {
-    const mockPersonalities = [{ id: 1, name: 'Curious', personality_description: 'desc' }];
+  async function flushInit(mockPersonalities: unknown[] = []) {
     fixture.detectChanges();
     httpTesting
       .expectOne(`${environment.baseUrl}/api/v1/admin/agent-personalities`)
       .flush(mockPersonalities);
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  it('should create', async () => {
+    await flushInit();
+    expect(component).toBeTruthy();
+  });
+
+  it('should load personalities on init', async () => {
+    const mockPersonalities = [
+      {
+        id: 1,
+        name: 'Curious',
+        personality_description: 'desc',
+        created_at: '2026-01-01T00:00:00Z',
+      },
+    ];
+    await flushInit(mockPersonalities);
     expect(component.personalities()).toEqual(mockPersonalities);
     expect(component.isLoading()).toBeFalse();
   });
 
-  it('should handle load error', () => {
+  it('should handle load error', async () => {
     fixture.detectChanges();
     httpTesting
       .expectOne(`${environment.baseUrl}/api/v1/admin/agent-personalities`)
       .flush('error', { status: 500, statusText: 'Server Error' });
+    await fixture.whenStable();
+    fixture.detectChanges();
     expect(component.isLoading()).toBeFalse();
+    expect(component.personalities()).toEqual([]);
   });
 
-  it('should toggle create form', () => {
-    flushInit();
+  it('should toggle create form', async () => {
+    await flushInit();
     expect(component.showCreateForm()).toBeFalse();
     component.toggleCreateForm();
     expect(component.showCreateForm()).toBeTrue();
@@ -68,30 +73,15 @@ describe('AdminAgentPersonalities', () => {
     expect(component.showCreateForm()).toBeFalse();
   });
 
-  it('should have displayed columns', () => {
-    flushInit();
+  it('should have displayed columns', async () => {
+    await flushInit();
     expect(component.displayedColumns).toContain('name');
     expect(component.displayedColumns).toContain('actions');
   });
 
-  it('should have a create form with name and personality_description', () => {
-    flushInit();
+  it('should have a create form with name and personality_description', async () => {
+    await flushInit();
     expect(component.createPersonalityForm.controls['name']).toBeTruthy();
     expect(component.createPersonalityForm.controls['personality_description']).toBeTruthy();
-  });
-
-  describe('formatDate', () => {
-    it('should return N/A for null/undefined', () => {
-      flushInit();
-      expect(component.formatDate(null)).toBe('N/A');
-      expect(component.formatDate(undefined)).toBe('N/A');
-    });
-
-    it('should format valid date string', () => {
-      flushInit();
-      const result = component.formatDate('2025-01-15T10:30:00Z');
-      expect(result).toBeTruthy();
-      expect(result).not.toBe('N/A');
-    });
   });
 });

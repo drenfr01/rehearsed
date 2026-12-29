@@ -1,7 +1,7 @@
 <div class="scenario-selection-container">
   @if (isLoading()) {
     <div class="loading-container">
-      <app-loading-spinner></app-loading-spinner>
+      <app-loading-spinner />
       <p class="loading-text">Loading scenarios...</p>
     </div>
   } @else {
@@ -14,7 +14,7 @@
     </div>
 
     <!-- Scenarios Grid -->
-    <form [formGroup]="form" (ngSubmit)="onSubmit()" class="scenario-form-container">
+    <div class="scenario-form-container">
       <div class="scenarios-grid">
         @for (scenario of allScenarios(); track scenario.id) {
           <mat-card class="scenario-card">
@@ -35,22 +35,40 @@
               <!-- Description -->
               <p class="scenario-description">{{ scenario.description || scenario.overview }}</p>
 
-              <!-- Action Button -->
-              <button
-                mat-raised-button
-                color="primary"
-                type="button"
-                class="view-details-button"
-                [disabled]="isLoading()"
-                (click)="selectScenario(scenario)"
-              >
-                View Details
-              </button>
+              <!-- Action Buttons -->
+              <div class="scenario-card-actions">
+                <button
+                  mat-raised-button
+                  color="primary"
+                  type="button"
+                  class="view-details-button"
+                  [disabled]="isLoading()"
+                  (click)="selectScenario(scenario)"
+                >
+                  View Details
+                </button>
+                @if (scenario.is_global) {
+                  <button
+                    mat-stroked-button
+                    color="primary"
+                    type="button"
+                    class="copy-scenario-button"
+                    [disabled]="copyingScenarioId() !== null"
+                    matTooltip="Create a personal copy of this scenario that you can customize"
+                    (click)="copyToMyScenarios(scenario)"
+                  >
+                    <mat-icon>content_copy</mat-icon>
+                    {{
+                      copyingScenarioId() === scenario.id ? 'Copying...' : 'Copy to My Scenarios'
+                    }}
+                  </button>
+                }
+              </div>
             </mat-card-content>
           </mat-card>
         }
       </div>
-    </form>
+    </div>
 
     @if (error()) {
       <div class="error-message">

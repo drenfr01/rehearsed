@@ -1,6 +1,8 @@
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { email, form, FormField, minLength, required, validate } from '@angular/forms/signals';
 import { AuthService } from '../../core/services/auth.service';
+import { extractHttpErrorMessage } from '../../core/utils/http-error.util';
 import { RouterLink } from '@angular/router';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -14,7 +16,17 @@ interface RegisterFormModel {
   confirmPassword: string;
 }
 
+const MIN_PASSWORD_LENGTH = 8;
+const UPPERCASE_RE = /[A-Z]/;
+const LOWERCASE_RE = /[a-z]/;
+const NUMBER_RE = /[0-9]/;
 const SPECIAL_CHAR_RE = /[!@#$%^&*(),.?":{}|<>]/;
+
+function meetsPasswordComplexity(pw: string): boolean {
+  return (
+    UPPERCASE_RE.test(pw) && LOWERCASE_RE.test(pw) && NUMBER_RE.test(pw) && SPECIAL_CHAR_RE.test(pw)
+  );
+}
 
 @Component({
   selector: 'app-register',
@@ -38,28 +50,28 @@ export class Register {
   protected readonly success = signal(false);
   protected readonly error = signal<string>('');
 
-  readonly model = signal<RegisterFormModel>({
+  private readonly model = signal<RegisterFormModel>({
     email: '',
     password: '',
     confirmPassword: '',
   });
 
-  readonly form = form(this.model, (s) => {
+  protected readonly form = form(this.model, (s) => {
     required(s.email, { message: 'Email is required' });
     email(s.email, { message: 'Please enter a valid email' });
     required(s.password, { message: 'Password is required' });
-    minLength(s.password, 8, { message: 'Password must be at least 8 characters' });
+    minLength(s.password, MIN_PASSWORD_LENGTH, {
+      message: 'Password must be at least 8 characters',
+    });
     validate(s.password, ({ value }) => {
       const pw = value();
-      if (!pw) return undefined;
-      const missing =
-        !/[A-Z]/.test(pw) || !/[a-z]/.test(pw) || !/[0-9]/.test(pw) || !SPECIAL_CHAR_RE.test(pw);
-      return missing
-        ? {
+      if (!pw || pw.length < MIN_PASSWORD_LENGTH) return undefined;
+      return meetsPasswordComplexity(pw)
+        ? undefined
+        : {
             kind: 'strength',
             message: 'Password must include uppercase, lowercase, number, and special character',
-          }
-        : undefined;
+          };
     });
     required(s.confirmPassword, { message: 'Please confirm your password' });
     validate(s.confirmPassword, ({ value, valueOf }) => {
@@ -71,22 +83,20 @@ export class Register {
     });
   });
 
-  protected readonly hasMinLength = computed(() => this.model().password.length >= 8);
-  protected readonly hasUppercase = computed(() => /[A-Z]/.test(this.model().password));
-  protected readonly hasLowercase = computed(() => /[a-z]/.test(this.model().password));
-  protected readonly hasNumber = computed(() => /[0-9]/.test(this.model().password));
+  protected readonly hasMinLength = computed(
+    () => this.model().password.length >= MIN_PASSWORD_LENGTH,
+  );
+  protected readonly hasUppercase = computed(() => UPPERCASE_RE.test(this.model().password));
+  protected readonly hasLowercase = computed(() => LOWERCASE_RE.test(this.model().password));
+  protected readonly hasNumber = computed(() => NUMBER_RE.test(this.model().password));
   protected readonly hasSpecialChar = computed(() => SPECIAL_CHAR_RE.test(this.model().password));
   protected readonly passwordsMatch = computed(
     () => this.model().password === this.model().confirmPassword,
   );
 
-  onSubmit(event?: Event): void {
+  protected onSubmit(event?: Event): void {
     event?.preventDefault();
-    if (!this.passwordsMatch()) {
-      this.error.set('Passwords do not match');
-      return;
-    }
-    if (this.form().invalid()) {
+    if (this.isLoading() || this.form().invalid()) {
       return;
     }
 
@@ -94,19 +104,18 @@ export class Register {
     this.error.set('');
 
     const { email: userEmail, password } = this.model();
-    const subscription = this.authService.register(userEmail, password).subscribe({
-      next: () => {
-        this.success.set(true);
-        this.isLoading.set(false);
-      },
-      error: (err: Error) => {
-        this.error.set(err.message || 'Registration failed. Please try again.');
-        this.isLoading.set(false);
-      },
-    });
-
-    this.destroyRef.onDestroy(() => {
-      subscription.unsubscribe();
-    });
+    this.authService
+      .register(userEmail, password)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.success.set(true);
+          this.isLoading.set(false);
+        },
+        error: (err: unknown) => {
+          this.error.set(extractHttpErrorMessage(err, 'Registration failed. Please try again.'));
+          this.isLoading.set(false);
+        },
+      });
   }
 }

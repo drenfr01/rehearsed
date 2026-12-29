@@ -88,19 +88,28 @@ The backend API will be available at `http://localhost:8000`.  API documentation
    npm install
    ```
 
-3. Configure environment:
+3. Generate the TypeScript API types (required on a fresh checkout):
+   `frontend/src/app/core/api/` is gitignored and generated from the committed `frontend/openapi.json`.
+   ```bash
+   npm run api:generate
+   # or from backend/:
+   make api-generate
+   ```
+   After modifying backend FastAPI routes or schemas, run `make api-sync` (or `make export-openapi`) from `backend/` to update `frontend/openapi.json` and regenerate the local types.
+
+4. Configure environment:
    - Copy `src/environments/environment-example.ts` to `src/environments/environment.development.ts`
    - Update the `baseUrl` to point to your backend API (default: `http://localhost:8000`)
    - Configure Firebase settings if using Firebase authentication
 
-4. Run the development server:
+5. Run the development server:
    ```bash
    ng serve
    # or:
    npm start
    ```
 
-5. Open your browser and navigate to `http://localhost:4200`
+6. Open your browser and navigate to `http://localhost:4200`
 
 The application will automatically reload when you make changes to the source files.
 
@@ -269,9 +278,10 @@ Deploy the Angular frontend to Firebase Hosting:
 
 5. **Build the production bundle**:
    ```bash
+   npm run api:generate
    npm run build
    ```
-   This creates the production build in `dist/frontend/browser/`.
+   On a fresh checkout, `npm run api:generate` must run before `npm run build` to generate `src/app/core/api/` types from `openapi.json`. This creates the production build in `dist/frontend/browser/`.
 
 6. **Deploy to Firebase Hosting**:
    ```bash

@@ -1,3 +1,7 @@
+import type { SummaryFeedbackResponse } from '../api';
+
+export type { SummaryFeedbackResponse };
+
 type role = 'user' | 'assistant';
 
 export interface Message {
@@ -36,16 +40,6 @@ interface StudentResponse {
   student_personality: AgentPersonality;
   audio_base64: string;
   audio_id?: string;
-}
-
-export interface SummaryFeedbackResponse {
-  lesson_summary: string;
-  key_moments: string;
-  overall_feedback: string;
-  your_strengths: string;
-  areas_for_growth: string;
-  next_steps: string;
-  celebration: string;
 }
 
 export interface ChatResponse {

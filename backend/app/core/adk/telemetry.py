@@ -43,6 +43,7 @@ def adk_trace_context(
     *,
     run_id: str,
     research_subject_id: str,
+    trace_name: str = "classroom_turn",
     metadata: dict[str, Any] | None = None,
 ) -> Generator[None]:
     """Attach IRB-safe opaque subject and run metadata to the active Langfuse/OTel span."""
@@ -51,7 +52,7 @@ def adk_trace_context(
         session_id=run_id,
         user_id=research_subject_id,
         metadata=sanitized_meta,
-        trace_name="classroom_turn",
+        trace_name=trace_name,
         environment=settings.ENVIRONMENT.value,
     ):
         yield

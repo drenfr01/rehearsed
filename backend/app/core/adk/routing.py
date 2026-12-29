@@ -15,6 +15,8 @@ from app.models.agent_llm_config import ThinkingLevel
 
 _MAX_ROUTER_HISTORY_TURNS = 4
 _MAX_SUMMARY_CHARS = 160
+_VOCATIVE_PREFIX = r"^\s*(?:(?:hey|ok|okay|well|now|so|and|but)\s+)?"
+_VOCATIVE_SUFFIX = r"\s*[,:]"
 
 
 def _first_name(name: str) -> str:
@@ -23,14 +25,28 @@ def _first_name(name: str) -> str:
     return parts[0] if parts else name.strip()
 
 
+def _name_candidates(student: StudentProfile) -> list[str]:
+    """Return lowercase full and first-name candidates, longest first."""
+    raw = {student.name.strip().lower(), _first_name(student.name).lower()}
+    return sorted((c for c in raw if c), key=len, reverse=True)
+
+
+def _match_leading_vocative(normalized_text: str, students: Sequence[StudentProfile]) -> StudentProfile | None:
+    """Match a student explicitly addressed at the start of the utterance (e.g. ``Sage, ...``)."""
+    matches: list[StudentProfile] = []
+    for student in students:
+        if any(
+            re.search(rf"{_VOCATIVE_PREFIX}{re.escape(c)}{_VOCATIVE_SUFFIX}", normalized_text)
+            for c in _name_candidates(student)
+        ):
+            matches.append(student)
+    return matches[0] if len(matches) == 1 else None
+
+
 def _matches_student_name(normalized_text: str, student: StudentProfile) -> bool:
-    """Return True if the student's full or first name appears as a word boundary match."""
-    candidates = {student.name.strip().lower(), _first_name(student.name).lower()}
-    for candidate in candidates:
-        if not candidate:
-            continue
-        pattern = rf"\b{re.escape(candidate)}\b"
-        if re.search(pattern, normalized_text):
+    """Return True if the student's full or first name appears as a standalone non-possessive mention."""
+    for candidate in _name_candidates(student):
+        if re.search(rf"\b{re.escape(candidate)}\b(?!['’]s\b)", normalized_text):
             return True
     return False
 
@@ -41,7 +57,7 @@ def fast_path_select_student(
     *,
     target_agent_id: str | None = None,
 ) -> StudentProfile | None:
-    """Select a student in 0 ms via explicit ``target_agent_id`` or unambiguous name match."""
+    """Select a student in 0 ms via explicit ``target_agent_id``, leading vocative, or unique mention."""
     if not students:
         return None
     if target_agent_id:
@@ -53,18 +69,36 @@ def fast_path_select_student(
     if not normalized_text:
         return None
 
+    vocative = _match_leading_vocative(normalized_text, students)
+    if vocative is not None:
+        return vocative
+
     matches = [student for student in students if _matches_student_name(normalized_text, student)]
-    if len(matches) == 1:
-        return matches[0]
-    return None
+    return matches[0] if len(matches) == 1 else None
 
 
-def _summarize_line(text: str) -> str:
-    """Collapse whitespace and truncate a history line for compact routing prompts."""
+def summarize_line(text: str, max_chars: int = _MAX_SUMMARY_CHARS) -> str:
+    """Collapse whitespace and truncate a line for compact routing/ingress prompts."""
     single_line = " ".join(text.split())
-    if len(single_line) <= _MAX_SUMMARY_CHARS:
+    if len(single_line) <= max_chars:
         return single_line
-    return f"{single_line[: _MAX_SUMMARY_CHARS - 3]}..."
+    return f"{single_line[: max_chars - 3]}..."
+
+
+def format_routing_context(
+    students: Sequence[StudentProfile],
+    recent_history: Sequence[HistorySummary],
+    *,
+    max_turns: int = _MAX_ROUTER_HISTORY_TURNS,
+) -> list[str]:
+    """Render compact student roster and recent history lines shared by router and voice ingress."""
+    roster_lines = [
+        f"- {student.id} ({student.name}): {summarize_line(student.objective or student.personality_description)}"
+        for student in students
+    ]
+    tail = list(recent_history)[-max_turns:]
+    history_lines = [f"- {item.speaker}: {summarize_line(item.text)}" for item in tail] or ["- (start of lesson)"]
+    return ["Students:", *roster_lines, "", "Recent conversation:", *history_lines]
 
 
 def build_router_prompt(
@@ -73,24 +107,14 @@ def build_router_prompt(
     recent_history: Sequence[HistorySummary],
 ) -> str:
     """Build a compact text-only routing prompt (last 4 turns, 1-line summaries, no images)."""
-    roster_lines = [
-        f"- {student.id} ({student.name}): {_summarize_line(student.objective or student.personality_description)}"
-        for student in students
-    ]
-    tail = list(recent_history)[-_MAX_ROUTER_HISTORY_TURNS:]
-    history_lines = [f"- {item.speaker}: {_summarize_line(item.text)}" for item in tail] or ["- (start of lesson)"]
     sections = [
         "Choose the single best student ID to answer the teacher's latest utterance.",
         "Respond with exactly one ID from the allowed enum.",
         "",
-        "Students:",
-        *roster_lines,
-        "",
-        "Recent conversation:",
-        *history_lines,
+        *format_routing_context(students, recent_history),
         "",
         "Teacher latest utterance:",
-        _summarize_line(teacher_text),
+        summarize_line(teacher_text),
     ]
     return "\n".join(sections)
 

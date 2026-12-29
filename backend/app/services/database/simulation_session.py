@@ -4,6 +4,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import desc
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -42,12 +44,20 @@ class SimulationSessionRepository:
         """Fetch a simulation run by its UUID."""
         return await self._session.get(SimulationSession, run_id)
 
-    async def list_runs_for_user(self, user_id: int) -> list[SimulationSession]:
-        """List all simulation runs owned by ``user_id`` ordered newest first."""
+    async def list_runs_for_user(
+        self,
+        user_id: int,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[SimulationSession]:
+        """List simulation runs owned by ``user_id`` ordered newest first with pagination."""
         statement = (
             select(SimulationSession)
             .where(col(SimulationSession.user_id) == user_id)
             .order_by(desc(col(SimulationSession.created_at)))
+            .limit(limit)
+            .offset(offset)
         )
         result = await self._session.execute(statement)
         return list(result.scalars().all())
@@ -65,8 +75,10 @@ class SimulationSessionRepository:
         initial_state: dict[str, Any] | None = None,
     ) -> WhiteboardState:
         """Initialize authoritative whiteboard state row for a simulation run."""
-        elements = list(initial_state.get("elements", [])) if isinstance(initial_state, dict) else []
-        strokes = list(initial_state.get("freehand_strokes", [])) if isinstance(initial_state, dict) else []
+        raw_elements = initial_state.get("elements") if isinstance(initial_state, dict) else None
+        raw_strokes = initial_state.get("freehand_strokes") if isinstance(initial_state, dict) else None
+        elements = list(raw_elements) if isinstance(raw_elements, list) else []
+        strokes = list(raw_strokes) if isinstance(raw_strokes, list) else []
         state = WhiteboardState(
             session_id=session_id,
             board_version=0,
@@ -86,25 +98,28 @@ class SimulationSessionRepository:
         feedback_items: list[str],
         status: InlineFeedbackStatus = InlineFeedbackStatus.READY,
     ) -> InlineFeedbackRecord:
-        """Create or update turn-keyed inline coaching feedback and flush."""
-        existing = await self.get_inline_feedback(session_id, turn_id)
-        if existing is not None:
-            existing.feedback_items = list(feedback_items)
-            existing.status = status
-            self._session.add(existing)
-            await self._session.flush()
-            await self._session.refresh(existing)
-            return existing
-
-        record = InlineFeedbackRecord(
-            session_id=session_id,
-            turn_id=turn_id,
-            feedback_items=list(feedback_items),
-            status=status,
+        """Atomically create or update turn-keyed inline coaching feedback and flush."""
+        bind = self._session.get_bind()
+        dialect_name = bind.dialect.name if bind is not None else "postgresql"
+        insert_fn = sqlite_insert if dialect_name == "sqlite" else pg_insert
+        stmt = (
+            insert_fn(InlineFeedbackRecord)
+            .values(
+                session_id=session_id,
+                turn_id=turn_id,
+                feedback_items=list(feedback_items),
+                status=status,
+            )
+            .on_conflict_do_update(
+                index_elements=["session_id", "turn_id"],
+                set_={"feedback_items": list(feedback_items), "status": status},
+            )
         )
-        self._session.add(record)
+        await self._session.execute(stmt)
         await self._session.flush()
-        await self._session.refresh(record)
+        record = await self.get_inline_feedback(session_id, turn_id)
+        if record is None:
+            raise RuntimeError(f"Inline feedback row missing after upsert for ({session_id}, {turn_id})")
         return record
 
     async def get_inline_feedback(

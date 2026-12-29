@@ -4,19 +4,20 @@ Provides a read-only list of available LLM models and supported thinking levels.
 Requires admin authentication.
 """
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.security import HTTPBearer
+from fastapi import (
+    APIRouter,
+    Depends,
+    Request,
+)
 from pydantic import BaseModel
 
-from app.api.v1.admin import get_current_admin_user
-from app.api.v1.deps import get_uow
+from app.api.v1.deps import get_current_admin_user, get_uow
 from app.core.limiter import limiter
 from app.models.agent_llm_config import ThinkingLevel, get_allowed_thinking_levels
 from app.models.user import User
 from app.services.database.uow import UnitOfWork
 
 router = APIRouter()
-security = HTTPBearer()
 
 
 class LlmModelResponse(BaseModel):

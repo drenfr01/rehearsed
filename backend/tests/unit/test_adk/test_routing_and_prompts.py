@@ -49,6 +49,17 @@ class TestFastPathRouting:
     def test_ambiguous_multi_student_mention_returns_none(self):
         assert fast_path_select_student("Ash and Puck, compare your methods.", _STUDENTS) is None
 
+    def test_leading_vocative_wins_even_when_peer_is_mentioned(self):
+        selected = fast_path_select_student(
+            "Sage, do we really have to use the opposite-reciprocal slope like Ash did?",
+            _STUDENTS,
+        )
+        assert selected is not None
+        assert selected.id == "student_2_sage"
+
+    def test_possessive_third_person_mention_falls_through_to_router(self):
+        assert fast_path_select_student("Can someone build on Ash's idea?", _STUDENTS) is None
+
     def test_no_name_or_empty_returns_none(self):
         assert fast_path_select_student("Who wants to explain why slopes differ?", _STUDENTS) is None
         assert fast_path_select_student("   ", _STUDENTS) is None

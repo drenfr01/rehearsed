@@ -4,12 +4,12 @@
 </h2>
 
 <mat-dialog-content>
-  <div class="dialog-form">
+  <form class="dialog-form" (submit)="$event.preventDefault(); onSave()">
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Feedback Type</mat-label>
       <mat-select [formField]="editForm.feedback_type">
-        @for (type of feedbackTypes; track type) {
-          <mat-option [value]="type">{{ getFeedbackTypeLabel(type) }}</mat-option>
+        @for (option of feedbackTypeOptions; track option.value) {
+          <mat-option [value]="option.value">{{ option.label }}</mat-option>
         }
       </mat-select>
       @for (err of editForm.feedback_type().errors(); track err.kind) {
@@ -90,7 +90,7 @@
         placeholder="Output format for the feedback (optional, mainly used for summary feedback)"
       ></textarea>
     </mat-form-field>
-  </div>
+  </form>
 </mat-dialog-content>
 
 <mat-dialog-actions align="end">

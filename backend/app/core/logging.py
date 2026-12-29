@@ -21,8 +21,30 @@ from app.core.config import (
     settings,
 )
 
-# Ensure log directory exists
-settings.LOG_DIR.mkdir(parents=True, exist_ok=True)
+REDACTED_LOG_FIELDS: frozenset[str] = frozenset(
+    {
+        "email",
+        "user_email",
+        "sanitized_email",
+        "password",
+        "hashed_password",
+        "token",
+        "token_part",
+        "access_token",
+        "refresh_token",
+        "authorization",
+    }
+)
+
+
+def redact_sensitive_fields(_logger: Any, _method_name: str, event_dict: dict[str, Any]) -> dict[str, Any]:
+    """Replace known PII and credential keys in structured log events with ``[REDACTED]``."""
+    return {key: "[REDACTED]" if key.lower() in REDACTED_LOG_FIELDS else value for key, value in event_dict.items()}
+
+
+def _should_enable_file_logging() -> bool:
+    """Return True for local environments where JSONL file logs are written."""
+    return settings.ENVIRONMENT not in (Environment.STAGING, Environment.PRODUCTION)
 
 
 def get_log_file_path() -> Path:
@@ -108,10 +130,26 @@ def get_structlog_processors(include_file_info: bool = True) -> list[Any]:
             )
         )
 
-    # Add environment info
+    # Redact PII/credential fields and add environment info
+    processors.append(redact_sensitive_fields)
     processors.append(lambda _, __, event_dict: {**event_dict, "environment": settings.ENVIRONMENT.value})
 
     return processors
+
+
+def _build_log_handlers() -> list[logging.Handler]:
+    """Build stdout and optional local JSONL file handlers for the active environment."""
+    console_handler = logging.StreamHandler(sys.stdout)
+    console_handler.setLevel(settings.LOG_LEVEL)
+    handlers: list[logging.Handler] = [console_handler]
+
+    if _should_enable_file_logging():
+        settings.LOG_DIR.mkdir(parents=True, exist_ok=True)
+        file_handler = JsonlFileHandler(get_log_file_path())
+        file_handler.setLevel(settings.LOG_LEVEL)
+        handlers.insert(0, file_handler)
+
+    return handlers
 
 
 def setup_logging() -> None:
@@ -120,13 +158,7 @@ def setup_logging() -> None:
     In development: pretty console output
     In staging/production: structured JSON logs
     """
-    # Create file handler for JSON logs
-    file_handler = JsonlFileHandler(get_log_file_path())
-    file_handler.setLevel(settings.LOG_LEVEL)
-
-    # Create console handler
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(settings.LOG_LEVEL)
+    handlers = _build_log_handlers()
 
     # Get shared processors
     shared_processors = get_structlog_processors(
@@ -138,7 +170,7 @@ def setup_logging() -> None:
     logging.basicConfig(
         format="%(message)s",
         level=settings.LOG_LEVEL,
-        handlers=[file_handler, console_handler],
+        handlers=handlers,
     )
 
     # Configure structlog based on environment

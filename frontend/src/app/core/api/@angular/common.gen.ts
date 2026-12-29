@@ -506,7 +506,7 @@ export const avatarsGetAvatarsRequest = <ThrowOnError extends boolean = false>(o
  * chat_request: The chat request containing messages.
  * background_tasks: The background tasks to run.
  * session: The current session from the auth token.
- * uow: The request-scoped Unit of Work.
+ * db: The database service instance (no connection held across LLM/STT calls).
  * text_to_speech_service: The text-to-speech service instance.
  *
  * Returns:
@@ -531,7 +531,7 @@ export const chatbotChatRequest = <ThrowOnError extends boolean = false>(options
  * request: The FastAPI request object for rate limiting.
  * chat_request: The chat request containing messages.
  * session: The current session from the auth token.
- * uow: The request-scoped Unit of Work.
+ * db: The database service instance (no connection held across streaming).
  * text_to_speech_service: The text-to-speech service instance.
  *
  * Returns:
@@ -599,7 +599,7 @@ export const chatbotClearChatHistoryRequest = <ThrowOnError extends boolean = fa
  * Args:
  * request: The FastAPI request object for rate limiting.
  * session: The current session from the auth token.
- * uow: The request-scoped Unit of Work.
+ * db: The database service instance.
  * text_to_speech_service: The text-to-speech service instance.
  *
  * Returns:
@@ -681,21 +681,7 @@ export const llmModelsGetLlmModelsRequest = <ThrowOnError extends boolean = fals
 /**
  * Get All Scenarios
  *
- * Return a list of all scenarios available to the user.
- *
- * If user is authenticated, returns global scenarios + user's local scenarios.
- * If user is not authenticated, returns only global scenarios.
- *
- * Args:
- * request: The FastAPI request object for rate limiting.
- * user: The optional authenticated user.
- * uow: The request-scoped Unit of Work.
- *
- * Returns:
- * List[ScenarioWithOwnerResponse]: A list of scenarios with ownership info.
- *
- * Raises:
- * HTTPException: If there's an error processing the request.
+ * Return all scenarios available to the caller (global + local when authenticated).
  */
 export const scenarioGetAllScenariosRequest = <ThrowOnError extends boolean = false>(options?: Options<ScenarioGetAllScenariosData, ThrowOnError>): HttpRequest<ScenarioGetAllScenariosResponse> => (options?.client ?? client).requestOptions<ScenarioGetAllScenariosResponse, ThrowOnError>({
     responseStyle: 'data',
@@ -707,19 +693,7 @@ export const scenarioGetAllScenariosRequest = <ThrowOnError extends boolean = fa
 /**
  * Get Scenario By Id
  *
- * Return a scenario by its ID.
- *
- * Args:
- * request: The FastAPI request object for rate limiting.
- * scenario_id: The ID of the scenario to get.
- * user: The optional authenticated user.
- * uow: The request-scoped Unit of Work.
- *
- * Returns:
- * Scenario: The scenario with the given ID.
- *
- * Raises:
- * HTTPException: If the scenario is not found, access is denied, or an error occurs.
+ * Return a single scenario by ID after verifying access.
  */
 export const scenarioGetScenarioByIdRequest = <ThrowOnError extends boolean = false>(options: Options<ScenarioGetScenarioByIdData, ThrowOnError>): HttpRequest<ScenarioGetScenarioByIdResponse> => (options?.client ?? client).requestOptions<ScenarioGetScenarioByIdResponse, ThrowOnError>({
     responseStyle: 'data',
@@ -731,7 +705,9 @@ export const scenarioGetScenarioByIdRequest = <ThrowOnError extends boolean = fa
 /**
  * Set Current Scenario By Id
  *
- * Persist the caller's selected scenario on their session (no global RAM state).
+ * Validate scenario access and persist the selection on the active session when using a session token.
+ *
+ * User-type tokens have no auth session row, so they validate access and return the scenario without persisting.
  */
 export const scenarioSetCurrentScenarioByIdRequest = <ThrowOnError extends boolean = false>(options: Options<ScenarioSetCurrentScenarioByIdData, ThrowOnError>): HttpRequest<ScenarioSetCurrentScenarioByIdResponse> => (options?.client ?? client).requestOptions<ScenarioSetCurrentScenarioByIdResponse, ThrowOnError>({
     responseStyle: 'data',
@@ -743,19 +719,7 @@ export const scenarioSetCurrentScenarioByIdRequest = <ThrowOnError extends boole
 /**
  * Get Scenario Agents
  *
- * Get all agents for a specific scenario.
- *
- * Args:
- * request: The FastAPI request object for rate limiting.
- * scenario_id: The ID of the scenario to get agents for.
- * user: The optional authenticated user.
- * uow: The request-scoped Unit of Work.
- *
- * Returns:
- * List[AgentResponse]: A list of agents belonging to the scenario.
- *
- * Raises:
- * HTTPException: If the scenario is not found or user doesn't have access.
+ * Get all agents for a specific scenario after verifying scenario access.
  */
 export const scenarioGetScenarioAgentsRequest = <ThrowOnError extends boolean = false>(options: Options<ScenarioGetScenarioAgentsData, ThrowOnError>): HttpRequest<ScenarioGetScenarioAgentsResponse> => (options?.client ?? client).requestOptions<ScenarioGetScenarioAgentsResponse, ThrowOnError>({
     responseStyle: 'data',
@@ -767,7 +731,7 @@ export const scenarioGetScenarioAgentsRequest = <ThrowOnError extends boolean = 
 /**
  * List Simulation Sessions
  *
- * List simulation runs owned by the authenticated user.
+ * List paginated summaries of simulation runs owned by the authenticated user.
  */
 export const sessionsListSimulationSessionsRequest = <ThrowOnError extends boolean = false>(options?: Options<SessionsListSimulationSessionsData, ThrowOnError>): HttpRequest<SessionsListSimulationSessionsResponse> => (options?.client ?? client).requestOptions<SessionsListSimulationSessionsResponse, ThrowOnError>({
     responseStyle: 'data',
@@ -1525,7 +1489,7 @@ export const avatarsGetAvatarsResource = <ThrowOnError extends boolean = false>(
  * chat_request: The chat request containing messages.
  * background_tasks: The background tasks to run.
  * session: The current session from the auth token.
- * uow: The request-scoped Unit of Work.
+ * db: The database service instance (no connection held across LLM/STT calls).
  * text_to_speech_service: The text-to-speech service instance.
  *
  * Returns:
@@ -1548,7 +1512,7 @@ export const chatbotChatResource = <ThrowOnError extends boolean = false>(option
  * request: The FastAPI request object for rate limiting.
  * chat_request: The chat request containing messages.
  * session: The current session from the auth token.
- * uow: The request-scoped Unit of Work.
+ * db: The database service instance (no connection held across streaming).
  * text_to_speech_service: The text-to-speech service instance.
  *
  * Returns:
@@ -1610,7 +1574,7 @@ export const chatbotClearChatHistoryResource = <ThrowOnError extends boolean = f
  * Args:
  * request: The FastAPI request object for rate limiting.
  * session: The current session from the auth token.
- * uow: The request-scoped Unit of Work.
+ * db: The database service instance.
  * text_to_speech_service: The text-to-speech service instance.
  *
  * Returns:
@@ -1680,21 +1644,7 @@ export const llmModelsGetLlmModelsResource = <ThrowOnError extends boolean = fal
 /**
  * Get All Scenarios
  *
- * Return a list of all scenarios available to the user.
- *
- * If user is authenticated, returns global scenarios + user's local scenarios.
- * If user is not authenticated, returns only global scenarios.
- *
- * Args:
- * request: The FastAPI request object for rate limiting.
- * user: The optional authenticated user.
- * uow: The request-scoped Unit of Work.
- *
- * Returns:
- * List[ScenarioWithOwnerResponse]: A list of scenarios with ownership info.
- *
- * Raises:
- * HTTPException: If there's an error processing the request.
+ * Return all scenarios available to the caller (global + local when authenticated).
  */
 export const scenarioGetAllScenariosResource = <ThrowOnError extends boolean = false>(options?: () => Options<ScenarioGetAllScenariosData, ThrowOnError> | undefined) => httpResource<ScenarioGetAllScenariosResponse>(() => {
     const opts = options ? options() : undefined;
@@ -1704,19 +1654,7 @@ export const scenarioGetAllScenariosResource = <ThrowOnError extends boolean = f
 /**
  * Get Scenario By Id
  *
- * Return a scenario by its ID.
- *
- * Args:
- * request: The FastAPI request object for rate limiting.
- * scenario_id: The ID of the scenario to get.
- * user: The optional authenticated user.
- * uow: The request-scoped Unit of Work.
- *
- * Returns:
- * Scenario: The scenario with the given ID.
- *
- * Raises:
- * HTTPException: If the scenario is not found, access is denied, or an error occurs.
+ * Return a single scenario by ID after verifying access.
  */
 export const scenarioGetScenarioByIdResource = <ThrowOnError extends boolean = false>(options: () => Options<ScenarioGetScenarioByIdData, ThrowOnError> | undefined) => httpResource<ScenarioGetScenarioByIdResponse>(() => {
     const opts = options ? options() : undefined;
@@ -1726,7 +1664,9 @@ export const scenarioGetScenarioByIdResource = <ThrowOnError extends boolean = f
 /**
  * Set Current Scenario By Id
  *
- * Persist the caller's selected scenario on their session (no global RAM state).
+ * Validate scenario access and persist the selection on the active session when using a session token.
+ *
+ * User-type tokens have no auth session row, so they validate access and return the scenario without persisting.
  */
 export const scenarioSetCurrentScenarioByIdResource = <ThrowOnError extends boolean = false>(options: () => Options<ScenarioSetCurrentScenarioByIdData, ThrowOnError> | undefined) => httpResource<ScenarioSetCurrentScenarioByIdResponse>(() => {
     const opts = options ? options() : undefined;
@@ -1736,19 +1676,7 @@ export const scenarioSetCurrentScenarioByIdResource = <ThrowOnError extends bool
 /**
  * Get Scenario Agents
  *
- * Get all agents for a specific scenario.
- *
- * Args:
- * request: The FastAPI request object for rate limiting.
- * scenario_id: The ID of the scenario to get agents for.
- * user: The optional authenticated user.
- * uow: The request-scoped Unit of Work.
- *
- * Returns:
- * List[AgentResponse]: A list of agents belonging to the scenario.
- *
- * Raises:
- * HTTPException: If the scenario is not found or user doesn't have access.
+ * Get all agents for a specific scenario after verifying scenario access.
  */
 export const scenarioGetScenarioAgentsResource = <ThrowOnError extends boolean = false>(options: () => Options<ScenarioGetScenarioAgentsData, ThrowOnError> | undefined) => httpResource<ScenarioGetScenarioAgentsResponse>(() => {
     const opts = options ? options() : undefined;
@@ -1758,7 +1686,7 @@ export const scenarioGetScenarioAgentsResource = <ThrowOnError extends boolean =
 /**
  * List Simulation Sessions
  *
- * List simulation runs owned by the authenticated user.
+ * List paginated summaries of simulation runs owned by the authenticated user.
  */
 export const sessionsListSimulationSessionsResource = <ThrowOnError extends boolean = false>(options?: () => Options<SessionsListSimulationSessionsData, ThrowOnError> | undefined) => httpResource<SessionsListSimulationSessionsResponse>(() => {
     const opts = options ? options() : undefined;

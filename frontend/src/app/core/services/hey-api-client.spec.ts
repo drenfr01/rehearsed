@@ -1,6 +1,6 @@
 import { ApplicationInitStatus } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideHeyApiClient } from '../api/client/client.gen';
@@ -27,7 +27,7 @@ describe('Hey API generated Angular client', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        provideHttpClient(withXhr(), withInterceptors([bearerTokenInterceptor])),
+        provideHttpClient(withInterceptors([bearerTokenInterceptor])),
         provideHttpClientTesting(),
         provideHeyApiClient(client),
       ],

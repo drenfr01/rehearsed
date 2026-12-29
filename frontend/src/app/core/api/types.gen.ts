@@ -1048,6 +1048,30 @@ export type HttpValidationError = {
 };
 
 /**
+ * InitialWhiteboardState
+ *
+ * Validated Turn-0 whiteboard seed state.
+ */
+export type InitialWhiteboardState = {
+    /**
+     * Elements
+     *
+     * Initial whiteboard elements
+     */
+    elements?: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * Freehand Strokes
+     *
+     * Initial freehand drawing strokes
+     */
+    freehand_strokes?: Array<{
+        [key: string]: unknown;
+    }>;
+};
+
+/**
  * Interrupt
  *
  * Information about an interrupt that occurred in a node.
@@ -1159,83 +1183,9 @@ export type RegistrationResponse = {
 };
 
 /**
- * Scenario
- *
- * Database model for scenario configurations.
- */
-export type Scenario = {
-    /**
-     * Created At
-     */
-    created_at?: string;
-    /**
-     * Description
-     */
-    description?: string;
-    /**
-     * Id
-     */
-    id?: number;
-    /**
-     * In The Moment Feedback Enabled
-     */
-    in_the_moment_feedback_enabled?: boolean;
-    /**
-     * Initial Prompt
-     */
-    initial_prompt?: string;
-    /**
-     * Initial Whiteboard State
-     */
-    initial_whiteboard_state?: {
-        [key: string]: unknown;
-    } | null;
-    /**
-     * Name
-     */
-    name?: string;
-    /**
-     * Overview
-     */
-    overview?: string;
-    /**
-     * Owner Id
-     */
-    owner_id?: number | null;
-    /**
-     * Representation Rules
-     */
-    representation_rules?: string;
-    /**
-     * System Instructions
-     */
-    system_instructions?: string;
-    /**
-     * Teaching Objectives
-     */
-    teaching_objectives?: string;
-    /**
-     * Whiteboard Enabled
-     */
-    whiteboard_enabled?: boolean;
-};
-
-/**
  * ScenarioAdminResponse
  *
- * Response model for scenario operations.
- *
- * Attributes:
- * id: Scenario ID
- * name: Name of the scenario
- * description: Description of the scenario
- * overview: Overview of the scenario
- * system_instructions: System instructions for the scenario
- * initial_prompt: Initial prompt for the scenario
- * teaching_objectives: Teaching objectives for the scenario
- * created_at: When the scenario was created
- * owner_id: Owner user ID (None means global)
- * is_global: Whether this is a global scenario
+ * Response model for admin and user-content scenario operations.
  */
 export type ScenarioAdminResponse = {
     /**
@@ -1259,7 +1209,7 @@ export type ScenarioAdminResponse = {
     /**
      * In The Moment Feedback Enabled
      *
-     * Whether inline coaching feedback is enabled
+     * Enable inline coaching feedback during turns
      */
     in_the_moment_feedback_enabled?: boolean;
     /**
@@ -1321,7 +1271,7 @@ export type ScenarioAdminResponse = {
     /**
      * Whiteboard Enabled
      *
-     * Whether shared whiteboard is enabled
+     * Enable shared whiteboard for this scenario
      */
     whiteboard_enabled?: boolean;
 };
@@ -1330,14 +1280,6 @@ export type ScenarioAdminResponse = {
  * ScenarioCreateRequest
  *
  * Request model for creating a scenario.
- *
- * Attributes:
- * name: Name of the scenario
- * description: Description of the scenario
- * overview: Overview of the scenario
- * system_instructions: System instructions for the scenario
- * initial_prompt: Initial prompt for the scenario
- * teaching_objectives: Teaching objectives for the scenario
  */
 export type ScenarioCreateRequest = {
     /**
@@ -1359,13 +1301,9 @@ export type ScenarioCreateRequest = {
      */
     initial_prompt: string;
     /**
-     * Initial Whiteboard State
-     *
      * Optional Turn-0 whiteboard seed state
      */
-    initial_whiteboard_state?: {
-        [key: string]: unknown;
-    } | null;
+    initial_whiteboard_state?: InitialWhiteboardState | null;
     /**
      * Name
      *
@@ -1425,14 +1363,6 @@ export type ScenarioRequest = {
  * ScenarioUpdateRequest
  *
  * Request model for updating a scenario.
- *
- * Attributes:
- * name: Optional new name
- * description: Optional new description
- * overview: Optional new overview
- * system_instructions: Optional new system instructions
- * initial_prompt: Optional new initial prompt
- * teaching_objectives: Optional new teaching objectives
  */
 export type ScenarioUpdateRequest = {
     /**
@@ -1454,13 +1384,9 @@ export type ScenarioUpdateRequest = {
      */
     initial_prompt?: string | null;
     /**
-     * Initial Whiteboard State
-     *
      * Optional Turn-0 whiteboard seed state
      */
-    initial_whiteboard_state?: {
-        [key: string]: unknown;
-    } | null;
+    initial_whiteboard_state?: InitialWhiteboardState | null;
     /**
      * Name
      *
@@ -1502,19 +1428,7 @@ export type ScenarioUpdateRequest = {
 /**
  * ScenarioWithOwnerResponse
  *
- * Response model for scenario with ownership info (for scenario selection).
- *
- * Attributes:
- * id: Scenario ID
- * name: Name of the scenario
- * description: Description of the scenario
- * overview: Overview of the scenario
- * system_instructions: System instructions for the scenario
- * initial_prompt: Initial prompt for the scenario
- * teaching_objectives: Teaching objectives for the scenario
- * created_at: When the scenario was created
- * owner_id: Owner user ID (None means global)
- * is_global: Whether this is a global scenario
+ * Response model for scenario selection endpoints.
  */
 export type ScenarioWithOwnerResponse = {
     /**
@@ -1538,7 +1452,7 @@ export type ScenarioWithOwnerResponse = {
     /**
      * In The Moment Feedback Enabled
      *
-     * Whether inline coaching feedback is enabled
+     * Enable inline coaching feedback during turns
      */
     in_the_moment_feedback_enabled?: boolean;
     /**
@@ -1600,7 +1514,7 @@ export type ScenarioWithOwnerResponse = {
     /**
      * Whiteboard Enabled
      *
-     * Whether shared whiteboard is enabled
+     * Enable shared whiteboard for this scenario
      */
     whiteboard_enabled?: boolean;
 };
@@ -1686,7 +1600,7 @@ export type SimulationSessionCreateRequest = {
 /**
  * SimulationSessionResponse
  *
- * Response DTO describing a simulation practice run.
+ * Full response DTO describing a simulation practice run including frozen snapshots.
  */
 export type SimulationSessionResponse = {
     /**
@@ -1738,9 +1652,9 @@ export type SimulationSessionResponse = {
     /**
      * Scenario Id
      *
-     * Source scenario ID
+     * Source scenario ID (None if deleted)
      */
-    scenario_id: number;
+    scenario_id?: number | null;
     /**
      * Scenario Snapshot
      *
@@ -1749,6 +1663,64 @@ export type SimulationSessionResponse = {
     scenario_snapshot: {
         [key: string]: unknown;
     };
+    /**
+     * User Id
+     *
+     * Owning user ID
+     */
+    user_id: number;
+};
+
+/**
+ * SimulationSessionSummaryResponse
+ *
+ * Lightweight summary DTO returned by list endpoints without heavy JSONB snapshots.
+ */
+export type SimulationSessionSummaryResponse = {
+    /**
+     * App Version
+     *
+     * Application version at run creation
+     */
+    app_version: string;
+    /**
+     * Created At
+     *
+     * Creation timestamp
+     */
+    created_at: string;
+    /**
+     * Id
+     *
+     * Run UUID (shared as ADK session_id)
+     */
+    id: string;
+    /**
+     * Interaction mode
+     */
+    mode: SimulationMode;
+    /**
+     * Pinned orchestrator backend
+     */
+    orchestrator_backend: OrchestratorBackend;
+    /**
+     * Prompt Template Version
+     *
+     * Prompt template version at run creation
+     */
+    prompt_template_version: string;
+    /**
+     * Research Subject Id
+     *
+     * Opaque pseudonymized subject ID
+     */
+    research_subject_id: string;
+    /**
+     * Scenario Id
+     *
+     * Source scenario ID (None if deleted)
+     */
+    scenario_id?: number | null;
     /**
      * User Id
      *
@@ -3252,7 +3224,7 @@ export type ScenarioGetScenarioByIdResponses = {
     /**
      * Successful Response
      */
-    200: Scenario;
+    200: ScenarioWithOwnerResponse;
 };
 
 export type ScenarioGetScenarioByIdResponse = ScenarioGetScenarioByIdResponses[keyof ScenarioGetScenarioByIdResponses];
@@ -3277,7 +3249,7 @@ export type ScenarioSetCurrentScenarioByIdResponses = {
     /**
      * Successful Response
      */
-    200: Scenario;
+    200: ScenarioWithOwnerResponse;
 };
 
 export type ScenarioSetCurrentScenarioByIdResponse = ScenarioSetCurrentScenarioByIdResponses[keyof ScenarioSetCurrentScenarioByIdResponses];
@@ -3317,9 +3289,31 @@ export type ScenarioGetScenarioAgentsResponse = ScenarioGetScenarioAgentsRespons
 export type SessionsListSimulationSessionsData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Limit
+         *
+         * Maximum number of runs to return
+         */
+        limit?: number;
+        /**
+         * Offset
+         *
+         * Number of runs to skip
+         */
+        offset?: number;
+    };
     url: '/api/v1/sessions';
 };
+
+export type SessionsListSimulationSessionsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SessionsListSimulationSessionsError = SessionsListSimulationSessionsErrors[keyof SessionsListSimulationSessionsErrors];
 
 export type SessionsListSimulationSessionsResponses = {
     /**
@@ -3327,7 +3321,7 @@ export type SessionsListSimulationSessionsResponses = {
      *
      * Successful Response
      */
-    200: Array<SimulationSessionResponse>;
+    200: Array<SimulationSessionSummaryResponse>;
 };
 
 export type SessionsListSimulationSessionsResponse = SessionsListSimulationSessionsResponses[keyof SessionsListSimulationSessionsResponses];

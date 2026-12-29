@@ -1,5 +1,4 @@
 import { Component, computed, inject, input, OnInit, signal, DestroyRef } from '@angular/core';
-
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { Agent } from '../../../core/models/agent.model';
@@ -14,7 +13,6 @@ export interface StudentStatus {
 
 @Component({
   selector: 'app-classroom-status',
-  standalone: true,
   imports: [MatIconModule, MatTooltipModule],
   templateUrl: './classroom-status.html',
   styleUrl: './classroom-status.css',

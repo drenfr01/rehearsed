@@ -37,12 +37,20 @@ class SimulationSessionRepository:
         """Fetch a simulation run by its UUID."""
         return await self._session.get(SimulationSession, run_id)
 
-    async def list_runs_for_user(self, user_id: int) -> list[SimulationSession]:
-        """List all simulation runs owned by ``user_id`` ordered newest first."""
+    async def list_runs_for_user(
+        self,
+        user_id: int,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[SimulationSession]:
+        """List simulation runs owned by ``user_id`` ordered newest first with pagination."""
         statement = (
             select(SimulationSession)
             .where(col(SimulationSession.user_id) == user_id)
             .order_by(desc(col(SimulationSession.created_at)))
+            .limit(limit)
+            .offset(offset)
         )
         result = await self._session.execute(statement)
         return list(result.scalars().all())
@@ -60,8 +68,10 @@ class SimulationSessionRepository:
         initial_state: dict[str, Any] | None = None,
     ) -> WhiteboardState:
         """Initialize authoritative whiteboard state row for a simulation run."""
-        elements = list(initial_state.get("elements", [])) if isinstance(initial_state, dict) else []
-        strokes = list(initial_state.get("freehand_strokes", [])) if isinstance(initial_state, dict) else []
+        raw_elements = initial_state.get("elements") if isinstance(initial_state, dict) else None
+        raw_strokes = initial_state.get("freehand_strokes") if isinstance(initial_state, dict) else None
+        elements = list(raw_elements) if isinstance(raw_elements, list) else []
+        strokes = list(raw_strokes) if isinstance(raw_strokes, list) else []
         state = WhiteboardState(
             session_id=session_id,
             board_version=0,

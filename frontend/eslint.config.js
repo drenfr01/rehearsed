@@ -30,6 +30,10 @@ module.exports = defineConfig([
       '@angular-eslint/prefer-inject': 'error',
       '@angular-eslint/prefer-on-push-component-change-detection': 'error',
       '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
     },
   },
   {
@@ -37,15 +41,6 @@ module.exports = defineConfig([
     ignores: ['src/**/*.spec.ts'],
     rules: {
       'sonarjs/cognitive-complexity': ['error', 15],
-    },
-  },
-  {
-    files: ['src/**/*.spec.ts'],
-    rules: {
-      '@typescript-eslint/no-unused-vars': [
-        'error',
-        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
-      ],
     },
   },
   {

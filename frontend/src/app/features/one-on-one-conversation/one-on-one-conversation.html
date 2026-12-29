@@ -7,7 +7,7 @@
           @if (getAgentAvatarUrl()) {
             <img
               [src]="getAgentAvatarUrl()"
-              [alt]="$safeNavigationMigration(agent()?.name)"
+              [alt]="agent()?.name ?? 'Student'"
               class="agent-bar-avatar"
             />
           } @else {
@@ -78,7 +78,7 @@
                 @if (getAgentAvatarUrl()) {
                   <img
                     [src]="getAgentAvatarUrl()"
-                    [alt]="$safeNavigationMigration(agent()?.name)"
+                    [alt]="agent()?.name ?? 'Student'"
                     class="entry-avatar-img"
                   />
                 } @else {
@@ -113,7 +113,7 @@
 
         @if (isGeneratingFeedback()) {
           <div class="empty-transcript">
-            <mat-spinner diameter="40"></mat-spinner>
+            <mat-spinner diameter="40" />
             <p>Generating session feedback...</p>
           </div>
         }

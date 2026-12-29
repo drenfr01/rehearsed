@@ -1,7 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { provideRouter, Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { ScenarioSelection } from './scenario-selection';
@@ -56,9 +55,8 @@ describe('ScenarioSelection', () => {
     await TestBed.configureTestingModule({
       imports: [ScenarioSelection],
       providers: [
-        provideHttpClient(withXhr()),
+        provideHttpClient(),
         provideHttpClientTesting(),
-        provideAnimations(),
         provideRouter([]),
         { provide: ScenarioService, useValue: scenarioSpy },
         { provide: UserContentService, useValue: userContentSpy },
@@ -75,23 +73,33 @@ describe('ScenarioSelection', () => {
 
   afterEach(() => localStorage.clear());
 
-  it('loads scenarios and splits global vs personal computed lists', () => {
+  it('loads scenarios and renders global and local badges', () => {
     expect(scenarioSpy.getScenarios).toHaveBeenCalledTimes(1);
-    expect(component['globalScenarios']().map((s) => s.name)).toEqual(['Global Task']);
-    expect(component['myScenarios']().map((s) => s.name)).toEqual(['My Task']);
-    expect(component['isLoading']()).toBeFalse();
+    const cards = Array.from(
+      fixture.nativeElement.querySelectorAll('.scenario-card'),
+    ) as HTMLElement[];
+    expect(cards.length).toBe(2);
+    expect(cards[0].querySelector('.scenario-title')?.textContent?.trim()).toBe('Global Task');
+    expect(cards[0].querySelector('.scenario-type-badge.global')).not.toBeNull();
+    expect(cards[1].querySelector('.scenario-title')?.textContent?.trim()).toBe('My Task');
+    expect(cards[1].querySelector('.scenario-type-badge.local')).not.toBeNull();
   });
 
-  it('surfaces error message when loading scenarios fails', () => {
+  it('renders error message when loading scenarios fails', () => {
     scenarioSpy.getScenarios.and.returnValue(throwError(() => new Error('Load failed')));
     component.loadScenarios();
-    expect(component['error']()).toBe('Load failed');
-    expect(component['isLoading']()).toBeFalse();
+    fixture.detectChanges();
+
+    const errorEl = fixture.nativeElement.querySelector('.error-message') as HTMLElement;
+    expect(errorEl?.textContent?.trim()).toBe('Load failed');
+    expect(fixture.nativeElement.querySelector('.loading-container')).toBeNull();
   });
 
-  it('selects a scenario, sets current scenario, and navigates to overview', () => {
-    const scenario = makeScenario({ id: 2, name: 'My Task', owner_id: 5, is_global: false });
-    component.selectScenario(scenario);
+  it('selects a scenario via View Details button and navigates to overview', () => {
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('.view-details-button'),
+    ) as HTMLButtonElement[];
+    buttons[1].click();
 
     expect(scenarioSpy.setCurrentScenario).toHaveBeenCalledWith(2);
     expect(router.navigate).toHaveBeenCalledWith(['/app/scenario-overview'], { replaceUrl: true });
@@ -100,9 +108,9 @@ describe('ScenarioSelection', () => {
   it('copies a global scenario and reloads scenarios list', () => {
     const globalScenario = makeScenario({ id: 1, name: 'Global Task' });
     component.copyToMyScenarios(globalScenario);
+    fixture.detectChanges();
 
     expect(userContentSpy.copyGlobalScenario).toHaveBeenCalledWith(1);
     expect(scenarioSpy.getScenarios).toHaveBeenCalledTimes(2);
-    expect(component['isCopying']()).toBeFalse();
   });
 });

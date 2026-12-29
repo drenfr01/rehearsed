@@ -55,7 +55,9 @@ jobs:
 
       - name: Run linter with ruff
         working-directory: backend
-        run: uv run ruff check app tests migrations/env.py
+        run: |
+          uv run ruff check app tests migrations/env.py
+          uv run ruff check --select S101 --ignore-noqa app
 
       - name: Check formatting with ruff
         working-directory: backend

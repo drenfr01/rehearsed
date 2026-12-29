@@ -16,7 +16,10 @@ import { MatDialog } from '@angular/material/dialog';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ClassroomStatus } from './classroom-status/classroom-status';
-import { ScenarioFeedbackDialog } from './scenario-feedback-dialog/scenario-feedback-dialog';
+import {
+  SessionFeedbackDialog,
+  SessionFeedbackDialogData,
+} from '../../shared/dialogs/session-feedback-dialog/session-feedback-dialog';
 import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
 
 @Component({
@@ -337,6 +340,7 @@ export class Classroom implements OnInit {
       this.mediaRecorder.onstop = async () => {
         // Stop all tracks to release the microphone
         stream.getTracks().forEach((track) => track.stop());
+        if (this.destroyRef.destroyed) return;
 
         if (this.recordedChunks.length > 0) {
           const audioBlob = new Blob(this.recordedChunks, { type: mimeType });
@@ -507,7 +511,13 @@ export class Classroom implements OnInit {
   }
 
   private openFeedbackDialog() {
-    this.dialog.open(ScenarioFeedbackDialog, {
+    const data: SessionFeedbackDialogData = {
+      feedback: this.chatGraphService.loadedSummaryFeedback(),
+      newSessionRoute: '/app/scenario-selection',
+      onBeforeNavigate: () => this.chatGraphService.resetGraphMessages(),
+    };
+    this.dialog.open(SessionFeedbackDialog, {
+      data,
       width: '90vw',
       maxWidth: '1200px',
       height: '90vh',

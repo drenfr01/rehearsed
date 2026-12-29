@@ -1,24 +1,52 @@
 """Dependencies for API endpoints.
 
 This module provides dependency injection functions for request-scoped
-database sessions, Units of Work, and shared services across API routes.
+database sessions, Units of Work, shared services, ownership checks, and
+short-lived auth resolution across API routes.
 """
 
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass
+from typing import Protocol
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google.adk.artifacts import BaseArtifactService, GcsArtifactService, InMemoryArtifactService
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Environment, settings
+from app.core.logging import logger
 from app.models.scenario import Scenario
+from app.models.session import Session
+from app.models.user import User
+from app.services.content_service import ContentService
 from app.services.database import UnitOfWork, database_service
 from app.services.database.base import DatabaseService
+from app.services.database.session import SessionRepository
+from app.services.database.user import UserRepository
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
+from app.services.simulation_session_service import SimulationSessionService
+from app.utils.auth import TokenType, verify_token, verify_token_any_type
+from app.utils.sanitization import sanitize_string
 
 # Create singleton instances
 text_to_speech_service = GeminiTextToSpeech()
-_artifact_service: BaseArtifactService | None = None
+bearer_security = HTTPBearer()
+optional_bearer_security = HTTPBearer(auto_error=False)
+
+
+@dataclass(frozen=True, slots=True)
+class AuthContext:
+    """Resolved authentication identity preserving the session ID when present."""
+
+    user: User
+    session_id: str | None = None
+
+
+class _OwnedResource(Protocol):
+    """Protocol for resources that may be global (owner_id=None) or user-owned."""
+
+    owner_id: int | None
 
 
 def unauthorized_exception() -> HTTPException:
@@ -30,17 +58,36 @@ def unauthorized_exception() -> HTTPException:
     )
 
 
+def can_access_owned_resource(owner_id: int | None, user_id: int | None) -> bool:
+    """Return True if a global or user-owned resource is accessible to *user_id*."""
+    return owner_id is None or (user_id is not None and owner_id == user_id)
+
+
+def can_access_scenario(scenario: Scenario, user_id: int | None) -> bool:
+    """Return True if *scenario* is accessible to *user_id*."""
+    return can_access_owned_resource(scenario.owner_id, user_id)
+
+
+def assert_owned_resource_access[T: _OwnedResource](
+    resource: T | None,
+    user_id: int | None,
+    resource_name: str = "Resource",
+) -> T:
+    """Ensure an owned resource exists and is accessible to the caller."""
+    if resource is None:
+        raise HTTPException(status_code=404, detail=f"{resource_name} not found")
+    if not can_access_owned_resource(resource.owner_id, user_id):
+        raise HTTPException(status_code=403, detail=f"Access denied to this {resource_name.lower()}")
+    return resource
+
+
 def assert_scenario_access(scenario: Scenario | None, user_id: int | None) -> Scenario:
     """Ensure a scenario exists and is accessible to the caller.
 
     Global scenarios (``owner_id is None``) are accessible to all callers.
     User-local scenarios are accessible only to their owner.
     """
-    if scenario is None:
-        raise HTTPException(status_code=404, detail="Scenario not found")
-    if scenario.owner_id is not None and (user_id is None or scenario.owner_id != user_id):
-        raise HTTPException(status_code=403, detail="Access denied to this scenario")
-    return scenario
+    return assert_owned_resource_access(scenario, user_id, "Scenario")
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession]:
@@ -59,8 +106,18 @@ def get_uow(session: AsyncSession = Depends(get_db_session)) -> UnitOfWork:
     return UnitOfWork(session)
 
 
+def get_content_service(uow: UnitOfWork = Depends(get_uow)) -> ContentService:
+    """Provide a request-scoped ContentService bound to the active UnitOfWork."""
+    return ContentService(uow)
+
+
+def get_simulation_session_service(uow: UnitOfWork = Depends(get_uow)) -> SimulationSessionService:
+    """Provide a request-scoped SimulationSessionService bound to the active UnitOfWork."""
+    return SimulationSessionService(uow)
+
+
 def get_database_service() -> DatabaseService:
-    """Get the singleton database service instance (used by WebSockets and health checks)."""
+    """Get the singleton database service instance (used by WebSockets, slow routes, and health checks)."""
     return database_service
 
 
@@ -69,12 +126,152 @@ def get_text_to_speech_service() -> GeminiTextToSpeech:
     return text_to_speech_service
 
 
-def get_artifact_service() -> BaseArtifactService:
-    """Return ADK's GcsArtifactService in non-test configured envs, else InMemoryArtifactService."""
-    global _artifact_service
-    if _artifact_service is None:
-        if settings.GCS_ARTIFACTS_BUCKET and settings.ENVIRONMENT != Environment.TEST:
-            _artifact_service = GcsArtifactService(bucket_name=settings.GCS_ARTIFACTS_BUCKET)
-        else:
-            _artifact_service = InMemoryArtifactService()
-    return _artifact_service
+def create_artifact_service() -> BaseArtifactService:
+    """Construct the ADK artifact service for the active environment."""
+    if settings.GCS_ARTIFACTS_BUCKET and settings.ENVIRONMENT != Environment.TEST:
+        return GcsArtifactService(bucket_name=settings.GCS_ARTIFACTS_BUCKET)
+    return InMemoryArtifactService()
+
+
+def get_artifact_service(request: Request) -> BaseArtifactService:
+    """Return the lifespan-managed ADK artifact service stored on ``app.state``."""
+    service = getattr(request.app.state, "artifact_service", None)
+    if service is None:
+        service = create_artifact_service()
+        request.app.state.artifact_service = service
+    return service
+
+
+async def _lookup_auth_context_for_claim(db: DatabaseService, subject: str, token_type: str) -> AuthContext | None:
+    """Look up an AuthContext from a verified JWT claim inside a short-lived read session."""
+    async with db.session() as db_session:
+        if token_type == TokenType.SESSION:
+            session_id = sanitize_string(subject)
+            chat_session = await SessionRepository(db_session).get_session(session_id)
+            if chat_session is None:
+                return None
+            user = await UserRepository(db_session).get_user(chat_session.user_id)
+            return AuthContext(user=user, session_id=session_id) if user is not None else None
+        if token_type == TokenType.USER:
+            user = await UserRepository(db_session).get_user(int(subject))
+            return AuthContext(user=user, session_id=None) if user is not None else None
+    return None
+
+
+async def _resolve_auth_context_from_token(db: DatabaseService, raw_token: str) -> AuthContext | None:
+    """Verify any supported JWT and resolve its AuthContext, returning None for invalid tokens."""
+    try:
+        token = sanitize_string(raw_token)
+        result = verify_token_any_type(token)
+        if result is None:
+            logger.warning("invalid_token")
+            return None
+        subject, token_type = result
+        return await _lookup_auth_context_for_claim(db, subject, token_type)
+    except (ValueError, TypeError) as err:
+        logger.warning("token_validation_failed", error=str(err))
+        return None
+
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_security),
+    db: DatabaseService = Depends(get_database_service),
+) -> User:
+    """Resolve the current User from a user-type JWT in a short-lived session."""
+    try:
+        token = sanitize_string(credentials.credentials)
+        user_id = verify_token(token, expected_type=TokenType.USER)
+        if user_id is None:
+            logger.warning("invalid_token")
+            raise unauthorized_exception()
+        user_id_int = int(user_id)
+    except (ValueError, TypeError) as err:
+        logger.warning("token_validation_failed", error=str(err))
+        raise unauthorized_exception() from err
+
+    async with db.session() as db_session:
+        user = await UserRepository(db_session).get_user(user_id_int)
+    if user is None:
+        logger.warning("user_not_found", user_id=user_id_int)
+        raise unauthorized_exception()
+    return user
+
+
+async def get_current_session(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_security),
+    db: DatabaseService = Depends(get_database_service),
+) -> Session:
+    """Resolve the current Session from a session-type JWT in a short-lived session."""
+    try:
+        token = sanitize_string(credentials.credentials)
+        session_id = verify_token(token, expected_type=TokenType.SESSION)
+        if session_id is None:
+            logger.warning("session_id_not_found")
+            raise unauthorized_exception()
+        session_id = sanitize_string(session_id)
+    except (ValueError, TypeError) as err:
+        logger.warning("token_validation_failed", error=str(err))
+        raise unauthorized_exception() from err
+
+    async with db.session() as db_session:
+        session = await SessionRepository(db_session).get_session(session_id)
+    if session is None:
+        logger.warning("session_not_found", session_id=session_id)
+        raise unauthorized_exception()
+    return session
+
+
+async def get_current_auth_context(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_security),
+    db: DatabaseService = Depends(get_database_service),
+) -> AuthContext:
+    """Resolve an AuthContext from either a user token or a session token in a short-lived session."""
+    auth_context = await _resolve_auth_context_from_token(db, credentials.credentials)
+    if auth_context is None:
+        raise unauthorized_exception()
+    return auth_context
+
+
+async def get_current_user_from_any_token(
+    auth: AuthContext = Depends(get_current_auth_context),
+) -> User:
+    """Resolve a User from either a user token or a session token."""
+    return auth.user
+
+
+async def get_approved_user(
+    user: User = Depends(get_current_user_from_any_token),
+) -> User:
+    """Require an approved User resolved from either a session or user token."""
+    if not user.is_approved:
+        logger.warning("unapproved_user_access_attempt", user_id=user.id)
+        raise HTTPException(status_code=403, detail="Account pending approval")
+    return user
+
+
+async def get_current_admin_user(
+    session: Session = Depends(get_current_session),
+    db: DatabaseService = Depends(get_database_service),
+) -> User:
+    """Resolve an admin User from a verified session token in a short-lived session."""
+    async with db.session() as db_session:
+        user = await UserRepository(db_session).get_user(session.user_id)
+    if user is None:
+        raise unauthorized_exception()
+    if not user.is_admin:
+        logger.warning("unauthorized_admin_access_attempt", user_id=user.id)
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+
+async def get_optional_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(optional_bearer_security),
+    db: DatabaseService = Depends(get_database_service),
+) -> User | None:
+    """Return the authenticated user when Bearer credentials are provided, or None if anonymous.
+
+    Raises 401 when Bearer credentials are explicitly supplied but invalid or expired.
+    """
+    if credentials is None:
+        return None
+    return (await get_current_auth_context(credentials, db)).user

@@ -1,6 +1,5 @@
 import { ApplicationConfig, inject, provideBrowserGlobalErrorListeners } from '@angular/core';
 import { provideRouter } from '@angular/router';
-
 import { routes } from './app.routes';
 import {
   HttpErrorResponse,
@@ -9,7 +8,6 @@ import {
   HttpRequest,
   provideHttpClient,
   withInterceptors,
-  withXhr,
 } from '@angular/common/http';
 import { Observable, tap } from 'rxjs';
 import { AuthService } from './core/services/auth.service';
@@ -54,9 +52,6 @@ export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes),
-    provideHttpClient(
-      withXhr(),
-      withInterceptors([bearerTokenInterceptor, unauthorizedInterceptor]),
-    ),
+    provideHttpClient(withInterceptors([bearerTokenInterceptor, unauthorizedInterceptor])),
   ],
 };

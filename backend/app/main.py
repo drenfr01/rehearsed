@@ -3,9 +3,6 @@
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import (
-    Any,
-)
 
 from dotenv import load_dotenv
 from fastapi import (
@@ -21,6 +18,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.api.v1.api import api_router
+from app.api.v1.deps import create_artifact_service
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
@@ -43,6 +41,7 @@ langfuse = Langfuse(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Handle application startup and shutdown events."""
+    app.state.artifact_service = create_artifact_service()
     logger.info(
         "application_startup",
         project_name=settings.PROJECT_NAME,
@@ -74,7 +73,8 @@ app.state.limiter = limiter
 
 async def _handle_rate_limit_exceeded(request: Request, exc: Exception) -> Response:
     """Delegate RateLimitExceeded errors to slowapi's default handler."""
-    assert isinstance(exc, RateLimitExceeded)  # noqa: S101
+    if not isinstance(exc, RateLimitExceeded):
+        raise exc
     return _rate_limit_exceeded_handler(request, exc)
 
 

@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { ScenarioService } from './scenario.service';
 import { environment } from '../../../environments/environment';
@@ -22,7 +22,7 @@ describe('ScenarioService', () => {
   beforeEach(() => {
     localStorage.clear();
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(withXhr()), provideHttpClientTesting()],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
     });
     service = TestBed.inject(ScenarioService);
     httpTesting = TestBed.inject(HttpTestingController);
@@ -96,7 +96,7 @@ describe('ScenarioService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(withXhr()), provideHttpClientTesting()],
+        providers: [provideHttpClient(), provideHttpClientTesting()],
       });
       const freshService = TestBed.inject(ScenarioService);
 
@@ -108,7 +108,7 @@ describe('ScenarioService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(withXhr()), provideHttpClientTesting()],
+        providers: [provideHttpClient(), provideHttpClientTesting()],
       });
       const freshService = TestBed.inject(ScenarioService);
 

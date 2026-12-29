@@ -1,7 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
 import { AdminAppConfig } from './admin-app-config';
 import { environment } from '../../../environments/environment';
@@ -61,12 +60,7 @@ describe('AdminAppConfig', () => {
     localStorage.clear();
     await TestBed.configureTestingModule({
       imports: [AdminAppConfig],
-      providers: [
-        provideHttpClient(withXhr()),
-        provideHttpClientTesting(),
-        provideAnimations(),
-        provideRouter([]),
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
 
     httpTesting = TestBed.inject(HttpTestingController);
@@ -124,8 +118,9 @@ describe('AdminAppConfig', () => {
       llm_model_name: 'gemini-4-neon',
       thinking_level: 'low',
     });
-    expect(voiceRow.selectedModelId).toBe(2);
-    expect(voiceRow.selectedThinkingLevel).toBe('low');
+    const updatedRow = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    expect(updatedRow.selectedModelId).toBe(2);
+    expect(updatedRow.selectedThinkingLevel).toBe('low');
   });
 
   it('should persist thinking level change for the active model', () => {
@@ -145,7 +140,37 @@ describe('AdminAppConfig', () => {
       llm_model_name: 'gemini-4-neon',
       thinking_level: 'xhigh',
     });
-    expect(summaryRow.selectedThinkingLevel).toBe('xhigh');
+    const updatedRow = component.agentRows().find((r) => r.agent_type === 'summary_feedback')!;
+    expect(updatedRow.selectedThinkingLevel).toBe('xhigh');
+  });
+
+  it('should expose allowedThinkingLevels via displayRows computed signal', () => {
+    flushInit();
+    const summaryDisplay = component
+      .displayRows()
+      .find((r) => r.agent_type === 'summary_feedback')!;
+    expect(summaryDisplay.allowedThinkingLevels).toEqual(['low', 'medium', 'high', 'xhigh']);
+    const voiceDisplay = component.displayRows().find((r) => r.agent_type === 'voice_ingress')!;
+    expect(voiceDisplay.allowedThinkingLevels).toEqual(['minimal', 'low', 'medium', 'high']);
+  });
+
+  it('should roll back model and thinking level when update fails', () => {
+    flushInit();
+    const voiceRow = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    component.onModelChange(voiceRow, 2);
+
+    const optimistic = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    expect(optimistic.selectedModelId).toBe(2);
+    expect(optimistic.selectedThinkingLevel).toBe('low');
+
+    httpTesting
+      .expectOne(`${environment.baseUrl}/api/v1/llm-config`)
+      .flush({ detail: 'Server error' }, { status: 500, statusText: 'Internal Server Error' });
+
+    const rolledBack = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    expect(rolledBack.selectedModelId).toBe(1);
+    expect(rolledBack.selectedThinkingLevel).toBe('minimal');
+    expect(component.savingAgentType()).toBeNull();
   });
 
   it('should set savingAgentType during update', () => {

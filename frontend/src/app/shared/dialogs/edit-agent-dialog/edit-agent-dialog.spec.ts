@@ -1,5 +1,4 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { EditAgentDialog, EditAgentDialogData, EditAgentDialogResult } from './edit-agent-dialog';
 
@@ -46,7 +45,6 @@ describe('EditAgentDialog', () => {
     await TestBed.configureTestingModule({
       imports: [EditAgentDialog],
       providers: [
-        provideAnimations(),
         { provide: MatDialogRef, useValue: dialogRefSpy },
         { provide: MAT_DIALOG_DATA, useValue: mockData },
       ],

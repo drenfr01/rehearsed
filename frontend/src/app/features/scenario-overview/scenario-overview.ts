@@ -6,7 +6,6 @@ import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatIconModule } from '@angular/material/icon';
-
 import { ScenarioService } from '../../core/services/scenario.service';
 import { Scenario } from '../../core/models/scenario.model';
 import { Agent } from '../../core/models/agent.model';

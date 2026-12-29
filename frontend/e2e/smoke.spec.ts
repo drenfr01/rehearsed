@@ -38,6 +38,60 @@ const MOCK_AGENT = {
   is_global: true,
 };
 
+const MOCK_INITIAL_CHAT_RESPONSE = {
+  messages: [{ role: 'assistant', content: 'I put 3 fish in each tank!', student_name: 'Maya' }],
+  student_responses: [
+    {
+      student_response: 'I put 3 fish in each tank!',
+      student_details: MOCK_AGENT,
+      student_personality: MOCK_AGENT.agent_personality,
+      audio_base64: '',
+    },
+  ],
+  inline_feedback: [],
+  interrupt_task: 'student_response',
+  interrupt_value: 'I put 3 fish in each tank!',
+  interrupt_value_type: 'text',
+};
+
+const MOCK_FOLLOWUP_CHAT_RESPONSE = {
+  messages: [
+    {
+      role: 'assistant',
+      content: 'Because 4 tanks times 3 fish equals 12 fish!',
+      student_name: 'Maya',
+    },
+  ],
+  student_responses: [
+    {
+      student_response: 'Because 4 tanks times 3 fish equals 12 fish!',
+      student_details: MOCK_AGENT,
+      student_personality: MOCK_AGENT.agent_personality,
+      audio_base64: '',
+    },
+  ],
+  inline_feedback: ['Nice move asking Maya to justify her grouping.'],
+  interrupt_task: 'student_response',
+  interrupt_value: 'Because 4 tanks times 3 fish equals 12 fish!',
+  interrupt_value_type: 'text',
+};
+
+const MOCK_SUMMARY_CHAT_RESPONSE = {
+  messages: [],
+  student_responses: [],
+  inline_feedback: [],
+  summary_feedback: {
+    lesson_summary: 'Great division discussion with equal groups.',
+    key_moments: 'Students justified their tank counts clearly.',
+    overall_feedback: 'Strong questioning moves throughout.',
+    your_strengths: 'Open-ended prompts',
+    areas_for_growth: 'Invite peer critique',
+    next_steps: 'Ask another student to compare strategies.',
+    celebration: 'Awesome rehearsal!',
+  },
+  learning_goals_achieved: true,
+};
+
 async function mockAuthAndScenarios(page: Page) {
   await page.route('**/api/v1/auth/login', async (route) => {
     await route.fulfill({
@@ -93,6 +147,27 @@ async function mockAuthAndScenarios(page: Page) {
   });
 }
 
+async function mockClassroomChat(page: Page) {
+  await page.route('**/api/v1/chatbot/chat', async (route) => {
+    const body = route.request().postDataJSON() as {
+      is_resumption?: boolean;
+      resumption_text?: string;
+    };
+
+    const payload = !body.is_resumption
+      ? MOCK_INITIAL_CHAT_RESPONSE
+      : body.resumption_text === 'goals achieved'
+        ? MOCK_SUMMARY_CHAT_RESPONSE
+        : MOCK_FOLLOWUP_CHAT_RESPONSE;
+
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(payload),
+    });
+  });
+}
+
 async function loginThroughUi(page: Page) {
   await page.goto('/');
   await page.getByPlaceholder('teacher@example.com').fill('teacher@example.com');
@@ -105,87 +180,7 @@ test('Classroom smoke flow: login, select scenario, chat turn, feedback, and end
   page,
 }) => {
   await mockAuthAndScenarios(page);
-
-  await page.route('**/api/v1/chatbot/chat', async (route) => {
-    const body = route.request().postDataJSON() as {
-      is_resumption?: boolean;
-      resumption_text?: string;
-    };
-
-    if (!body.is_resumption) {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          messages: [
-            { role: 'assistant', content: 'I put 3 fish in each tank!', student_name: 'Maya' },
-          ],
-          student_responses: [
-            {
-              student_response: 'I put 3 fish in each tank!',
-              student_details: MOCK_AGENT,
-              student_personality: MOCK_AGENT.agent_personality,
-              audio_base64: '',
-            },
-          ],
-          inline_feedback: [],
-          interrupt_task: 'student_response',
-          interrupt_value: 'I put 3 fish in each tank!',
-          interrupt_value_type: 'text',
-        }),
-      });
-      return;
-    }
-
-    if (body.resumption_text === 'goals achieved') {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          messages: [],
-          student_responses: [],
-          inline_feedback: [],
-          summary_feedback: {
-            lesson_summary: 'Great division discussion with equal groups.',
-            key_moments: 'Students justified their tank counts clearly.',
-            overall_feedback: 'Strong questioning moves throughout.',
-            your_strengths: 'Open-ended prompts',
-            areas_for_growth: 'Invite peer critique',
-            next_steps: 'Ask another student to compare strategies.',
-            celebration: 'Awesome rehearsal!',
-          },
-          learning_goals_achieved: true,
-        }),
-      });
-      return;
-    }
-
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        messages: [
-          {
-            role: 'assistant',
-            content: 'Because 4 tanks times 3 fish equals 12 fish!',
-            student_name: 'Maya',
-          },
-        ],
-        student_responses: [
-          {
-            student_response: 'Because 4 tanks times 3 fish equals 12 fish!',
-            student_details: MOCK_AGENT,
-            student_personality: MOCK_AGENT.agent_personality,
-            audio_base64: '',
-          },
-        ],
-        inline_feedback: ['Nice move asking Maya to justify her grouping.'],
-        interrupt_task: 'student_response',
-        interrupt_value: 'Because 4 tanks times 3 fish equals 12 fish!',
-        interrupt_value_type: 'text',
-      }),
-    });
-  });
+  await mockClassroomChat(page);
 
   await loginThroughUi(page);
 

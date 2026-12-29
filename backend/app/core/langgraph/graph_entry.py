@@ -6,7 +6,6 @@ from collections.abc import AsyncGenerator
 from typing import (
     Literal,
 )
-from urllib.parse import quote_plus
 
 import psycopg
 from asgiref.sync import sync_to_async
@@ -17,6 +16,7 @@ from langchain_core.messages import (
     convert_to_openai_messages,
 )
 from langfuse import observe, propagate_attributes
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, StateSnapshot
 from psycopg import sql as psycopg_sql
@@ -26,6 +26,7 @@ from app.core.config import (
     Environment,
     settings,
 )
+from app.core.database_url import PostgresConnectionConfig, build_postgres_url
 from app.core.langgraph.graph import LangGraphBuilder
 from app.core.langgraph.tools import tools
 from app.core.llm import create_chat_llm
@@ -105,20 +106,18 @@ class LangGraphAgent:
                 # Configure pool size based on environment
                 max_size = settings.POSTGRES_POOL_SIZE
 
-                if settings.ENVIRONMENT == Environment.PRODUCTION:
-                    # Note: psycopg_pool uses libpq connection strings, NOT SQLAlchemy URLs
-                    # So we use 'postgresql://' here, not 'postgresql+psycopg2://'
-                    connection_url = (
-                        f"postgresql://{quote_plus(settings.POSTGRES_USER)}:{quote_plus(settings.POSTGRES_PASSWORD)}"
-                        f"@/{settings.POSTGRES_DB}?host=/cloudsql/{settings.POSTGRES_HOST}"
-                    )
-
-                else:
-                    connection_url = (
-                        "postgresql://"
-                        f"{quote_plus(settings.POSTGRES_USER)}:{quote_plus(settings.POSTGRES_PASSWORD)}"
-                        f"@{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
-                    )
+                # psycopg_pool uses libpq connection strings (postgresql://), not SQLAlchemy driver URLs.
+                connection_url = build_postgres_url(
+                    PostgresConnectionConfig(
+                        host=settings.POSTGRES_HOST,
+                        port=settings.POSTGRES_PORT,
+                        database=settings.POSTGRES_DB,
+                        user=settings.POSTGRES_USER,
+                        password=settings.POSTGRES_PASSWORD,
+                        environment=settings.ENVIRONMENT.value,
+                    ),
+                    drivername="postgresql",
+                )
 
                 self._connection_pool = AsyncConnectionPool(
                     connection_url,
@@ -134,6 +133,7 @@ class LangGraphAgent:
                     },
                 )
                 await self._connection_pool.open()
+                await AsyncPostgresSaver(self._connection_pool).setup()
                 logger.info("connection_pool_created", max_size=max_size, environment=settings.ENVIRONMENT.value)
             except Exception as e:
                 logger.error("connection_pool_creation_failed", error=str(e), environment=settings.ENVIRONMENT.value)

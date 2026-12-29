@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, signal, computed } from '@angular/core';
+import { Component, DestroyRef, inject, signal, computed, OnInit } from '@angular/core';
 import { FormControl, FormGroup, Validators, ReactiveFormsModule } from '@angular/forms';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { UserContentService } from '../../core/services/user-content.service';
@@ -11,7 +11,6 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-
 import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
 import { Router } from '@angular/router';
 
@@ -32,7 +31,7 @@ import { Router } from '@angular/router';
   templateUrl: './scenario-selection.html',
   styleUrl: './scenario-selection.css',
 })
-export class ScenarioSelection {
+export class ScenarioSelection implements OnInit {
   protected isLoading = signal(false);
   protected isCopying = signal(false);
   protected error = signal<string>('');

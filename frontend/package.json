@@ -8,10 +8,10 @@
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
     "e2e": "playwright test",
-    "format": "prettier --write \"src/**/*.{ts,html,scss,css}\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.js knip.json",
-    "format:check": "prettier --check \"src/**/*.{ts,html,scss,css}\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.js knip.json",
-    "lint": "eslint \"src/**/*.{ts,html}\" \"e2e/**/*.ts\"",
-    "knip": "knip"
+    "format": "prettier --write \"src/**/*.{ts,html,scss,css}\" \"public/worklets/*.js\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.js knip.json",
+    "format:check": "prettier --check \"src/**/*.{ts,html,scss,css}\" \"public/worklets/*.js\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.js knip.json",
+    "lint": "eslint --max-warnings=0 \"src/**/*.{ts,html}\" \"e2e/**/*.ts\"",
+    "knip": "knip && knip --production --exclude binaries,exports"
   },
   "prettier": {
     "printWidth": 100,
@@ -27,7 +27,6 @@
   },
   "private": true,
   "dependencies": {
-    "@angular/animations": "^22.3.4",
     "@angular/cdk": "^22.3.5",
     "@angular/common": "^22.3.4",
     "@angular/compiler": "^22.3.4",
@@ -51,7 +50,6 @@
     "angular-eslint": "^22.9.0",
     "eslint": "^10.17.0",
     "eslint-plugin-sonarjs": "^4.2.3",
-    "istanbul-lib-instrument": "^6.0.3",
     "jasmine-core": "~5.9.0",
     "karma": "~6.4.0",
     "karma-chrome-launcher": "~3.2.0",

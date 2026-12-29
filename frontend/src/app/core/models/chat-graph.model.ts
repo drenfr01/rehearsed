@@ -1,29 +1,30 @@
-import type { SummaryFeedbackResponse } from '../api';
+import type {
+  SessionSummaryFeedbackResponse,
+  SessionTurnRequest,
+  SimulationSessionCreateRequest,
+  SimulationSessionResponse,
+  SummaryFeedbackResponse,
+} from '@core/api';
 
-export type { SummaryFeedbackResponse };
+export type {
+  SessionSummaryFeedbackResponse,
+  SessionTurnRequest,
+  SimulationSessionCreateRequest,
+  SimulationSessionResponse,
+  SummaryFeedbackResponse,
+};
 
-type role = 'user' | 'assistant';
+type MessageRole = 'user' | 'assistant';
 
 export interface Message {
-  role: role;
+  role: MessageRole;
   content: string;
   student_name?: string;
+  student_id?: string;
+  turn_id?: string;
+  has_audio?: boolean;
   audio_base64?: string;
   audio_id?: string;
-}
-
-interface Agent {
-  id: string;
-  name: string;
-  objective: string;
-  instructions: string;
-  constraints: string;
-}
-
-interface AgentPersonality {
-  id: string;
-  name: string;
-  personality_description: string;
 }
 
 export interface ChatRequest {
@@ -32,37 +33,96 @@ export interface ChatRequest {
   resumption_text: string;
   resumption_approved: boolean;
   audio_base64?: string;
+  scenario_id?: number;
 }
 
-interface StudentResponse {
+interface LegacyStudentResponse {
   student_response: string;
-  student_details: Agent;
-  student_personality: AgentPersonality;
-  audio_base64: string;
+  student_details: { id: string; name: string };
+  audio_base64?: string;
   audio_id?: string;
 }
 
 export interface ChatResponse {
-  messages: Message[];
-  interrupt_task: string;
-  interrupt_value: string;
-  interrupt_value_type: 'text' | 'image' | 'audio' | 'video';
-  student_responses: StudentResponse[];
-  inline_feedback: string[];
-  feedback_request_id: string;
-  summary_feedback: SummaryFeedbackResponse | string;
-  summary: string;
-  answering_student: number;
-  appropriate_response: boolean;
-  appropriate_explanation: string;
-  learning_goals_achieved: boolean;
-  transcribed_text: string;
-  interrupt: object[];
+  student_responses?: LegacyStudentResponse[];
+  inline_feedback?: string[];
+  transcribed_text?: string;
 }
 
 export type FeedbackStatus = 'pending' | 'ready' | 'failed';
 
-export interface FeedbackResponse {
-  status: FeedbackStatus;
-  feedback: string[];
+export const SSE_EVENT_TYPES = {
+  STUDENT_TEXT_DELTA: 'student_text_delta',
+  STUDENT_RESPONSE: 'student_response',
+  STUDENT_AUDIO: 'student_audio',
+  INLINE_FEEDBACK: 'inline_feedback',
+  GUARDRAIL_BLOCKED: 'guardrail_blocked',
+  WARNING: 'warning',
+  ERROR: 'error',
+  DONE: 'done',
+} as const;
+
+export interface StudentTextDeltaPayload {
+  turn_id: string;
+  delta: string;
+  student_id?: string;
+  student_name?: string;
+  voice_name?: string;
 }
+
+export interface StudentResponsePayload {
+  turn_id: string;
+  student_id: string;
+  student_name: string;
+  text: string;
+  display_text_color?: string;
+  voice_name?: string;
+}
+
+interface StudentAudioPayload {
+  turn_id: string;
+  student_id?: string;
+  voice_name?: string;
+  mime_type?: string;
+  audio_base64: string;
+}
+
+interface InlineFeedbackPayload {
+  turn_id: string;
+  items: string[];
+}
+
+interface GuardrailBlockedPayload {
+  turn_id: string;
+  message: string;
+  board_version?: number;
+}
+
+interface TurnWarningPayload {
+  turn_id: string;
+  code: string;
+  message: string;
+}
+
+interface TurnErrorPayload {
+  turn_id: string;
+  message: string;
+  board_version?: number;
+}
+
+interface TurnDonePayload {
+  turn_id: string;
+  status: 'completed' | 'blocked' | 'failed';
+  replayed?: boolean;
+  board_version?: number;
+}
+
+export type SseTurnEvent =
+  | { event: typeof SSE_EVENT_TYPES.STUDENT_TEXT_DELTA; data: StudentTextDeltaPayload }
+  | { event: typeof SSE_EVENT_TYPES.STUDENT_RESPONSE; data: StudentResponsePayload }
+  | { event: typeof SSE_EVENT_TYPES.STUDENT_AUDIO; data: StudentAudioPayload }
+  | { event: typeof SSE_EVENT_TYPES.INLINE_FEEDBACK; data: InlineFeedbackPayload }
+  | { event: typeof SSE_EVENT_TYPES.GUARDRAIL_BLOCKED; data: GuardrailBlockedPayload }
+  | { event: typeof SSE_EVENT_TYPES.WARNING; data: TurnWarningPayload }
+  | { event: typeof SSE_EVENT_TYPES.ERROR; data: TurnErrorPayload }
+  | { event: typeof SSE_EVENT_TYPES.DONE; data: TurnDonePayload };

@@ -847,3 +847,19 @@ mat-card-content {
     min-width: auto;
   }
 }
+
+.warning-banner {
+  background-color: #fff8e1;
+  border: 1px solid #ffca28;
+  border-radius: 8px;
+  color: #6d4c00;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+}
+
+.warning-item {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  font-size: 0.9rem;
+}

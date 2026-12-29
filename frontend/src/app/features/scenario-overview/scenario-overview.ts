@@ -1,19 +1,27 @@
-import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  inject,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Router, RouterModule } from '@angular/router';
-import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatIconModule } from '@angular/material/icon';
-import { Message } from '@core/models/chat-graph.model';
+import { Router, RouterModule } from '@angular/router';
 import { ChatGraphService } from '@core/services/chat-graph.service';
 import { ScenarioService } from '@core/services/scenario.service';
 import { extractHttpErrorMessage } from '@core/utils/http-error.util';
 import { safeResourceValue } from '@core/utils/resource.util';
 import { AvatarUrlPipe } from '@shared/pipes/avatar-url.pipe';
+import { finalize } from 'rxjs';
 
 @Component({
   selector: 'app-scenario-overview',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     MatCardModule,
     MatButtonModule,
@@ -54,30 +62,18 @@ export class ScenarioOverview {
     this.isLoading.set(true);
     this.submitError.set('');
 
-    const newMessage: Message = {
-      role: 'user',
-      content: currentScenario.initial_prompt,
-    };
-
     this.chatGraphService
-      .sendGraphRequest(
-        {
-          messages: [newMessage],
-          is_resumption: false,
-          resumption_text: '',
-          resumption_approved: false,
-        },
-        true,
+      .startClassroomRun(currentScenario.id, currentScenario.initial_prompt)
+      .pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.isLoading.set(false)),
       )
-      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
+        next: () => {
+          void this.router.navigate(['/app/classroom']);
+        },
         error: (error: unknown) => {
           this.submitError.set(extractHttpErrorMessage(error, 'Failed to start simulation'));
-          this.isLoading.set(false);
-        },
-        complete: () => {
-          this.isLoading.set(false);
-          this.router.navigate(['/app/classroom']);
         },
       });
   }

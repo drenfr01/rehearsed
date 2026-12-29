@@ -1,95 +1,98 @@
-import { test, expect, Page } from '@playwright/test';
-import type { ChatResponse, SummaryFeedbackApiResponse } from '../src/app/core/api';
+import { expect, Page, test } from '@playwright/test';
+import type { SummaryFeedbackApiResponse } from '../src/app/core/api';
 import {
   fulfillJson,
   loginThroughUi,
   makeAgent,
-  makeChatAgent,
-  makeChatPersonality,
   makeScenario,
   mockAuthRoutes,
 } from './fixtures/api-mocks';
 
 const MOCK_SCENARIO = makeScenario();
 const MOCK_AGENT = makeAgent();
-const MOCK_CHAT_AGENT = makeChatAgent();
-const MOCK_CHAT_PERSONALITY = makeChatPersonality();
 
-const MOCK_INITIAL_CHAT_RESPONSE: ChatResponse = {
-  messages: [{ role: 'assistant', content: 'I put 3 fish in each tank!' }],
-  student_responses: [
-    {
-      student_response: 'I put 3 fish in each tank!',
-      student_details: MOCK_CHAT_AGENT,
-      student_personality: MOCK_CHAT_PERSONALITY,
-      audio_base64: '',
-    },
-  ],
-  inline_feedback: [],
-  interrupt_task: 'student_response',
-  interrupt_value: 'I put 3 fish in each tank!',
-  interrupt_value_type: 'text',
-};
+function ssePayload(events: Array<{ event: string; data: Record<string, unknown> }>): string {
+  return events
+    .map((item) => `event: ${item.event}\ndata: ${JSON.stringify(item.data)}\n\n`)
+    .join('');
+}
 
-const MOCK_FOLLOWUP_CHAT_RESPONSE: ChatResponse = {
-  messages: [
-    {
-      role: 'assistant',
-      content: 'Because 4 tanks times 3 fish equals 12 fish!',
-    },
-  ],
-  student_responses: [
-    {
-      student_response: 'Because 4 tanks times 3 fish equals 12 fish!',
-      student_details: MOCK_CHAT_AGENT,
-      student_personality: MOCK_CHAT_PERSONALITY,
-      audio_base64: '',
-    },
-  ],
-  inline_feedback: ['Nice move asking Maya to justify her grouping.'],
-  interrupt_task: 'student_response',
-  interrupt_value: 'Because 4 tanks times 3 fish equals 12 fish!',
-  interrupt_value_type: 'text',
-};
+async function mockClassroomSse(page: Page): Promise<void> {
+  await page.route('**/api/v1/sessions', async (route) => {
+    if (route.request().method() === 'POST') {
+      await fulfillJson(
+        route,
+        {
+          id: 'run-e2e-1',
+          user_id: 2,
+          scenario_id: MOCK_SCENARIO.id,
+          mode: 'classroom',
+          orchestrator_backend: 'adk',
+          research_subject_id: 'subj_e2e',
+          app_version: 'test',
+          prompt_template_version: 'v1',
+          scenario_snapshot: {},
+          resolved_llm_config: {},
+          created_at: '2026-01-01T00:00:00Z',
+        },
+        201,
+      );
+      return;
+    }
+    await route.continue();
+  });
 
-const MOCK_SUMMARY_CHAT_RESPONSE: ChatResponse = {
-  messages: [],
-  student_responses: [],
-  inline_feedback: [],
-  summary_feedback: {
-    lesson_summary: 'Great division discussion with equal groups.',
-    key_moments: 'Students justified their tank counts clearly.',
-    overall_feedback: 'Strong questioning moves throughout.',
-    your_strengths: 'Open-ended prompts',
-    areas_for_growth: 'Invite peer critique',
-    next_steps: 'Ask another student to compare strategies.',
-    celebration: 'Awesome rehearsal!',
-  },
-  learning_goals_achieved: true,
-};
+  await page.route('**/api/v1/sessions/run-e2e-1/turn', async (route) => {
+    const body = route.request().postDataJSON() as { turn_id: string; teacher_text: string };
+    const isInitial = body.teacher_text === MOCK_SCENARIO.initial_prompt;
+    const reply = isInitial
+      ? 'I think 12 divided by 3 gives 4 tanks.'
+      : 'Because 4 tanks times 3 fish equals 12 fish!';
+    const feedback = isInitial
+      ? 'Ask students to explain what each number represents.'
+      : 'Nice move asking Maya to justify her grouping.';
 
-async function mockClassroomChat(page: Page) {
-  await page.route('**/api/v1/chatbot/chat', async (route) => {
-    const body = route.request().postDataJSON() as {
-      is_resumption?: boolean;
-      resumption_text?: string;
-    };
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: ssePayload([
+        { event: 'student_text_delta', data: { turn_id: body.turn_id, delta: reply } },
+        {
+          event: 'student_response',
+          data: {
+            turn_id: body.turn_id,
+            student_id: MOCK_AGENT.id,
+            student_name: MOCK_AGENT.name,
+            text: reply,
+          },
+        },
+        { event: 'inline_feedback', data: { turn_id: body.turn_id, items: [feedback] } },
+        { event: 'done', data: { turn_id: body.turn_id, status: 'completed', board_version: 0 } },
+      ]),
+    });
+  });
 
-    const payload = !body.is_resumption
-      ? MOCK_INITIAL_CHAT_RESPONSE
-      : body.resumption_text === 'goals achieved'
-        ? MOCK_SUMMARY_CHAT_RESPONSE
-        : MOCK_FOLLOWUP_CHAT_RESPONSE;
-
-    await fulfillJson(route, payload);
+  await page.route('**/api/v1/sessions/run-e2e-1/summary-feedback', async (route) => {
+    await fulfillJson(route, {
+      run_id: 'run-e2e-1',
+      summary_feedback: {
+        lesson_summary: 'Great division discussion with equal groups.',
+        key_moments: 'Students justified their tank counts clearly.',
+        overall_feedback: 'Strong questioning moves throughout.',
+        your_strengths: 'Open-ended prompts',
+        areas_for_growth: 'Invite peer critique',
+        next_steps: 'Ask another student to compare strategies.',
+        celebration: 'Awesome rehearsal!',
+      },
+    });
   });
 }
 
-test('Classroom smoke flow: login, select scenario, chat turn, feedback, and end scenario', async ({
+test('Classroom smoke flow: login, select scenario, SSE turn, feedback, and end scenario', async ({
   page,
 }) => {
   await mockAuthRoutes(page, { scenarios: [MOCK_SCENARIO], agents: [MOCK_AGENT] });
-  await mockClassroomChat(page);
+  await mockClassroomSse(page);
 
   await loginThroughUi(page);
   await expect(page).toHaveURL(/\/app\/scenario-selection/);
@@ -100,6 +103,7 @@ test('Classroom smoke flow: login, select scenario, chat turn, feedback, and end
 
   await page.getByRole('button', { name: /begin simulation/i }).click();
   await expect(page).toHaveURL(/\/app\/classroom/);
+  await expect(page.getByText('I think 12 divided by 3 gives 4 tanks.')).toBeVisible();
 
   await page
     .getByPlaceholder('Type your response or question to the students...')

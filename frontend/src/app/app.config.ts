@@ -1,5 +1,12 @@
-import { ApplicationConfig, inject, provideBrowserGlobalErrorListeners } from '@angular/core';
+import {
+  ApplicationConfig,
+  Injector,
+  inject,
+  provideBrowserGlobalErrorListeners,
+} from '@angular/core';
 import { provideRouter } from '@angular/router';
+import { SSE_AUTH_CONFIG } from '@core/services/sse-client.service';
+import { readStorageString } from '@core/utils/chat-graph.util';
 import { routes } from './app.routes';
 import {
   HttpErrorResponse,
@@ -53,5 +60,15 @@ export const appConfig: ApplicationConfig = {
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes),
     provideHttpClient(withInterceptors([bearerTokenInterceptor, unauthorizedInterceptor])),
+    {
+      provide: SSE_AUTH_CONFIG,
+      useFactory: () => {
+        const injector = inject(Injector);
+        return {
+          getToken: () => readStorageString('token'),
+          onUnauthorized: () => injector.get(AuthService).logout(),
+        };
+      },
+    },
   ],
 };

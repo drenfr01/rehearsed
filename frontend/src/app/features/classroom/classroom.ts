@@ -1,31 +1,54 @@
-import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
-import { AgentResponse } from '@core/api';
-import { ChatGraphService } from '@core/services/chat-graph.service';
-import { ScenarioService } from '@core/services/scenario.service';
-import { ChatRequest } from '@core/models/chat-graph.model';
-import { getAgentColorClass } from '@core/utils/agent-display-colors.util';
-import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
-import { safeResourceValue } from '@core/utils/resource.util';
-import { firstValueFrom } from 'rxjs';
-import { MatCardModule } from '@angular/material/card';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatInputModule } from '@angular/material/input';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  afterNextRender,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
+import { MatDialog } from '@angular/material/dialog';
+import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
+import { MatInputModule } from '@angular/material/input';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { MatDialog } from '@angular/material/dialog';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
-import { ClassroomStatus } from './classroom-status/classroom-status';
+import { AgentResponse } from '@core/api';
+import { Message } from '@core/models/chat-graph.model';
+import { ChatGraphService } from '@core/services/chat-graph.service';
+import { ClassroomAudioService } from '@core/services/classroom-audio.service';
+import { ScenarioService } from '@core/services/scenario.service';
+import { getAgentColorClass } from '@core/utils/agent-display-colors.util';
+import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
+import { extractHttpErrorMessage } from '@core/utils/http-error.util';
+import { safeResourceValue } from '@core/utils/resource.util';
 import {
   SessionFeedbackDialog,
   SessionFeedbackDialogData,
-} from '../../shared/dialogs/session-feedback-dialog/session-feedback-dialog';
+} from '@shared/dialogs/session-feedback-dialog/session-feedback-dialog';
+import { finalize } from 'rxjs';
+import { ClassroomStatus } from './classroom-status/classroom-status';
+
+interface ClassroomMessageViewModel {
+  message: Message;
+  trackKey: string;
+  speakerLabel: string;
+  avatarUrl: string;
+  colorClass: string;
+  audioKey: string | null;
+  hasAudio: boolean;
+  isPlaying: boolean;
+  audioIcon: string;
+  audioTooltip: string;
+}
 
 @Component({
   selector: 'app-classroom',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     MatCardModule,
     MatFormFieldModule,
@@ -34,7 +57,6 @@ import {
     MatIconModule,
     MatSlideToggleModule,
     MatTooltipModule,
-    CommonModule,
     FormsModule,
     ClassroomStatus,
   ],
@@ -42,452 +64,192 @@ import {
   styleUrl: './classroom.css',
 })
 export class Classroom {
-  protected isLoading = signal(false);
-  protected error = signal<string>('');
-  private chatGraphService = inject(ChatGraphService);
-  private scenarioService = inject(ScenarioService);
-  private destroyRef = inject(DestroyRef);
-  private router = inject(Router);
-  private dialog = inject(MatDialog);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly chatGraphService = inject(ChatGraphService);
+  private readonly scenarioService = inject(ScenarioService);
+  private readonly audioService = inject(ClassroomAudioService);
+  private readonly dialog = inject(MatDialog);
+
+  protected readonly isLoading = signal(false);
+  protected readonly userInput = signal('');
+  protected readonly error = signal('');
+
+  protected readonly messages = this.chatGraphService.loadedGraphMessages;
+  protected readonly inlineFeedback = this.chatGraphService.loadedInlineFeedback;
+  protected readonly feedbackStatus = this.chatGraphService.loadedFeedbackStatus;
+  protected readonly transcribedText = this.chatGraphService.loadedTranscribedText;
+  protected readonly warnings = this.chatGraphService.loadedWarnings;
+  protected readonly isStreaming = this.chatGraphService.loadedIsStreaming;
+  protected readonly isRecording = this.audioService.isRecording;
+  protected readonly recordedAudioUrl = this.audioService.recordedAudioUrl;
+  protected readonly isPlayingRecordedAudio = this.audioService.isPlayingRecorded;
 
   private readonly agentsResource = this.scenarioService.createAgentsByScenarioResource(
     () => this.scenarioService.loadedCurrentScenario()?.id ?? null,
   );
-  protected readonly agents = computed(() => safeResourceValue(this.agentsResource, []));
-  protected readonly isAgentsLoading = this.agentsResource.isLoading;
-  protected readonly agentsError = computed(() => {
-    if (!this.scenarioService.loadedCurrentScenario()) return 'No scenario selected';
-    return this.agentsResource.error() ? 'Failed to load students' : '';
-  });
-
-  // Map of agent name to their display_text_color
-  private readonly agentColorMap = computed(() => {
-    const colorMap = new Map<string, string>();
-    for (const agent of this.agents()) {
-      if (agent.display_text_color) {
-        colorMap.set(agent.name, agent.display_text_color);
-      }
-    }
-    return colorMap;
-  });
-
-  // Map of agent name to Agent object for avatar access
-  private readonly agentMap = computed(
-    () => new Map<string, AgentResponse>(this.agents().map((agent) => [agent.name, agent])),
+  protected readonly agents = computed<AgentResponse[]>(() =>
+    safeResourceValue(this.agentsResource, []),
   );
+  protected readonly isAgentsLoading = computed(() => this.agentsResource.isLoading());
+  protected readonly agentsError = computed(() => {
+    const err = this.agentsResource.error();
+    return err ? `Failed to load students: ${extractHttpErrorMessage(err, 'Unknown error')}` : '';
+  });
 
-  protected userInput = signal<string>('');
-  protected isApproved = signal<boolean>(false);
+  protected readonly messageViewModels = computed<ClassroomMessageViewModel[]>(() => {
+    const agentsByName = new Map(this.agents().map((agent) => [agent.name, agent]));
+    const playingKey = this.audioService.playingKey();
 
-  // Audio playback state - track by message index
-  protected playingMessageIndex = signal<number | null>(null);
-  protected isPlaying = signal<boolean>(false);
-  private audioElement: HTMLAudioElement | null = null;
-  private loadedAudioUrls: Map<number, string> = new Map();
+    return this.messages().map((message, index) => {
+      const agent = message.student_name ? agentsByName.get(message.student_name) : undefined;
+      const audioKey = message.turn_id ?? message.audio_id ?? null;
+      const hasAudio =
+        message.role === 'assistant' &&
+        (!!message.has_audio ||
+          !!message.audio_base64 ||
+          this.audioService.hasAudio(audioKey ?? undefined));
+      const isPlaying = !!audioKey && playingKey === audioKey;
+      const speakerLabel =
+        message.student_name || (message.role === 'assistant' ? 'Student...' : 'Teacher');
 
-  // Audio recording state
-  protected isRecording = signal<boolean>(false);
-  private mediaRecorder: MediaRecorder | null = null;
-  private recordedChunks: Blob[] = [];
-
-  // Recorded audio playback state
-  protected recordedAudioUrl = signal<string | null>(null);
-  protected isPlayingRecordedAudio = signal<boolean>(false);
-  private recordedAudioElement: HTMLAudioElement | null = null;
-
-  // Expose readonly signals from the service
-  protected messages = this.chatGraphService.loadedGraphMessages;
-  protected inlineFeedback = this.chatGraphService.loadedInlineFeedback;
-  protected feedbackStatus = this.chatGraphService.loadedFeedbackStatus;
-  protected studentResponses = this.chatGraphService.loadedStudentResponses;
-  protected transcribedText = this.chatGraphService.loadedTranscribedText;
+      return {
+        message,
+        trackKey: message.turn_id
+          ? `${message.role}-${message.turn_id}`
+          : `${message.role}-${index}`,
+        speakerLabel,
+        avatarUrl: resolveAvatarUrl(agent?.avatar_gcs_uri),
+        colorClass: getAgentColorClass(agent?.display_text_color, 'student'),
+        audioKey,
+        hasAudio,
+        isPlaying,
+        audioIcon: isPlaying ? 'pause_circle' : 'play_circle',
+        audioTooltip: isPlaying ? 'Pause audio' : 'Play audio',
+      };
+    });
+  });
 
   constructor() {
-    // Cleanup audio element on destroy
-    this.destroyRef.onDestroy(() => {
-      this.cleanupAllAudio();
-      this.cleanupRecordedAudio();
-      this.stopRecording();
+    afterNextRender(() => {
+      const pendingPrompt = this.chatGraphService.consumePendingInitialPrompt();
+      if (pendingPrompt) {
+        this.submitTurn(pendingPrompt);
+      }
     });
   }
 
-  // Get avatar URL for a student by name
-  getStudentAvatarUrl(studentName: string | undefined): string {
-    if (!studentName) return '';
-    return resolveAvatarUrl(this.agentMap().get(studentName)?.avatar_gcs_uri);
+  togglePlayPauseForMessage(vm: ClassroomMessageViewModel): void {
+    if (!vm.audioKey) return;
+    this.audioService.togglePlay(vm.audioKey, vm.message.audio_base64);
   }
 
-  // Get color class for an agent by name
-  getAgentColorClass(studentName: string | undefined): string {
-    const color = studentName ? this.agentColorMap().get(studentName) : undefined;
-    return getAgentColorClass(color, 'agent');
-  }
-
-  private async getOrCreateAudioUrl(
-    messageIndex: number,
-    base64Audio: string,
-  ): Promise<string | null> {
-    // Check if we already have a URL for this message
-    if (this.loadedAudioUrls.has(messageIndex)) {
-      return this.loadedAudioUrls.get(messageIndex)!;
-    }
-
-    if (!base64Audio || base64Audio.trim().length === 0) {
-      return null;
-    }
-
-    try {
-      // Convert base64 to blob
-      const binaryString = atob(base64Audio);
-      const len = binaryString.length;
-      const bytes = new Uint8Array(len);
-
-      for (let i = 0; i < len; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
-      }
-
-      const blob = new Blob([bytes], { type: 'audio/mp3' });
-      const audioUrl = URL.createObjectURL(blob);
-
-      // Cache the URL
-      this.loadedAudioUrls.set(messageIndex, audioUrl);
-      return audioUrl;
-    } catch (error) {
-      console.error('Failed to create audio URL:', error);
-      return null;
-    }
-  }
-
-  private cleanupAllAudio() {
-    if (this.audioElement) {
-      this.audioElement.pause();
-      this.audioElement = null;
-    }
-    // Revoke all cached URLs
-    this.loadedAudioUrls.forEach((url) => URL.revokeObjectURL(url));
-    this.loadedAudioUrls.clear();
-    this.isPlaying.set(false);
-    this.playingMessageIndex.set(null);
-  }
-
-  async togglePlayPauseForMessage(
-    messageIndex: number,
-    audioBase64: string | undefined,
-    audioId: string | undefined,
-  ) {
-    const currentlyPlaying = this.playingMessageIndex();
-
-    // If clicking on the same message that's playing, toggle pause/play
-    if (currentlyPlaying === messageIndex && this.audioElement) {
-      if (this.isPlaying()) {
-        this.audioElement.pause();
-        this.isPlaying.set(false);
-      } else {
-        this.audioElement.play();
-        this.isPlaying.set(true);
-      }
-      return;
-    }
-
-    // Stop any currently playing audio
-    if (this.audioElement) {
-      this.audioElement.pause();
-    }
-
-    let resolvedAudioBase64 = audioBase64;
-    // If audio hasn't arrived yet, fetch/poll for it on demand.
-    if ((!resolvedAudioBase64 || resolvedAudioBase64.trim().length === 0) && audioId) {
-      try {
-        resolvedAudioBase64 = await firstValueFrom(this.chatGraphService.ensureTtsAudio(audioId), {
-          defaultValue: '',
-        });
-      } catch (error) {
-        console.error('Audio not ready or failed to fetch:', error);
-        return;
-      }
-      if (!resolvedAudioBase64) {
-        console.warn('Audio still not ready after polling.');
-        return;
-      }
-    }
-
-    // Get or create the audio URL for this message
-    const audioUrl = await this.getOrCreateAudioUrl(messageIndex, resolvedAudioBase64 || '');
-    if (!audioUrl) {
-      console.error('Could not load audio for message', messageIndex);
-      return;
-    }
-
-    // Create new audio element
-    this.audioElement = new Audio(audioUrl);
-    this.audioElement.onended = () => {
-      this.isPlaying.set(false);
-      this.playingMessageIndex.set(null);
-    };
-
-    // Play the audio
-    try {
-      await this.audioElement.play();
-      this.isPlaying.set(true);
-      this.playingMessageIndex.set(messageIndex);
-    } catch (error) {
-      console.error('Failed to play audio:', error);
-      this.isPlaying.set(false);
-      this.playingMessageIndex.set(null);
-    }
-  }
-
-  isMessagePlaying(messageIndex: number): boolean {
-    return this.playingMessageIndex() === messageIndex && this.isPlaying();
-  }
-
-  getAudioState(message: {
-    audio_base64?: string;
-    audio_id?: string;
-  }): 'ready' | 'pending' | 'failed' | 'none' {
-    if (message.audio_base64 && message.audio_base64.length > 0) return 'ready';
-    if (!message.audio_id) return 'none';
-    return this.chatGraphService.getTtsStatus(message.audio_id) || 'pending';
-  }
-
-  isAudioButtonDisabled(message: { audio_base64?: string; audio_id?: string }): boolean {
-    return this.getAudioState(message) === 'pending';
-  }
-
-  getAudioIcon(
-    messageIndex: number,
-    message: { audio_base64?: string; audio_id?: string },
-  ): string {
-    const state = this.getAudioState(message);
-    if (state === 'pending') return 'hourglass_empty';
-    if (state === 'failed') return 'error_outline';
-    return this.isMessagePlaying(messageIndex) ? 'pause_circle' : 'play_circle';
-  }
-
-  getAudioTooltip(
-    messageIndex: number,
-    message: { audio_base64?: string; audio_id?: string },
-  ): string {
-    const state = this.getAudioState(message);
-    if (state === 'pending') return 'Generating audio...';
-    if (state === 'failed') return 'Audio not ready. Click to retry.';
-    return this.isMessagePlaying(messageIndex) ? 'Pause' : 'Play';
-  }
-
-  hasAudioForMessage(message: { audio_base64?: string; audio_id?: string }): boolean {
-    return !!(
-      (message.audio_base64 && message.audio_base64.length > 0) ||
-      (message.audio_id && message.audio_id.length > 0)
-    );
-  }
-
-  // Audio recording methods
-  async toggleRecording() {
+  async toggleRecording(): Promise<void> {
     if (this.isRecording()) {
-      this.stopRecording();
-    } else {
-      await this.startRecording();
+      this.audioService.stopRecording();
+      return;
     }
-  }
-
-  private async startRecording() {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-
-      // Use webm format with opus codec for best compatibility
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : 'audio/webm';
-
-      this.mediaRecorder = new MediaRecorder(stream, { mimeType });
-      this.recordedChunks = [];
-
-      this.mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          this.recordedChunks.push(event.data);
-        }
-      };
-
-      this.mediaRecorder.onstop = async () => {
-        // Stop all tracks to release the microphone
-        stream.getTracks().forEach((track) => track.stop());
-        if (this.destroyRef.destroyed) return;
-
-        if (this.recordedChunks.length > 0) {
-          const audioBlob = new Blob(this.recordedChunks, { type: mimeType });
-
-          // Store the recorded audio URL for playback
-          this.cleanupRecordedAudio();
-          const audioUrl = URL.createObjectURL(audioBlob);
-          this.recordedAudioUrl.set(audioUrl);
-
-          await this.sendAudioMessage(audioBlob);
-        }
-      };
-
-      this.mediaRecorder.start();
-      this.isRecording.set(true);
-    } catch (error) {
-      console.error('Failed to start recording:', error);
+    this.error.set('');
+    const started = await this.audioService.startRecording((blob) => {
+      void this.sendAudioMessage(blob);
+    });
+    if (!started) {
       this.error.set('Could not access microphone. Please check permissions.');
     }
   }
 
-  private stopRecording() {
-    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
-      this.mediaRecorder.stop();
-    }
-    this.isRecording.set(false);
+  togglePlayRecordedAudio(): void {
+    this.audioService.togglePlayRecorded();
   }
 
-  private cleanupRecordedAudio() {
-    if (this.recordedAudioElement) {
-      this.recordedAudioElement.pause();
-      this.recordedAudioElement = null;
-    }
-    const currentUrl = this.recordedAudioUrl();
-    if (currentUrl) {
-      URL.revokeObjectURL(currentUrl);
-    }
-    this.recordedAudioUrl.set(null);
-    this.isPlayingRecordedAudio.set(false);
+  clearRecordedAudio(): void {
+    this.audioService.clearRecordedAudio();
   }
 
-  togglePlayRecordedAudio() {
-    const audioUrl = this.recordedAudioUrl();
-    if (!audioUrl) return;
-
-    if (this.recordedAudioElement && this.isPlayingRecordedAudio()) {
-      this.recordedAudioElement.pause();
-      this.isPlayingRecordedAudio.set(false);
-      return;
-    }
-
-    if (!this.recordedAudioElement) {
-      this.recordedAudioElement = new Audio(audioUrl);
-      this.recordedAudioElement.onended = () => {
-        this.isPlayingRecordedAudio.set(false);
-      };
-    }
-
-    this.recordedAudioElement.play();
-    this.isPlayingRecordedAudio.set(true);
+  onSubmit(): void {
+    const text = this.userInput().trim();
+    if (!text) return;
+    this.userInput.set('');
+    this.submitTurn(text);
   }
 
-  clearRecordedAudio() {
-    this.cleanupRecordedAudio();
+  onEndScenario(): void {
+    this.isLoading.set(true);
+    this.error.set('');
+
+    this.chatGraphService
+      .endSessionAndFetchSummary()
+      .pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.isLoading.set(false)),
+      )
+      .subscribe({
+        next: (summaryFeedback) => {
+          const hasFeedback =
+            typeof summaryFeedback === 'string'
+              ? summaryFeedback.trim().length > 0
+              : summaryFeedback !== null;
+          if (hasFeedback) {
+            this.openFeedbackDialog(summaryFeedback);
+          }
+        },
+        error: (err: unknown) => {
+          this.error.set(extractHttpErrorMessage(err, 'Failed to generate summary feedback.'));
+        },
+      });
   }
 
-  private async sendAudioMessage(audioBlob: Blob) {
-    // Convert blob to base64
+  private submitTurn(text: string): void {
+    this.isLoading.set(true);
+    this.error.set('');
+
+    const scenarioId = this.scenarioService.loadedCurrentScenario()?.id;
+    this.chatGraphService
+      .sendTurn(text, null, scenarioId)
+      .pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.isLoading.set(false)),
+      )
+      .subscribe({
+        error: (err: unknown) => {
+          this.error.set(extractHttpErrorMessage(err, 'Failed to send classroom turn.'));
+        },
+      });
+  }
+
+  private async sendAudioMessage(audioBlob: Blob): Promise<void> {
     const arrayBuffer = await audioBlob.arrayBuffer();
     if (this.destroyRef.destroyed) return;
     const uint8Array = new Uint8Array(arrayBuffer);
     let binary = '';
-    for (let i = 0; i < uint8Array.length; i++) {
-      binary += String.fromCharCode(uint8Array[i]);
+    const chunkSize = 0x8000;
+    for (let i = 0; i < uint8Array.length; i += chunkSize) {
+      binary += String.fromCharCode(...uint8Array.subarray(i, i + chunkSize));
     }
     const audioBase64 = btoa(binary);
 
     this.isLoading.set(true);
     this.error.set('');
-
-    const newChatRequest: ChatRequest = {
-      is_resumption: true,
-      resumption_text: '', // Will be filled by speech-to-text on backend
-      resumption_approved: this.isApproved(),
-      messages: [],
-      audio_base64: audioBase64,
-    };
-
-    const subscription = this.chatGraphService.sendGraphRequest(newChatRequest, false).subscribe({
-      error: (error: Error) => {
-        this.error.set(error.message);
-        this.isLoading.set(false);
-      },
-      complete: () => {
-        this.isLoading.set(false);
-      },
-    });
-
-    this.destroyRef.onDestroy(() => {
-      subscription.unsubscribe();
-    });
-  }
-
-  onSubmit() {
-    this.isLoading.set(true);
-    this.error.set('');
-    const newChatRequest: ChatRequest = {
-      is_resumption: true,
-      resumption_text: this.userInput()!,
-      resumption_approved: this.isApproved()!,
-      messages: [],
-    };
-    const subscription = this.chatGraphService.sendGraphRequest(newChatRequest, false).subscribe({
-      error: (error: Error) => {
-        this.error.set(error.message);
-        this.isLoading.set(false);
-      },
-      complete: () => {
-        this.isLoading.set(false);
-        this.userInput.set('');
-      },
-    });
-
-    this.destroyRef.onDestroy(() => {
-      subscription.unsubscribe();
-    });
-  }
-
-  onEndScenario() {
-    this.isLoading.set(true);
-    this.error.set('');
-    const endScenarioRequest: ChatRequest = {
-      is_resumption: true,
-      resumption_text: 'goals achieved',
-      resumption_approved: this.isApproved()!,
-      messages: [],
-    };
-    const subscription = this.chatGraphService
-      .sendGraphRequest(endScenarioRequest, false)
+    const scenarioId = this.scenarioService.loadedCurrentScenario()?.id;
+    this.chatGraphService
+      .sendLegacyAudioMessage(audioBase64, scenarioId)
+      .pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.isLoading.set(false)),
+      )
       .subscribe({
-        next: () => {
-          // Wait a bit for summary feedback to be set, then check and open dialog
-          setTimeout(() => {
-            const summaryFeedback = this.chatGraphService.loadedSummaryFeedback();
-            if (summaryFeedback) {
-              const hasFeedback =
-                typeof summaryFeedback === 'string'
-                  ? summaryFeedback.trim().length > 0
-                  : summaryFeedback !== null;
-              if (hasFeedback) {
-                this.openFeedbackDialog();
-              }
-            }
-          }, 500);
-        },
-        error: (error: Error) => {
-          this.error.set(error.message);
-          this.isLoading.set(false);
-        },
-        complete: () => {
-          this.isLoading.set(false);
+        error: (err: unknown) => {
+          this.error.set(extractHttpErrorMessage(err, 'Failed to transcribe voice message.'));
         },
       });
-
-    this.destroyRef.onDestroy(() => {
-      subscription.unsubscribe();
-    });
   }
 
-  private openFeedbackDialog() {
+  private openFeedbackDialog(feedback: SessionFeedbackDialogData['feedback']): void {
     const data: SessionFeedbackDialogData = {
-      feedback: this.chatGraphService.loadedSummaryFeedback(),
+      feedback,
       newSessionRoute: '/app/scenario-selection',
       onBeforeNavigate: () => this.chatGraphService.resetGraphMessages(),
     };
-    this.dialog.open(SessionFeedbackDialog, {
+    this.dialog.open<SessionFeedbackDialog, SessionFeedbackDialogData>(SessionFeedbackDialog, {
       data,
       width: '90vw',
       maxWidth: '1200px',

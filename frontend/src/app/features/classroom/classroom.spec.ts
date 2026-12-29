@@ -1,399 +1,143 @@
-import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
-import { EMPTY, of, throwError } from 'rxjs';
 import { AgentResponse, ScenarioWithOwnerResponse } from '@core/api';
+import { FeedbackStatus, Message } from '@core/models/chat-graph.model';
 import { ChatGraphService } from '@core/services/chat-graph.service';
-import { ChatResponse } from '@core/models/chat-graph.model';
-import { environment } from '../../../environments/environment';
+import { ScenarioService } from '@core/services/scenario.service';
+import { of } from 'rxjs';
 import { Classroom } from './classroom';
 
-function makeAgent(overrides: Partial<AgentResponse> = {}): AgentResponse {
-  return {
-    id: 'agent-1',
+describe('Classroom', () => {
+  let fixture: ComponentFixture<Classroom>;
+  let chatGraphSpy: jasmine.SpyObj<ChatGraphService>;
+  let dialogSpy: jasmine.SpyObj<MatDialog>;
+  let messagesSignal: ReturnType<typeof signal<Message[]>>;
+  let inlineFeedbackSignal: ReturnType<typeof signal<string[]>>;
+  let feedbackStatusSignal: ReturnType<typeof signal<FeedbackStatus | null>>;
+  let warningsSignal: ReturnType<typeof signal<string[]>>;
+
+  const mockScenario: ScenarioWithOwnerResponse = {
+    id: 1,
+    name: 'Fish Tank',
+    description: 'Desc',
+    overview: 'Overview',
+    system_instructions: 'Sys',
+    initial_prompt: 'Init',
+    teaching_objectives: 'Obj',
+    created_at: '2026-01-01T00:00:00Z',
+    owner_id: null,
+    is_global: true,
+  };
+
+  const mockAgent: AgentResponse = {
+    id: 'student_1_maya',
     name: 'Maya',
     scenario_id: 1,
     agent_personality_id: 1,
-    voice: 'Aoede',
-    display_text_color: 'Light Purple',
-    avatar_gcs_uri: 'Maya.jpg',
-    objective: 'Learn math',
-    instructions: 'Speak concisely',
-    constraints: 'Stay in character',
-    context: 'Grade 8',
-    created_at: new Date().toISOString(),
-    owner_id: null,
-    is_global: true,
-    ...overrides,
-  };
-}
-
-interface RecordingStub {
-  mockTrack: { stop: jasmine.Spy };
-  waitForStop: () => Promise<void>;
-  restore: () => void;
-}
-
-function stubRecordingBrowserApis(getUserMedia: jasmine.Spy): RecordingStub {
-  const originalMediaDevices = navigator.mediaDevices;
-  const originalMediaRecorder = window.MediaRecorder;
-  const mockTrack = { stop: jasmine.createSpy('stop') };
-  let stopPromise: Promise<void> = Promise.resolve();
-
-  class MockMediaRecorder {
-    static isTypeSupported = () => true;
-    state = 'inactive';
-    ondataavailable: ((e: { data: Blob }) => void) | null = null;
-    onstop: (() => Promise<void>) | null = null;
-
-    start() {
-      this.state = 'recording';
-    }
-
-    stop() {
-      this.state = 'inactive';
-      this.ondataavailable?.({ data: new Blob(['abc'], { type: 'audio/webm' }) });
-      stopPromise = this.onstop?.() ?? Promise.resolve();
-    }
-  }
-
-  Object.defineProperty(navigator, 'mediaDevices', {
-    configurable: true,
-    value: { getUserMedia },
-  });
-  (window as unknown as { MediaRecorder: unknown }).MediaRecorder = MockMediaRecorder;
-
-  return {
-    mockTrack,
-    waitForStop: () => stopPromise,
-    restore: () => {
-      Object.defineProperty(navigator, 'mediaDevices', {
-        configurable: true,
-        value: originalMediaDevices,
-      });
-      (window as unknown as { MediaRecorder: unknown }).MediaRecorder = originalMediaRecorder;
+    agent_personality: {
+      id: 1,
+      name: 'Curious',
+      personality_description: 'Asks why',
+      created_at: '2026-01-01T00:00:00Z',
+      owner_id: null,
+      is_global: true,
     },
-  };
-}
-
-describe('Classroom', () => {
-  let component: Classroom;
-  let fixture: ComponentFixture<Classroom>;
-  let httpTesting: HttpTestingController;
-  let chatGraphSpy: jasmine.SpyObj<ChatGraphService>;
-  let dialogSpy: jasmine.SpyObj<MatDialog>;
-  let summaryFeedbackSig: ReturnType<typeof signal<string>>;
-  let cleanups: Array<() => void>;
-
-  const defaultAgents: AgentResponse[] = [
-    makeAgent({ name: 'Maya', display_text_color: 'Light Purple', avatar_gcs_uri: 'Maya.jpg' }),
-    makeAgent({
-      id: 'agent-2',
-      name: 'Leo',
-      display_text_color: 'Coral',
-      avatar_gcs_uri: 'gs://my-bucket/avatars/leo.png',
-    }),
-  ];
-
-  const defaultScenario: ScenarioWithOwnerResponse = {
-    id: 1,
-    name: 'Fish Tank',
-    description: 'desc',
-    overview: 'overview',
-    system_instructions: 'inst',
-    initial_prompt: 'prompt',
-    teaching_objectives: 'obj',
-    created_at: new Date().toISOString(),
+    voice: 'Aoede',
+    display_text_color: 'teal',
+    avatar_gcs_uri: '',
+    objective: 'Obj',
+    instructions: 'Inst',
+    constraints: 'Cons',
+    context: 'Ctx',
+    created_at: '2026-01-01T00:00:00Z',
     owner_id: null,
     is_global: true,
   };
-
-  const agentsUrl = `${environment.baseUrl}/api/v1/scenario/1/agents`;
-
-  function setTextareaValue(value: string) {
-    const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
-    textarea.value = value;
-    textarea.dispatchEvent(new Event('input'));
-    fixture.detectChanges();
-  }
-
-  async function flushAgents(agents: AgentResponse[] = defaultAgents) {
-    const req = httpTesting.expectOne(agentsUrl);
-    expect(req.request.method).toBe('GET');
-    req.flush(agents);
-    await fixture.whenStable();
-    fixture.detectChanges();
-  }
 
   beforeEach(async () => {
-    localStorage.clear();
-    localStorage.setItem('rehearsed_current_scenario', JSON.stringify(defaultScenario));
-    cleanups = [];
-    summaryFeedbackSig = signal<string>('');
+    messagesSignal = signal<Message[]>([]);
+    inlineFeedbackSignal = signal<string[]>([]);
+    feedbackStatusSignal = signal<FeedbackStatus | null>(null);
+    warningsSignal = signal<string[]>([]);
 
     chatGraphSpy = jasmine.createSpyObj<ChatGraphService>(
       'ChatGraphService',
-      ['sendGraphRequest', 'ensureTtsAudio', 'getTtsStatus'],
+      [
+        'sendTurn',
+        'endSessionAndFetchSummary',
+        'consumePendingInitialPrompt',
+        'sendLegacyAudioMessage',
+      ],
       {
-        loadedGraphMessages: signal([]),
-        loadedInlineFeedback: signal([]),
-        loadedFeedbackStatus: signal('idle' as never),
-        loadedStudentResponses: signal([]),
-        loadedTranscribedText: signal(''),
-        loadedSummaryFeedback: summaryFeedbackSig,
+        loadedGraphMessages: messagesSignal.asReadonly(),
+        loadedInlineFeedback: inlineFeedbackSignal.asReadonly(),
+        loadedFeedbackStatus: feedbackStatusSignal.asReadonly(),
+        loadedTranscribedText: signal('').asReadonly(),
+        loadedWarnings: warningsSignal.asReadonly(),
+        loadedIsStreaming: signal(false).asReadonly(),
       },
     );
-    chatGraphSpy.sendGraphRequest.and.returnValue(EMPTY);
-    chatGraphSpy.getTtsStatus.and.returnValue('pending');
+    chatGraphSpy.consumePendingInitialPrompt.and.returnValue(null);
+    chatGraphSpy.sendTurn.and.returnValue(of());
 
     dialogSpy = jasmine.createSpyObj<MatDialog>('MatDialog', ['open']);
+
+    const mockAgentsResource = {
+      value: signal<AgentResponse[]>([mockAgent]),
+      isLoading: signal(false),
+      error: signal<unknown>(undefined),
+      hasValue: () => true,
+      reload: () => true,
+    };
+
+    const scenarioStub = {
+      loadedCurrentScenario: signal<ScenarioWithOwnerResponse | null>(mockScenario).asReadonly(),
+      createAgentsByScenarioResource: () => mockAgentsResource,
+    };
 
     await TestBed.configureTestingModule({
       imports: [Classroom],
       providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
         { provide: ChatGraphService, useValue: chatGraphSpy },
+        { provide: ScenarioService, useValue: scenarioStub },
         { provide: MatDialog, useValue: dialogSpy },
       ],
     }).compileComponents();
 
-    httpTesting = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(Classroom);
-    component = fixture.componentInstance;
     fixture.detectChanges();
   });
 
-  afterEach(() => {
-    cleanups.forEach((fn) => fn());
-    httpTesting.verify();
-    localStorage.clear();
+  it('sends teacher turn via SSE when Submit is clicked', () => {
+    const comp = fixture.componentInstance as unknown as {
+      userInput: { set: (v: string) => void };
+      onSubmit: () => void;
+    };
+    comp.userInput.set('Why 4 tanks?');
+    comp.onSubmit();
+
+    expect(chatGraphSpy.sendTurn).toHaveBeenCalledWith('Why 4 tanks?', null, 1);
   });
 
-  it('fetches scenario agents only once for Classroom and ClassroomStatus', async () => {
-    await flushAgents();
-    expect(component.getAgentColorClass('Maya')).toBe('agent-light-purple');
-    expect(component.getAgentColorClass('Leo')).toBe('agent-coral');
-    expect(component.getAgentColorClass('Unknown')).toBe('agent-teal');
-    expect(component.getAgentColorClass(undefined)).toBe('agent-teal');
-    expect(fixture.nativeElement.textContent).toContain('Maya');
-    expect(fixture.nativeElement.textContent).toContain('Leo');
-  });
-
-  it('maps remaining agent palette colors and falls back to agent-teal', async () => {
-    await flushAgents([
-      makeAgent({ id: 'a1', name: 'A', display_text_color: 'teal' }),
-      makeAgent({ id: 'a2', name: 'B', display_text_color: 'dark purple' }),
-      makeAgent({ id: 'a3', name: 'C', display_text_color: 'mustard' }),
-      makeAgent({ id: 'a4', name: 'D', display_text_color: 'light blue' }),
-      makeAgent({ id: 'a5', name: 'E', display_text_color: 'rainbow' }),
-    ]);
-
-    expect(component.getAgentColorClass('A')).toBe('agent-teal');
-    expect(component.getAgentColorClass('B')).toBe('agent-dark-purple');
-    expect(component.getAgentColorClass('C')).toBe('agent-mustard');
-    expect(component.getAgentColorClass('D')).toBe('agent-light-blue');
-    expect(component.getAgentColorClass('E')).toBe('agent-teal');
-  });
-
-  it('resolves student avatar URLs for public paths and GCS URIs', async () => {
-    await flushAgents();
-    expect(component.getStudentAvatarUrl('Maya')).toBe('/Maya.jpg');
-    expect(component.getStudentAvatarUrl('Leo')).toContain('leo.png');
-    expect(component.getStudentAvatarUrl('Unknown')).toBe('');
-    expect(component.getStudentAvatarUrl(undefined)).toBe('');
-  });
-
-  it('maps audio state helpers accurately across ready, pending, failed, and none', async () => {
-    await flushAgents();
-    expect(component.getAudioState({})).toBe('none');
-    expect(component.hasAudioForMessage({})).toBeFalse();
-
-    expect(component.getAudioState({ audio_base64: 'AAA=' })).toBe('ready');
-    expect(component.hasAudioForMessage({ audio_base64: 'AAA=' })).toBeTrue();
-    expect(component.getAudioIcon(0, { audio_base64: 'AAA=' })).toBe('play_circle');
-    expect(component.getAudioTooltip(0, { audio_base64: 'AAA=' })).toBe('Play');
-    expect(component.isAudioButtonDisabled({ audio_base64: 'AAA=' })).toBeFalse();
-
-    chatGraphSpy.getTtsStatus.and.returnValue('pending');
-    expect(component.getAudioState({ audio_id: 'a1' })).toBe('pending');
-    expect(component.isAudioButtonDisabled({ audio_id: 'a1' })).toBeTrue();
-    expect(component.getAudioIcon(0, { audio_id: 'a1' })).toBe('hourglass_empty');
-    expect(component.getAudioTooltip(0, { audio_id: 'a1' })).toBe('Generating audio...');
-
-    chatGraphSpy.getTtsStatus.and.returnValue('failed');
-    expect(component.getAudioIcon(0, { audio_id: 'a1' })).toBe('error_outline');
-    expect(component.getAudioTooltip(0, { audio_id: 'a1' })).toBe(
-      'Audio not ready. Click to retry.',
-    );
-  });
-
-  it('submits teacher text turn and clears input on completion', async () => {
-    await flushAgents();
-    chatGraphSpy.sendGraphRequest.and.returnValue(of({} as ChatResponse));
-    setTextareaValue('How many fish?');
-
-    const submitButton = fixture.nativeElement.querySelector('.submit-button') as HTMLButtonElement;
-    submitButton.click();
+  it('shows Student... placeholder instead of Unknown while streaming before student_response arrives', () => {
+    messagesSignal.set([{ role: 'assistant', content: 'Maybe...', turn_id: 't1' }]);
     fixture.detectChanges();
 
-    expect(chatGraphSpy.sendGraphRequest).toHaveBeenCalledWith(
-      {
-        is_resumption: true,
-        resumption_text: 'How many fish?',
-        resumption_approved: false,
-        messages: [],
-      },
-      false,
-    );
-    const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
-    expect(textarea.value).toBe('');
-    expect(submitButton.disabled).toBeTrue();
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Student...');
+    expect(text).not.toContain('Unknown');
   });
 
-  it('surfaces error message in DOM when onSubmit fails', async () => {
-    await flushAgents();
-    chatGraphSpy.sendGraphRequest.and.returnValue(throwError(() => new Error('Network down')));
-    setTextareaValue('Hello');
-
-    const submitButton = fixture.nativeElement.querySelector('.submit-button') as HTMLButtonElement;
-    submitButton.click();
+  it('renders warnings and opens SessionFeedbackDialog on End', () => {
+    warningsSignal.set(['Audio unavailable']);
+    chatGraphSpy.endSessionAndFetchSummary.and.returnValue(of('Great lesson summary!'));
     fixture.detectChanges();
 
-    const errorEl = fixture.nativeElement.querySelector('.error-message') as HTMLElement;
-    expect(errorEl?.textContent?.trim()).toBe('Network down');
-  });
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Audio unavailable');
 
-  it('ends scenario and opens feedback dialog when summary feedback arrives', async () => {
-    await flushAgents();
-    jasmine.clock().install();
-    try {
-      summaryFeedbackSig.set('Strong questioning throughout!');
-      chatGraphSpy.sendGraphRequest.and.returnValue(of({} as ChatResponse));
-
-      component.onEndScenario();
-      expect(chatGraphSpy.sendGraphRequest).toHaveBeenCalledWith(
-        jasmine.objectContaining({ resumption_text: 'goals achieved' }),
-        false,
-      );
-
-      jasmine.clock().tick(500);
-      expect(dialogSpy.open).toHaveBeenCalled();
-    } finally {
-      jasmine.clock().uninstall();
-    }
-  });
-
-  it('handles audio URL creation and on-demand TTS polling in togglePlayPauseForMessage', async () => {
-    await flushAgents();
-    chatGraphSpy.ensureTtsAudio.and.returnValue(of(btoa('mp3-bytes')));
-    const playSpy = spyOn(HTMLMediaElement.prototype, 'play').and.resolveTo();
-    spyOn(HTMLMediaElement.prototype, 'pause');
-
-    await component.togglePlayPauseForMessage(0, undefined, 'audio-1');
-
-    expect(chatGraphSpy.ensureTtsAudio).toHaveBeenCalledWith('audio-1');
-    expect(playSpy).toHaveBeenCalledTimes(1);
-    expect(component.isMessagePlaying(0)).toBeTrue();
-
-    await component.togglePlayPauseForMessage(0, undefined, 'audio-1');
-    expect(component.isMessagePlaying(0)).toBeFalse();
-  });
-
-  it('records audio, plays and clears it, and sends base64 audio message', async () => {
-    await flushAgents();
-    const playSpy = spyOn(HTMLMediaElement.prototype, 'play').and.resolveTo();
-    const pauseSpy = spyOn(HTMLMediaElement.prototype, 'pause');
-    const revokeSpy = spyOn(URL, 'revokeObjectURL');
-    const createUrlSpy = spyOn(URL, 'createObjectURL').and.returnValue('blob:http://localhost/rec');
-
-    const getUserMedia = jasmine.createSpy('getUserMedia');
-    const stub = stubRecordingBrowserApis(getUserMedia);
-    getUserMedia.and.callFake(() => Promise.resolve({ getTracks: () => [stub.mockTrack] }));
-    cleanups.push(stub.restore);
-    chatGraphSpy.sendGraphRequest.and.returnValue(of({} as ChatResponse));
-
-    component.togglePlayRecordedAudio();
-    expect(playSpy).not.toHaveBeenCalled();
-
-    await component.toggleRecording();
-    fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.mic-button mat-icon')?.textContent?.trim()).toBe(
-      'stop',
-    );
-
-    await component.toggleRecording();
-    await stub.waitForStop();
-    fixture.detectChanges();
-
-    expect(stub.mockTrack.stop).toHaveBeenCalled();
-    expect(createUrlSpy).toHaveBeenCalled();
-    expect(chatGraphSpy.sendGraphRequest).toHaveBeenCalledWith(
-      {
-        is_resumption: true,
-        resumption_text: '',
-        resumption_approved: false,
-        messages: [],
-        audio_base64: btoa('abc'),
-      },
-      false,
-    );
-
-    component.togglePlayRecordedAudio();
-    expect(playSpy).toHaveBeenCalledTimes(1);
-
-    component.togglePlayRecordedAudio();
-    expect(pauseSpy).toHaveBeenCalledTimes(1);
-
-    component.clearRecordedAudio();
-    expect(revokeSpy).toHaveBeenCalledWith('blob:http://localhost/rec');
-  });
-
-  it('stops tracks without creating a blob URL when destroyed mid-recording', async () => {
-    await flushAgents();
-    const createUrlSpy = spyOn(URL, 'createObjectURL').and.returnValue('blob:http://localhost/rec');
-    const getUserMedia = jasmine.createSpy('getUserMedia');
-    const stub = stubRecordingBrowserApis(getUserMedia);
-    getUserMedia.and.callFake(() => Promise.resolve({ getTracks: () => [stub.mockTrack] }));
-    cleanups.push(stub.restore);
-
-    await component.toggleRecording();
-    fixture.detectChanges();
-
-    fixture.destroy();
-    await stub.waitForStop();
-
-    expect(stub.mockTrack.stop).toHaveBeenCalled();
-    expect(createUrlSpy).not.toHaveBeenCalled();
-    expect(chatGraphSpy.sendGraphRequest).not.toHaveBeenCalled();
-  });
-
-  it('handles microphone permission errors cleanly during toggleRecording', async () => {
-    await flushAgents();
-    const stub = stubRecordingBrowserApis(
-      jasmine.createSpy('getUserMedia').and.rejectWith(new Error('denied')),
-    );
-    cleanups.push(stub.restore);
-
-    await component.toggleRecording();
-    fixture.detectChanges();
-
-    const errorEl = fixture.nativeElement.querySelector('.error-message') as HTMLElement;
-    expect(errorEl?.textContent).toContain('Could not access microphone');
-  });
-
-  it('surfaces error message in DOM on onEndScenario failure', async () => {
-    await flushAgents();
-    chatGraphSpy.sendGraphRequest.and.returnValue(throwError(() => new Error('end failed')));
-
-    component.onEndScenario();
-    fixture.detectChanges();
-
-    const errorEl = fixture.nativeElement.querySelector('.error-message') as HTMLElement;
-    expect(errorEl?.textContent?.trim()).toBe('end failed');
+    (fixture.componentInstance as unknown as { onEndScenario: () => void }).onEndScenario();
+    expect(chatGraphSpy.endSessionAndFetchSummary).toHaveBeenCalledTimes(1);
+    expect(dialogSpy.open).toHaveBeenCalledTimes(1);
   });
 });

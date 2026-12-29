@@ -32,23 +32,23 @@ export interface EditUserDialogResult {
 })
 export class EditUserDialog {
   private readonly dialogRef = inject(MatDialogRef<EditUserDialog, EditUserDialogResult>);
-  public readonly data: EditUserDialogData = inject(MAT_DIALOG_DATA);
+  protected readonly data: EditUserDialogData = inject(MAT_DIALOG_DATA);
 
-  readonly model = signal<EditUserDialogResult>({
+  private readonly model = signal<EditUserDialogResult>({
     email: this.data.user.email,
     is_admin: this.data.user.is_admin,
   });
 
-  readonly editForm = form(this.model, (s) => {
+  protected readonly editForm = form(this.model, (s) => {
     required(s.email, { message: 'Email is required' });
     email(s.email, { message: 'Please enter a valid email' });
   });
 
-  onCancel(): void {
+  protected onCancel(): void {
     this.dialogRef.close();
   }
 
-  onSave(): void {
+  protected onSave(): void {
     if (this.editForm().valid()) {
       this.dialogRef.close(this.model());
     }

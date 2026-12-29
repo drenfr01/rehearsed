@@ -32,14 +32,14 @@ export class EditPersonalityDialog {
   private readonly dialogRef = inject(
     MatDialogRef<EditPersonalityDialog, EditPersonalityDialogResult>,
   );
-  public readonly data: EditPersonalityDialogData = inject(MAT_DIALOG_DATA);
+  protected readonly data: EditPersonalityDialogData = inject(MAT_DIALOG_DATA);
 
-  readonly model = signal<EditPersonalityDialogResult>({
+  private readonly model = signal<EditPersonalityDialogResult>({
     name: this.data.personality.name,
     personality_description: this.data.personality.personality_description,
   });
 
-  readonly editForm = form(this.model, (s) => {
+  protected readonly editForm = form(this.model, (s) => {
     required(s.name, { message: 'Name is required' });
     minLength(s.name, 2, { message: 'Name must be at least 2 characters' });
     required(s.personality_description, { message: 'Description is required' });
@@ -48,11 +48,11 @@ export class EditPersonalityDialog {
     });
   });
 
-  onCancel(): void {
+  protected onCancel(): void {
     this.dialogRef.close();
   }
 
-  onSave(): void {
+  protected onSave(): void {
     if (this.editForm().valid()) {
       this.dialogRef.close(this.model());
     }

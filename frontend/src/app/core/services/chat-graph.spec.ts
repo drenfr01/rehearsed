@@ -328,41 +328,43 @@ describe('ChatGraphService', () => {
       expect(console.warn).toHaveBeenCalled();
     });
 
-    it('should use LRU eviction without re-serializing localStorage on cache refetch', () => {
-      jasmine.clock().install();
-      try {
-        const makeResp = (idx: number): ChatResponse => ({
-          messages: [],
-          interrupt_task: 'student_response',
-          interrupt_value: `Msg ${idx}`,
-          interrupt_value_type: 'text',
-          student_responses: [
-            {
-              student_response: `Msg ${idx}`,
-              student_details: {
-                id: 'a1',
-                name: 'Alice',
-                objective: '',
-                instructions: '',
-                constraints: '',
-              },
-              student_personality: { id: '1', name: 'Curious', personality_description: '' },
-              audio_id: `aud-${idx}`,
-              audio_base64: `b64-${idx}`,
+    describe('polling and LRU cache timers', () => {
+      const makeStudentAudioResponse = (idx: number): ChatResponse => ({
+        messages: [],
+        interrupt_task: 'student_response',
+        interrupt_value: `Msg ${idx}`,
+        interrupt_value_type: 'text',
+        student_responses: [
+          {
+            student_response: `Msg ${idx}`,
+            student_details: {
+              id: 'a1',
+              name: 'Alice',
+              objective: '',
+              instructions: '',
+              constraints: '',
             },
-          ],
-          inline_feedback: ['ok'],
-          feedback_request_id: '',
-          summary_feedback: '',
-          summary: '',
-          answering_student: 0,
-          appropriate_response: true,
-          appropriate_explanation: '',
-          learning_goals_achieved: false,
-          transcribed_text: '',
-          interrupt: [],
-        });
+            student_personality: { id: '1', name: 'Curious', personality_description: '' },
+            audio_id: `aud-${idx}`,
+            audio_base64: `b64-${idx}`,
+          },
+        ],
+        inline_feedback: ['ok'],
+        feedback_request_id: '',
+        summary_feedback: '',
+        summary: '',
+        answering_student: 0,
+        appropriate_response: true,
+        appropriate_explanation: '',
+        learning_goals_achieved: false,
+        transcribed_text: '',
+        interrupt: [],
+      });
 
+      beforeEach(() => jasmine.clock().install());
+      afterEach(() => jasmine.clock().uninstall());
+
+      it('should use LRU eviction without re-serializing localStorage on cache refetch', () => {
         const sendOne = (idx: number) => {
           service
             .sendGraphRequest(
@@ -375,7 +377,9 @@ describe('ChatGraphService', () => {
               true,
             )
             .subscribe();
-          httpTesting.expectOne(`${environment.baseUrl}/api/v1/chatbot/chat`).flush(makeResp(idx));
+          httpTesting
+            .expectOne(`${environment.baseUrl}/api/v1/chatbot/chat`)
+            .flush(makeStudentAudioResponse(idx));
         };
 
         for (let i = 0; i < 20; i++) {
@@ -406,14 +410,9 @@ describe('ChatGraphService', () => {
 
         expect(refetchedAudio).toBe('refetched-1');
         expect(setItemSpy).not.toHaveBeenCalled();
-      } finally {
-        jasmine.clock().uninstall();
-      }
-    });
+      });
 
-    it('should cancel in-flight TTS and feedback polls on resetGraphMessages without marking failed', () => {
-      jasmine.clock().install();
-      try {
+      it('should cancel in-flight TTS and feedback polls on resetGraphMessages without marking failed', () => {
         service.ensureTtsAudio('aud-inflight').subscribe();
         service.ensureInlineFeedback('fb-inflight').subscribe();
         jasmine.clock().tick(0);
@@ -428,9 +427,7 @@ describe('ChatGraphService', () => {
         httpTesting.expectNone(`${environment.baseUrl}/api/v1/chatbot/feedback/fb-inflight`);
         expect(service.getTtsStatus('aud-inflight')).toBeUndefined();
         expect(service.loadedFeedbackStatus()).not.toBe('failed');
-      } finally {
-        jasmine.clock().uninstall();
-      }
+      });
     });
   });
 });

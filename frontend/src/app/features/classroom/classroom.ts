@@ -340,6 +340,7 @@ export class Classroom implements OnInit {
       this.mediaRecorder.onstop = async () => {
         // Stop all tracks to release the microphone
         stream.getTracks().forEach((track) => track.stop());
+        if (this.destroyRef.destroyed) return;
 
         if (this.recordedChunks.length > 0) {
           const audioBlob = new Blob(this.recordedChunks, { type: mimeType });

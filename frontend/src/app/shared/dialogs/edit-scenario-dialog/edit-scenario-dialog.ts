@@ -34,9 +34,9 @@ export interface EditScenarioDialogResult {
 })
 export class EditScenarioDialog {
   private readonly dialogRef = inject(MatDialogRef<EditScenarioDialog, EditScenarioDialogResult>);
-  public readonly data: EditScenarioDialogData = inject(MAT_DIALOG_DATA);
+  protected readonly data: EditScenarioDialogData = inject(MAT_DIALOG_DATA);
 
-  readonly model = signal<EditScenarioDialogResult>({
+  private readonly model = signal<EditScenarioDialogResult>({
     name: this.data.scenario.name,
     description: this.data.scenario.description,
     overview: this.data.scenario.overview,
@@ -45,7 +45,7 @@ export class EditScenarioDialog {
     teaching_objectives: this.data.scenario.teaching_objectives || '',
   });
 
-  readonly editForm = form(this.model, (s) => {
+  protected readonly editForm = form(this.model, (s) => {
     required(s.name, { message: 'Name is required' });
     minLength(s.name, 2, { message: 'Name must be at least 2 characters' });
     required(s.description, { message: 'Description is required' });
@@ -64,11 +64,11 @@ export class EditScenarioDialog {
     });
   });
 
-  onCancel(): void {
+  protected onCancel(): void {
     this.dialogRef.close();
   }
 
-  onSave(): void {
+  protected onSave(): void {
     if (this.editForm().valid()) {
       this.dialogRef.close(this.model());
     }

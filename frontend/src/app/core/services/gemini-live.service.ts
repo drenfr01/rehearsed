@@ -1,7 +1,11 @@
 import { Injectable, inject, signal } from '@angular/core';
+import {
+  DEFAULT_PCM_SAMPLE_RATE,
+  PcmAudioPlayerService,
+} from '@core/services/pcm-audio-player.service';
+import { uint8ArrayToBase64 } from '@core/utils/base64.util';
 import { environment } from '../../../environments/environment';
 import { SummaryFeedbackResponse } from '../models/chat-graph.model';
-import { PcmAudioPlayerService } from './pcm-audio-player.service';
 
 export interface TranscriptEntry {
   role: 'user' | 'agent';
@@ -31,7 +35,7 @@ export class GeminiLiveService {
   private sourceNode: MediaStreamAudioSourceNode | null = null;
 
   private readonly SAMPLE_RATE_INPUT = 16000;
-  private readonly SAMPLE_RATE_OUTPUT = 24000;
+  private readonly SAMPLE_RATE_OUTPUT = DEFAULT_PCM_SAMPLE_RATE;
   private readonly NATIVE_SAMPLE_RATE = 48000;
 
   readonly connectionState = signal<ConnectionState>('disconnected');
@@ -174,7 +178,9 @@ export class GeminiLiveService {
 
       this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
 
-      await this.audioContext.audioWorklet.addModule('/worklets/pcm-processor.js');
+      await this.audioContext.audioWorklet.addModule(
+        new URL('worklets/pcm-processor.js', document.baseURI).href,
+      );
 
       this.audioWorkletNode = new AudioWorkletNode(this.audioContext, 'pcm-processor', {
         processorOptions: {
@@ -240,7 +246,7 @@ export class GeminiLiveService {
       this.ws.close();
       this.ws = null;
     }
-    this.pcmPlayer.dispose();
+    this.pcmPlayer.stop();
     this.connectionState.set('disconnected');
   }
 
@@ -284,11 +290,6 @@ export class GeminiLiveService {
   }
 
   private arrayBufferToBase64(buffer: ArrayBuffer): string {
-    const bytes = new Uint8Array(buffer);
-    let binary = '';
-    for (let i = 0; i < bytes.length; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    return btoa(binary);
+    return uint8ArrayToBase64(new Uint8Array(buffer));
   }
 }

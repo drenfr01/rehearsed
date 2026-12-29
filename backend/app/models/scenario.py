@@ -4,11 +4,9 @@ from typing import TYPE_CHECKING, Any, Optional
 
 import sqlalchemy as sa
 from sqlalchemy import Boolean, Column, Text
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.types import JSON
 from sqlmodel import Field, Relationship
 
-from app.models.base import BaseModel
+from app.models.base import BaseModel, json_column
 
 if TYPE_CHECKING:
     from app.models.agent import Agent
@@ -37,7 +35,7 @@ class Scenario(BaseModel, table=True):
     )
     initial_whiteboard_state: dict[str, Any] | None = Field(
         default=None,
-        sa_column=Column(JSONB().with_variant(JSON(), "sqlite"), nullable=True),
+        sa_column=json_column(nullable=True),
     )
     representation_rules: str = Field(
         default="",

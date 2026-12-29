@@ -45,9 +45,7 @@ class TestChat:
             "/api/v1/chatbot/chat",
             headers=authenticated_headers,
             json={
-                "messages": [
-                    {"role": "user", "content": "Hello, this is a test message"}
-                ],
+                "messages": [{"role": "user", "content": "Hello, this is a test message"}],
                 "is_resumption": False,
             },
         )
@@ -76,9 +74,7 @@ class TestChat:
         audio_base64 = base64.b64encode(fake_audio).decode("utf-8")
 
         # Mock the transcribe_audio to return transcribed text
-        mock_speech_to_text_service.transcribe_audio = AsyncMock(
-            return_value="transcribed text from audio"
-        )
+        mock_speech_to_text_service.transcribe_audio = AsyncMock(return_value="transcribed text from audio")
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -166,9 +162,7 @@ class TestChat:
         audio_base64 = base64.b64encode(fake_audio).decode("utf-8")
 
         # Mock the transcribe_audio to return None (empty transcription)
-        mock_speech_to_text_service.transcribe_audio = AsyncMock(
-            return_value=None
-        )
+        mock_speech_to_text_service.transcribe_audio = AsyncMock(return_value=None)
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -495,7 +489,9 @@ class TestChatbotErrorPaths:
     ):
         """Student response with audio_id and voice schedules background TTS prewarm."""
         from app.models.agent import AgentVoice
+        from app.schemas.chat import ChatResponse, Message
         from app.schemas.graph import StudentResponse
+        from app.services.tts_audio_cache import tts_audio_cache
 
         await _bind_session_scenario(db_session, test_chat_session, test_scenario)
         test_agent.voice = AgentVoice(voice_name="Aoede")
@@ -520,6 +516,11 @@ class TestChatbotErrorPaths:
             json={"messages": [{"role": "user", "content": "What do you think?"}]},
         )
         assert response.status_code == 200
+        mock_text_to_speech_service.synthesize_async.assert_awaited_once()
+        entry = tts_audio_cache.get("audio-prewarm-1")
+        assert entry is not None
+        assert entry.status == "ready"
+        assert entry.audio_bytes == b"fake audio bytes"
 
     async def test_get_messages_when_no_current_scenario_returns_400(
         self,
@@ -548,11 +549,15 @@ class TestChatbotErrorPaths:
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
         test_scenario,
         mock_langgraph_agent,
         mock_text_to_speech_service,
     ):
         """Exception inside stream generator emits done=True SSE event with error message."""
+        await _bind_session_scenario(db_session, test_chat_session, test_scenario)
+
         async def failing_stream(*args, **kwargs):
             raise RuntimeError("stream boom")
             yield ""  # pragma: no cover
@@ -561,10 +566,40 @@ class TestChatbotErrorPaths:
         resp = await async_client.post(
             "/api/v1/chatbot/chat/stream",
             headers=authenticated_headers,
-            json={"messages": [{"role": "user", "content": "Hi"}], "scenario_id": test_scenario.id},
+            json={"messages": [{"role": "user", "content": "Hi"}]},
         )
         assert resp.status_code == 200
         assert "stream boom" in resp.text
+
+    async def test_chat_stream_passes_current_scenario_id(
+        self,
+        async_client: AsyncClient,
+        authenticated_headers: dict,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
+        test_scenario,
+        mock_langgraph_agent,
+        mock_text_to_speech_service,
+    ):
+        """Authorized POST /chat/stream streams chunks and passes current_scenario.id."""
+        await _bind_session_scenario(db_session, test_chat_session, test_scenario)
+        captured_kwargs: dict = {}
+
+        async def ok_stream(*args, **kwargs):
+            captured_kwargs.update(kwargs)
+            yield "Hello "
+            yield "teacher!"
+
+        mock_langgraph_agent.get_stream_response = ok_stream
+        resp = await async_client.post(
+            "/api/v1/chatbot/chat/stream",
+            headers=authenticated_headers,
+            json={"messages": [{"role": "user", "content": "Hi"}]},
+        )
+        assert resp.status_code == 200
+        assert "Hello " in resp.text
+        assert "teacher!" in resp.text
+        assert captured_kwargs["scenario_id"] == test_scenario.id
 
     async def test_chatbot_endpoints_reject_other_users_private_scenario(
         self,
@@ -576,27 +611,10 @@ class TestChatbotErrorPaths:
         mock_text_to_speech_service,
     ):
         """Chat, stream, and messages return 403 if current scenario belongs to another user."""
-        other = User(
-            email=f"other-chat-{uuid.uuid4().hex[:8]}@example.com",
-            hashed_password=User.hash_password("ValidPassword123!"),
-            is_approved=True,
-        )
-        db_session.add(other)
-        await db_session.commit()
-        await db_session.refresh(other)
+        from tests.integration.test_api.helpers import create_scenario, create_user_with_headers
 
-        private_s = Scenario(
-            name="Other User Private",
-            description="Private",
-            overview="Private",
-            system_instructions="Private",
-            initial_prompt="Hi",
-            teaching_objectives="Obj",
-            owner_id=other.id,
-        )
-        db_session.add(private_s)
-        await db_session.commit()
-        await db_session.refresh(private_s)
+        other, _ = await create_user_with_headers(db_session, "other-chat")
+        private_s = await create_scenario(db_session, "Other User Private", owner_id=other.id)
 
         await _bind_session_scenario(db_session, test_chat_session, private_s)
 

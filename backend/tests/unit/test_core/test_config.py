@@ -199,12 +199,30 @@ class TestSettings:
             {
                 "APP_ENV": "production",
                 "JWT_SECRET_KEY": "test-secret-that-is-at-least-32-characters-long",
+                "RESEARCH_SUBJECT_SALT": "test-research-salt-that-is-at-least-32-chars",
             },
             clear=False,
         ):
             s = Settings()
             assert s.ENVIRONMENT == Environment.PRODUCTION
             assert s.DEBUG is False
+
+    @pytest.mark.parametrize("env_name", ["staging", "production"])
+    def test_requires_research_subject_salt_in_staging_and_production(self, env_name: str):
+        from app.core.config import Settings
+
+        base_env = {
+            "APP_ENV": env_name,
+            "JWT_SECRET_KEY": "j" * 40,
+        }
+        with patch.dict(os.environ, base_env, clear=False):
+            os.environ.pop("RESEARCH_SUBJECT_SALT", None)
+            with pytest.raises(ValueError, match="RESEARCH_SUBJECT_SALT"):
+                Settings()
+
+        with patch.dict(os.environ, {**base_env, "RESEARCH_SUBJECT_SALT": "too-short"}, clear=False):
+            with pytest.raises(ValueError, match="RESEARCH_SUBJECT_SALT"):
+                Settings()
 
     def test_allowed_origins_default_is_explicit_localhost(self):
         from app.core.config import Settings
@@ -220,3 +238,14 @@ class TestSettings:
         with patch.dict(os.environ, {"APP_ENV": "test", "ALLOWED_ORIGINS": "*"}, clear=False):
             with pytest.raises(ValueError, match="wildcard"):
                 Settings()
+
+    def test_allowed_origins_trims_single_value_whitespace(self):
+        from app.core.config import Settings
+
+        with patch.dict(os.environ, {"APP_ENV": "test", "ALLOWED_ORIGINS": " * "}, clear=False):
+            with pytest.raises(ValueError, match="wildcard"):
+                Settings()
+
+        with patch.dict(os.environ, {"APP_ENV": "test", "ALLOWED_ORIGINS": " http://localhost:4200 "}, clear=False):
+            s = Settings()
+            assert s.ALLOWED_ORIGINS == ["http://localhost:4200"]

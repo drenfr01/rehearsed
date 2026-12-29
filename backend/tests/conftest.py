@@ -21,23 +21,13 @@ from sqlalchemy import event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, SQLModel, create_engine
 
 from app.main import app
-from app.models.agent import Agent, AgentPersonality, AgentVoice
-from app.models.agent_llm_config import AgentLlmConfig
-from app.models.avatar import Avatar
-from app.models.feedback import Feedback
-from app.models.llm_model import LlmModel
+from app.models import database as _models_registry  # noqa: F401
+from app.models.agent import Agent, AgentPersonality
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
-from app.models.simulation import (
-    InlineFeedbackRecord,
-    SimulationSession,
-    TurnIdempotency,
-    WhiteboardHistory,
-    WhiteboardState,
-)
 from app.models.user import User
 from app.services.database import build_database_url, database_service
 
@@ -55,42 +45,20 @@ def unique_email(prefix: str = "test") -> str:
 
 
 def _cleanup_committed_tables(engine: Engine) -> None:
-    """Wipe committed rows after sync fixtures (seed CLI and WebSocket tests)."""
-    if engine.dialect.name == "postgresql":
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    'TRUNCATE TABLE "whiteboard_history", "whiteboard_state", '
-                    '"inline_feedback", "turn_idempotency", "simulation_session", '
-                    '"agent_llm_config", "llm_model", "session", '
-                    '"agent", "agent_voice", "agent_personality", "avatar", '
-                    '"feedback", "scenario", "thread", "user" '
-                    "RESTART IDENTITY CASCADE"
-                )
-            )
+    """Wipe committed rows dynamically from SQLModel metadata in FK-safe order."""
+    tables = list(reversed(SQLModel.metadata.sorted_tables))
+    if not tables:
         return
 
-    with Session(engine) as session:
-        for model in (
-            WhiteboardHistory,
-            WhiteboardState,
-            InlineFeedbackRecord,
-            TurnIdempotency,
-            SimulationSession,
-            AgentLlmConfig,
-            LlmModel,
-            ChatSession,
-            Agent,
-            AgentVoice,
-            AgentPersonality,
-            Avatar,
-            Feedback,
-            Scenario,
-            User,
-        ):
-            for record in session.exec(select(model)).all():
-                session.delete(record)
-        session.commit()
+    if engine.dialect.name == "postgresql":
+        quoted = ", ".join(engine.dialect.identifier_preparer.quote(table.name) for table in tables)
+        with engine.begin() as conn:
+            conn.execute(text(f"TRUNCATE TABLE {quoted} RESTART IDENTITY CASCADE"))
+        return
+
+    with engine.begin() as conn:
+        for table in tables:
+            conn.execute(table.delete())
 
 
 @pytest.fixture(scope="session")
@@ -166,13 +134,19 @@ def async_test_engine(test_engine: Engine, test_database_url: str) -> Generator[
     database_service.set_async_engine(engine)
     yield engine
     database_service.set_async_engine(None)
+    engine.sync_engine.dispose()
 
 
 @pytest.fixture(autouse=True)
 def reset_transitional_state() -> Generator[None]:
-    """Clear test-connection bindings around every test."""
+    """Clear in-memory caches and test-connection bindings around every test."""
+    from app.services.feedback_cache import feedback_cache
+    from app.services.tts_audio_cache import tts_audio_cache
+
     yield
     database_service.bind_test_connection(None)
+    feedback_cache._entries.clear()
+    tts_audio_cache._entries.clear()
 
 
 @pytest.fixture

@@ -1,9 +1,8 @@
 """Admin endpoints for user and global content management."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.api.v1.deps import get_uow, unauthorized_exception
+from app.api.v1.deps import get_content_service, get_current_admin_user, get_uow
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
@@ -31,18 +30,18 @@ from app.schemas.scenario import (
     ScenarioCreateRequest,
     ScenarioUpdateRequest,
 )
-from app.services.content_service import ContentService
+from app.services.content_service import ContentActor, ContentService
 from app.services.database.uow import UnitOfWork
-from app.utils.auth import TokenType, create_access_token, verify_token
-from app.utils.sanitization import sanitize_email, sanitize_string, validate_password_strength
+from app.utils.auth import TokenType, create_access_token
+from app.utils.sanitization import sanitize_email, validate_password_strength
 
 router = APIRouter()
-security = HTTPBearer()
 
 
 def _to_user_response(user: User, *, include_token: bool = False) -> UserResponse:
     """Map a User ORM model to UserResponse."""
-    assert user.id is not None  # noqa: S101
+    if user.id is None:
+        raise RuntimeError("User is missing primary key")
     token = create_access_token(str(user.id), token_type=TokenType.USER) if include_token else None
     return UserResponse(
         id=user.id,
@@ -52,37 +51,6 @@ def _to_user_response(user: User, *, include_token: bool = False) -> UserRespons
         created_at=user.created_at,
         token=token,
     )
-
-
-async def get_current_admin_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    uow: UnitOfWork = Depends(get_uow),
-) -> User:
-    """Resolve the current admin user from a session token."""
-    try:
-        token = sanitize_string(credentials.credentials)
-        session_id = verify_token(token, expected_type="session")
-        if session_id is None:
-            logger.error("invalid_token", token_part=token[:10] + "...")
-            raise unauthorized_exception()
-        session_id = sanitize_string(session_id)
-    except ValueError as ve:
-        logger.error("token_validation_failed", error=str(ve), exc_info=True)
-        raise unauthorized_exception()
-
-    session = await uow.sessions.get_session(session_id)
-    if session is None:
-        raise unauthorized_exception()
-
-    user = await uow.users.get_user(session.user_id)
-    if user is None:
-        raise unauthorized_exception()
-
-    if not user.is_admin:
-        logger.warning("unauthorized_admin_access_attempt", user_id=user.id)
-        raise HTTPException(status_code=403, detail="Admin access required")
-
-    return user
 
 
 # ========== User Management Endpoints ==========
@@ -249,16 +217,13 @@ async def delete_user(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    user_sessions = await uow.sessions.get_user_sessions(user_id)
-    for session in user_sessions:
-        await uow.sessions.delete_session(session.id)
-
+    sessions_deleted = await uow.sessions.delete_user_sessions(user_id)
     await uow.users.delete_user(user_id)
     logger.info(
         "admin_deleted_user",
         admin_id=admin_user.id,
         deleted_user_id=user_id,
-        sessions_deleted=len(user_sessions),
+        sessions_deleted=sessions_deleted,
     )
     return DeleteUserResponse(message="User deleted successfully")
 
@@ -271,10 +236,10 @@ async def delete_user(
 async def list_agent_personalities(
     request: Request,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> list[AgentPersonalityResponse]:
     """List all agent personalities."""
-    return await ContentService(uow).list_personalities(owner_id=None)
+    return await content.list_personalities(actor=ContentActor.admin())
 
 
 @router.get("/agent-personalities/{personality_id}", response_model=AgentPersonalityResponse)
@@ -283,10 +248,10 @@ async def get_agent_personality(
     request: Request,
     personality_id: int,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> AgentPersonalityResponse:
     """Get a specific agent personality by ID."""
-    return await ContentService(uow).get_personality(personality_id)
+    return await content.get_personality(personality_id)
 
 
 @router.post("/agent-personalities", response_model=AgentPersonalityResponse)
@@ -295,10 +260,10 @@ async def create_agent_personality(
     request: Request,
     personality_data: AgentPersonalityCreate,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> AgentPersonalityResponse:
     """Create a new global agent personality."""
-    created = await ContentService(uow).create_personality(personality_data, owner_id=None)
+    created = await content.create_personality(personality_data, actor=ContentActor.admin())
     logger.info("admin_created_agent_personality", admin_id=admin_user.id, personality_id=created.id)
     return created
 
@@ -310,10 +275,10 @@ async def update_agent_personality(
     personality_id: int,
     personality_data: AgentPersonalityUpdate,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> AgentPersonalityResponse:
     """Update an agent personality."""
-    updated = await ContentService(uow).update_personality(personality_id, personality_data, owner_id=None)
+    updated = await content.update_personality(personality_id, personality_data, actor=ContentActor.admin())
     logger.info("admin_updated_agent_personality", admin_id=admin_user.id, personality_id=personality_id)
     return updated
 
@@ -324,10 +289,10 @@ async def delete_agent_personality(
     request: Request,
     personality_id: int,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> DeleteAgentPersonalityResponse:
     """Delete an agent personality."""
-    await ContentService(uow).delete_personality(personality_id, owner_id=None)
+    await content.delete_personality(personality_id, actor=ContentActor.admin())
     logger.info("admin_deleted_agent_personality", admin_id=admin_user.id, personality_id=personality_id)
     return DeleteAgentPersonalityResponse(message="Agent personality deleted successfully")
 
@@ -340,10 +305,10 @@ async def delete_agent_personality(
 async def list_agents(
     request: Request,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> list[AgentResponse]:
     """List all agents."""
-    return await ContentService(uow).list_agents(owner_id=None)
+    return await content.list_agents(actor=ContentActor.admin())
 
 
 @router.get("/agents/{agent_id}", response_model=AgentResponse)
@@ -352,10 +317,10 @@ async def get_agent(
     request: Request,
     agent_id: str,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> AgentResponse:
     """Get a specific agent by ID."""
-    return await ContentService(uow).get_agent(agent_id)
+    return await content.get_agent(agent_id)
 
 
 @router.post("/agents", response_model=AgentResponse)
@@ -364,10 +329,10 @@ async def create_agent(
     request: Request,
     agent_data: AgentCreate,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> AgentResponse:
     """Create a new global agent."""
-    created = await ContentService(uow).create_agent(agent_data, owner_id=None)
+    created = await content.create_agent(agent_data, actor=ContentActor.admin())
     logger.info("admin_created_agent", admin_id=admin_user.id, agent_id=created.id, scenario_id=created.scenario_id)
     return created
 
@@ -379,10 +344,10 @@ async def update_agent(
     agent_id: str,
     agent_data: AgentUpdate,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> AgentResponse:
     """Update an agent."""
-    updated = await ContentService(uow).update_agent(agent_id, agent_data, owner_id=None)
+    updated = await content.update_agent(agent_id, agent_data, actor=ContentActor.admin())
     logger.info("admin_updated_agent", admin_id=admin_user.id, agent_id=agent_id, scenario_id=updated.scenario_id)
     return updated
 
@@ -393,10 +358,10 @@ async def delete_agent(
     request: Request,
     agent_id: str,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> DeleteAgentResponse:
     """Delete an agent."""
-    await ContentService(uow).delete_agent(agent_id, owner_id=None)
+    await content.delete_agent(agent_id, actor=ContentActor.admin())
     logger.info("admin_deleted_agent", admin_id=admin_user.id, agent_id=agent_id)
     return DeleteAgentResponse(message="Agent deleted successfully")
 
@@ -409,10 +374,10 @@ async def delete_agent(
 async def list_scenarios(
     request: Request,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> list[ScenarioAdminResponse]:
     """List all scenarios."""
-    return await ContentService(uow).list_scenarios(owner_id=None)
+    return await content.list_scenarios(actor=ContentActor.admin())
 
 
 @router.get("/scenarios/{scenario_id}", response_model=ScenarioAdminResponse)
@@ -421,10 +386,10 @@ async def get_scenario(
     request: Request,
     scenario_id: int,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> ScenarioAdminResponse:
     """Get a specific scenario by ID."""
-    return await ContentService(uow).get_scenario(scenario_id)
+    return await content.get_scenario(scenario_id)
 
 
 @router.post("/scenarios", response_model=ScenarioAdminResponse)
@@ -433,10 +398,10 @@ async def create_scenario(
     request: Request,
     scenario_data: ScenarioCreateRequest,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> ScenarioAdminResponse:
     """Create a new global scenario."""
-    created = await ContentService(uow).create_scenario(scenario_data, owner_id=None)
+    created = await content.create_scenario(scenario_data, actor=ContentActor.admin())
     logger.info("admin_created_scenario", admin_id=admin_user.id, scenario_id=created.id)
     return created
 
@@ -448,10 +413,10 @@ async def update_scenario(
     scenario_id: int,
     scenario_data: ScenarioUpdateRequest,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> ScenarioAdminResponse:
     """Update a scenario."""
-    updated = await ContentService(uow).update_scenario(scenario_id, scenario_data, owner_id=None)
+    updated = await content.update_scenario(scenario_id, scenario_data, actor=ContentActor.admin())
     logger.info("admin_updated_scenario", admin_id=admin_user.id, scenario_id=scenario_id)
     return updated
 
@@ -462,10 +427,10 @@ async def delete_scenario(
     request: Request,
     scenario_id: int,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> DeleteScenarioResponse:
     """Delete a scenario."""
-    await ContentService(uow).delete_scenario(scenario_id, owner_id=None)
+    await content.delete_scenario(scenario_id, actor=ContentActor.admin())
     logger.info("admin_deleted_scenario", admin_id=admin_user.id, scenario_id=scenario_id)
     return DeleteScenarioResponse(message="Scenario deleted successfully")
 
@@ -478,10 +443,10 @@ async def delete_scenario(
 async def list_feedback(
     request: Request,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> list[FeedbackResponse]:
     """List all feedback configurations."""
-    return await ContentService(uow).list_feedback(owner_id=None)
+    return await content.list_feedback(actor=ContentActor.admin())
 
 
 @router.get("/feedback/{feedback_id}", response_model=FeedbackResponse)
@@ -490,10 +455,10 @@ async def get_feedback(
     request: Request,
     feedback_id: int,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> FeedbackResponse:
     """Get a specific feedback configuration by ID."""
-    return await ContentService(uow).get_feedback(feedback_id)
+    return await content.get_feedback(feedback_id)
 
 
 @router.post("/feedback", response_model=FeedbackResponse)
@@ -502,10 +467,10 @@ async def create_feedback(
     request: Request,
     feedback_data: FeedbackCreate,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> FeedbackResponse:
     """Create a new global feedback configuration."""
-    created = await ContentService(uow).create_feedback(feedback_data, owner_id=None)
+    created = await content.create_feedback(feedback_data, actor=ContentActor.admin())
     logger.info("admin_created_feedback", admin_id=admin_user.id, feedback_id=created.id)
     return created
 
@@ -517,10 +482,10 @@ async def update_feedback(
     feedback_id: int,
     feedback_data: FeedbackUpdate,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> FeedbackResponse:
     """Update a feedback configuration."""
-    updated = await ContentService(uow).update_feedback(feedback_id, feedback_data, owner_id=None)
+    updated = await content.update_feedback(feedback_id, feedback_data, actor=ContentActor.admin())
     logger.info("admin_updated_feedback", admin_id=admin_user.id, feedback_id=feedback_id)
     return updated
 
@@ -531,9 +496,9 @@ async def delete_feedback(
     request: Request,
     feedback_id: int,
     admin_user: User = Depends(get_current_admin_user),
-    uow: UnitOfWork = Depends(get_uow),
+    content: ContentService = Depends(get_content_service),
 ) -> DeleteFeedbackResponse:
     """Delete a feedback configuration."""
-    await ContentService(uow).delete_feedback(feedback_id, owner_id=None)
+    await content.delete_feedback(feedback_id, actor=ContentActor.admin())
     logger.info("admin_deleted_feedback", admin_id=admin_user.id, feedback_id=feedback_id)
     return DeleteFeedbackResponse(message="Feedback deleted successfully")

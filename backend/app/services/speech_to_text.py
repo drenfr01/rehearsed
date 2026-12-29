@@ -19,5 +19,5 @@ class SpeechToTextService:
         try:
             return await transcribe_audio_only(audio_content, mime_type=mime_type, client=self._client)
         except (APIError, ValueError, RuntimeError) as exc:
-            logger.debug("audio_transcription_failed", error=str(exc))
+            logger.error("audio_transcription_failed", error_type=type(exc).__name__, error=str(exc))
             return None

@@ -1,12 +1,60 @@
-"""Pydantic DTOs for simulation practice run endpoints."""
+"""Pydantic DTOs for simulation practice run endpoints and snapshots."""
 
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from app.core.adk.voice_ingress import normalize_audio_mime_type
 from app.models.simulation import InlineFeedbackStatus, OrchestratorBackend, SimulationMode
 from app.schemas.graph import SummaryFeedbackResponse
+
+MAX_TURN_AUDIO_BASE64_LENGTH = 14_000_000
+
+
+class ScenarioSnapshotData(BaseModel):
+    """Frozen scenario metadata captured at simulation run creation."""
+
+    id: int
+    name: str
+    description: str
+    overview: str
+    system_instructions: str
+    initial_prompt: str
+    teaching_objectives: str
+    whiteboard_enabled: bool
+    in_the_moment_feedback_enabled: bool
+    initial_whiteboard_state: dict[str, Any] | None
+    representation_rules: str
+
+
+class AgentSnapshotData(BaseModel):
+    """Frozen student agent configuration captured at run creation."""
+
+    id: str
+    name: str
+    personality: str
+    voice: str
+    display_text_color: str
+    objective: str
+    instructions: str
+    constraints: str
+    context: str
+
+
+class FeedbackSnapshotData(BaseModel):
+    """Frozen inline and summary feedback configs captured at run creation."""
+
+    inline: dict[str, Any] | None = None
+    summary: dict[str, Any] | None = None
+
+
+class SimulationScenarioSnapshot(BaseModel):
+    """Typed immutable snapshot persisted on ``SimulationSession.scenario_snapshot``."""
+
+    scenario: ScenarioSnapshotData
+    agents: list[AgentSnapshotData]
+    feedback: FeedbackSnapshotData
 
 
 class SimulationSessionCreateRequest(BaseModel):
@@ -23,20 +71,25 @@ class SimulationSessionCreateRequest(BaseModel):
     )
 
 
-class SimulationSessionResponse(BaseModel):
-    """Response DTO describing a simulation practice run."""
+class SimulationSessionSummaryResponse(BaseModel):
+    """Lightweight summary DTO returned by list endpoints without heavy JSONB snapshots."""
 
     id: str = Field(..., description="Run UUID (shared as ADK session_id)")
     user_id: int = Field(..., description="Owning user ID")
-    scenario_id: int = Field(..., description="Source scenario ID")
+    scenario_id: int | None = Field(default=None, description="Source scenario ID (None if deleted)")
     mode: SimulationMode = Field(..., description="Interaction mode")
     orchestrator_backend: OrchestratorBackend = Field(..., description="Pinned orchestrator backend")
     research_subject_id: str = Field(..., description="Opaque pseudonymized subject ID")
     app_version: str = Field(..., description="Application version at run creation")
     prompt_template_version: str = Field(..., description="Prompt template version at run creation")
+    created_at: datetime = Field(..., description="Creation timestamp")
+
+
+class SimulationSessionResponse(SimulationSessionSummaryResponse):
+    """Full response DTO describing a simulation practice run including frozen snapshots."""
+
     scenario_snapshot: dict[str, Any] = Field(..., description="Frozen scenario/agents/feedback snapshot")
     resolved_llm_config: dict[str, Any] = Field(..., description="Resolved model and thinking_level snapshot")
-    created_at: datetime = Field(..., description="Creation timestamp")
 
 
 class DeleteSimulationSessionResponse(BaseModel):
@@ -50,7 +103,11 @@ class SessionTurnRequest(BaseModel):
 
     turn_id: str = Field(..., min_length=1, max_length=64, description="Client-generated idempotency turn ID")
     teacher_text: str | None = Field(default=None, max_length=8000, description="Optional teacher utterance text")
-    audio_base64: str | None = Field(default=None, description="Optional base64-encoded teacher audio clip")
+    audio_base64: str | None = Field(
+        default=None,
+        max_length=MAX_TURN_AUDIO_BASE64_LENGTH,
+        description="Optional base64-encoded teacher audio clip (<= 10 MB decoded)",
+    )
     audio_mime_type: str = Field(
         default="audio/webm",
         max_length=64,
@@ -58,6 +115,19 @@ class SessionTurnRequest(BaseModel):
     )
     target_agent_id: str | None = Field(default=None, description="Optional explicit student ID click target")
     include_audio: bool = Field(default=True, description="Whether to synthesize student TTS audio")
+
+    @model_validator(mode="after")
+    def _validate_text_or_audio(self) -> "SessionTurnRequest":
+        """Require exactly one of non-blank ``teacher_text`` or ``audio_base64`` and normalize MIME."""
+        has_text = bool(self.teacher_text and self.teacher_text.strip())
+        has_audio = bool(self.audio_base64 and self.audio_base64.strip())
+        if has_text and has_audio:
+            raise ValueError("Provide either teacher_text or audio_base64, not both")
+        if not has_text and not has_audio:
+            raise ValueError("Either teacher_text or audio_base64 must be provided")
+        if has_audio:
+            self.audio_mime_type = normalize_audio_mime_type(self.audio_mime_type)
+        return self
 
 
 class SessionMessageItem(BaseModel):

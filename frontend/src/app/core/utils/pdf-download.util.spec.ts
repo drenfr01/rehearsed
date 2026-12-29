@@ -1,6 +1,6 @@
 import type { jsPDF } from 'jspdf';
 import { downloadFeedbackAsPdf, pdfDeps } from './pdf-download.util';
-import { SummaryFeedbackResponse } from '../models/chat-graph.model';
+import { SummaryFeedbackResponse } from '@core/api';
 
 describe('downloadFeedbackAsPdf', () => {
   let mockPdf: jasmine.SpyObj<jsPDF>;

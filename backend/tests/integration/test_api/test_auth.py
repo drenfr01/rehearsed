@@ -10,12 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.session import Session as ChatSession
 from app.models.user import User
 from app.utils.auth import create_access_token
-
-
-def unique_email(prefix: str = "test") -> str:
-    """Generate a unique email address for testing."""
-    unique_id = str(uuid.uuid4()).replace("-", "")[:8]
-    return f"{prefix}-{unique_id}@example.com"
+from tests.integration.test_api.helpers import unique_email
 
 
 @pytest.mark.integration

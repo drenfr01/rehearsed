@@ -1,14 +1,15 @@
 """Unit tests for core domain dataclasses, protocols, subject hashing, and artifact DI."""
 
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from google.adk.artifacts import InMemoryArtifactService
 
 from app.api.v1 import deps
-from app.core.config import compute_research_subject_id
-from app.core.domain import TurnRequest, TurnStreamEvent, WhiteboardContext
+from app.core.config import Environment, compute_research_subject_id, settings
+from app.core.domain import TurnRequest, TurnStreamEvent, TurnStreamEventType, WhiteboardContext
 from app.core.protocols import TextToSpeech
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
 
@@ -18,9 +19,10 @@ def test_domain_dataclasses_are_frozen_and_typed():
     """Domain turn and whiteboard structures carry defaults and reject mutation."""
     wb = WhiteboardContext(base_version=2, narrated_board="1/2 strip")
     req = TurnRequest(run_id="run-1", user_id=7, scenario_id=3, turn_id="turn-1", teacher_text="Hi", whiteboard=wb)
-    event = TurnStreamEvent(type="student_text_delta", turn_id="turn-1", payload={"delta": "Hello"})
+    event = TurnStreamEvent(type=TurnStreamEventType.STUDENT_TEXT_DELTA, turn_id="turn-1", payload={"delta": "Hello"})
 
     assert req.whiteboard is wb
+    assert event.type == TurnStreamEventType.STUDENT_TEXT_DELTA
     assert event.type == "student_text_delta"
     with pytest.raises(AttributeError):
         req.teacher_text = "changed"  # type: ignore[misc]
@@ -37,6 +39,31 @@ def test_compute_research_subject_id_is_deterministic_and_opaque():
     assert subj_1a != subj_2
     assert subj_1a != "42"
     assert len(subj_1a) >= 16
+
+
+@pytest.mark.unit
+def test_compute_research_subject_id_is_decoupled_from_jwt_secret(monkeypatch):
+    """Subject pseudonyms must not depend on JWT_SECRET_KEY rotation."""
+    monkeypatch.setattr(settings, "ENVIRONMENT", Environment.TEST)
+    monkeypatch.setattr(settings, "RESEARCH_SUBJECT_SALT", "")
+    monkeypatch.setattr(settings, "JWT_SECRET_KEY", "jwt-secret-one-at-least-32-bytes!!")
+    subj_before = compute_research_subject_id(42)
+
+    monkeypatch.setattr(settings, "JWT_SECRET_KEY", "jwt-secret-two-at-least-32-bytes!!")
+    subj_after = compute_research_subject_id(42)
+
+    assert subj_before == subj_after
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("env", [Environment.STAGING, Environment.PRODUCTION])
+def test_compute_research_subject_id_fails_closed_without_salt_in_deployed_envs(monkeypatch, env: Environment):
+    """Staging and production must fail fast if RESEARCH_SUBJECT_SALT is unset."""
+    monkeypatch.setattr(settings, "ENVIRONMENT", env)
+    monkeypatch.setattr(settings, "RESEARCH_SUBJECT_SALT", "")
+
+    with pytest.raises(RuntimeError, match="RESEARCH_SUBJECT_SALT"):
+        compute_research_subject_id(42)
 
 
 @pytest.mark.unit
@@ -87,7 +114,9 @@ async def test_gemini_tts_satisfies_text_to_speech_protocol():
 
 @pytest.mark.unit
 def test_get_artifact_service_returns_in_memory_in_test_env():
-    """Test environment resolves InMemoryArtifactService without GCS credentials."""
-    deps._artifact_service = None
-    service = deps.get_artifact_service()
+    """Test environment resolves InMemoryArtifactService on app.state without module globals."""
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    service = deps.get_artifact_service(request)  # type: ignore[arg-type]
     assert isinstance(service, InMemoryArtifactService)
+    assert request.app.state.artifact_service is service
+    assert deps.get_artifact_service(request) is service  # type: ignore[arg-type]

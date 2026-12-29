@@ -151,16 +151,12 @@ class LangGraphBuilder:
 
     @observe(name="setup_checkpointer")
     async def _setup_checkpointer(self) -> AsyncPostgresSaver | None:
-        """Setup the checkpointer for the graph."""
+        """Return a checkpointer bound to the initialized connection pool."""
         if self._connection_pool:
-            checkpointer = AsyncPostgresSaver(self._connection_pool)
-            await checkpointer.setup()
-            return checkpointer
-        else:
-            # In production, proceed without checkpointer if needed
-            if settings.ENVIRONMENT != Environment.PRODUCTION:
-                raise Exception("Connection pool initialization failed")
-            return None
+            return AsyncPostgresSaver(self._connection_pool)
+        if settings.ENVIRONMENT != Environment.PRODUCTION:
+            raise Exception("Connection pool initialization failed")
+        return None
 
     def _build_graph(self) -> StateGraph:
         graph_builder = StateGraph(GraphState)
@@ -467,8 +463,11 @@ class LangGraphBuilder:
             elif isinstance(msg, AIMessage):
                 conversation.append({"role": "agent", "text": msg.content})
 
+        async with database_service.unit_of_work() as uow:
+            feedback_config = await uow.feedback.get_feedback_by_type("summary", self._scenario_id)
+
         result = await generate_summary_feedback(
-            self._scenario_id,
+            feedback_config,
             conversation,
             llm=self.llm_summary_feedback,
         )

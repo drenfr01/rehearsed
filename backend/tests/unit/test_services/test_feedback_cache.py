@@ -4,12 +4,11 @@ import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage
 
 from app.services.feedback_cache import (
     FeedbackCache,
     FeedbackEntry,
-    feedback_cache,
     generate_feedback_and_store,
 )
 
@@ -228,9 +227,7 @@ class TestGenerateFeedbackAndStore:
 
         mock_llm = MagicMock()
         mock_chain = AsyncMock()
-        mock_chain.ainvoke = AsyncMock(
-            return_value={"parsed": mock_parsed, "raw": ""}
-        )
+        mock_chain.ainvoke = AsyncMock(return_value={"parsed": mock_parsed, "raw": ""})
         mock_llm.with_structured_output.return_value = mock_chain
 
         with (
@@ -272,9 +269,7 @@ class TestGenerateFeedbackAndStore:
 
         mock_llm = MagicMock()
         mock_chain = AsyncMock()
-        mock_chain.ainvoke = AsyncMock(
-            return_value={"parsed": None, "raw": "bad output"}
-        )
+        mock_chain.ainvoke = AsyncMock(return_value={"parsed": None, "raw": "bad output"})
         mock_llm.with_structured_output.return_value = mock_chain
 
         with (
@@ -358,9 +353,7 @@ class TestGenerateFeedbackAndStore:
 
         mock_llm = MagicMock()
         mock_chain = AsyncMock()
-        mock_chain.ainvoke = AsyncMock(
-            return_value={"parsed": mock_parsed, "raw": ""}
-        )
+        mock_chain.ainvoke = AsyncMock(return_value={"parsed": mock_parsed, "raw": ""})
         mock_llm.with_structured_output.return_value = mock_chain
 
         with (

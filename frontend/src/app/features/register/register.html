@@ -29,10 +29,8 @@
                 [formField]="form.email"
                 placeholder="teacher@example.com"
               />
-              @if (form.email().touched()) {
-                @for (err of form.email().errors(); track err.kind) {
-                  <mat-error>{{ err.message }}</mat-error>
-                }
+              @for (err of form.email().errors(); track err.kind) {
+                <mat-error>{{ err.message }}</mat-error>
               }
             </mat-form-field>
           </div>
@@ -41,10 +39,8 @@
             <mat-form-field appearance="outline" class="full-width">
               <mat-label>Password</mat-label>
               <input matInput type="password" [formField]="form.password" placeholder="••••••••" />
-              @if (form.password().touched()) {
-                @for (err of form.password().errors(); track err.kind) {
-                  <mat-error>{{ err.message }}</mat-error>
-                }
+              @for (err of form.password().errors(); track err.kind) {
+                <mat-error>{{ err.message }}</mat-error>
               }
             </mat-form-field>
           </div>
@@ -58,10 +54,8 @@
                 [formField]="form.confirmPassword"
                 placeholder="••••••••"
               />
-              @if (form.confirmPassword().touched()) {
-                @for (err of form.confirmPassword().errors(); track err.kind) {
-                  <mat-error>{{ err.message }}</mat-error>
-                }
+              @for (err of form.confirmPassword().errors(); track err.kind) {
+                <mat-error>{{ err.message }}</mat-error>
               }
             </mat-form-field>
           </div>
@@ -77,7 +71,7 @@
             </ul>
           </div>
 
-          @if (model().confirmPassword) {
+          @if (form.confirmPassword().value()) {
             <div
               class="password-match-indicator"
               [class.match]="passwordsMatch()"
@@ -98,7 +92,7 @@
             mat-raised-button
             type="submit"
             class="full-width auth-submit-button"
-            [disabled]="form().invalid() || isLoading() || !passwordsMatch()"
+            [disabled]="form().invalid() || isLoading()"
           >
             @if (isLoading()) {
               <mat-spinner diameter="20" class="inline-spinner" />

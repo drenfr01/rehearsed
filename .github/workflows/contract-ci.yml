@@ -7,7 +7,8 @@ on:
       - 'backend/**'
       - 'frontend/openapi.json'
       - 'frontend/openapi-ts.config.ts'
-      - 'frontend/src/app/core/api/**'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
       - '.github/workflows/contract-ci.yml'
   pull_request:
     branches: [main]
@@ -15,12 +16,13 @@ on:
       - 'backend/**'
       - 'frontend/openapi.json'
       - 'frontend/openapi-ts.config.ts'
-      - 'frontend/src/app/core/api/**'
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
       - '.github/workflows/contract-ci.yml'
 
 jobs:
   check-openapi-drift:
-    name: Verify OpenAPI & Hey API SDK are in sync
+    name: Verify OpenAPI schema is in sync & Hey API codegen succeeds
     runs-on: ubuntu-latest
 
     steps:
@@ -48,6 +50,9 @@ jobs:
           APP_ENV: test
         run: uv run --frozen python scripts/export_openapi.py --output ../frontend/openapi.json
 
+      - name: Fail if committed OpenAPI schema drifted
+        run: git diff --exit-code frontend/openapi.json
+
       - name: Set up Node.js 24
         uses: actions/setup-node@v4
         with:
@@ -59,9 +64,6 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Regenerate Hey API client
+      - name: Regenerate Hey API types
         working-directory: frontend
         run: npm run api:generate
-
-      - name: Fail if generated OpenAPI schema or client drifted
-        run: git diff --exit-code frontend/openapi.json frontend/src/app/core/api

@@ -4,10 +4,10 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import CheckConstraint, Column, String
+from sqlalchemy import Column, String
 from sqlmodel import Field, Relationship
 
-from app.models.base import BaseModel
+from app.models.base import BaseModel, enum_check_constraint
 
 if TYPE_CHECKING:
     from app.models.llm_model import LlmModel
@@ -60,17 +60,13 @@ def get_allowed_thinking_levels(model_name: str) -> tuple[ThinkingLevel, ...]:
     return MODEL_ALLOWED_THINKING_LEVELS.get(model_name, DEFAULT_ALLOWED_THINKING_LEVELS)
 
 
-_AGENT_TYPE_CHECK = f"agent_type IN ({', '.join(repr(t.value) for t in AgentType)})"
-_THINKING_LEVEL_CHECK = f"thinking_level IN ({', '.join(repr(lvl.value) for lvl in ThinkingLevel)})"
-
-
 class AgentLlmConfig(BaseModel, table=True):
     """Maps each agent type to its configured LLM model and thinking level."""
 
     __tablename__ = "agent_llm_config"
     __table_args__ = (
-        CheckConstraint(_AGENT_TYPE_CHECK, name="ck_agent_llm_config_agent_type"),
-        CheckConstraint(_THINKING_LEVEL_CHECK, name="ck_agent_llm_config_thinking_level"),
+        enum_check_constraint("agent_type", AgentType, "ck_agent_llm_config_agent_type"),
+        enum_check_constraint("thinking_level", ThinkingLevel, "ck_agent_llm_config_thinking_level"),
     )
 
     id: int = Field(default=None, primary_key=True)

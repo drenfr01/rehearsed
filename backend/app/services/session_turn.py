@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.core.domain import TurnRequest, TurnStreamEvent
+from app.core.domain import TurnRequest, TurnStreamEvent, TurnStreamEventType
 from app.core.logging import logger
 from app.core.protocols import ClassroomOrchestrator, TextToSpeech
 from app.models.simulation import TurnStatus
@@ -54,8 +54,9 @@ class _ReplayCapture:
 
 def format_sse_event(event: TurnStreamEvent) -> str:
     """Serialize a typed ``TurnStreamEvent`` into SSE wire format."""
-    data = {"turn_id": event.turn_id, **event.payload}
-    return f"event: {event.type}\ndata: {json.dumps(data)}\n\n"
+    # Place authoritative turn_id last so payload keys can never overwrite it.
+    data = {**event.payload, "turn_id": event.turn_id}
+    return f"event: {event.type.value}\ndata: {json.dumps(data)}\n\n"
 
 
 async def stream_with_heartbeats(
@@ -64,13 +65,13 @@ async def stream_with_heartbeats(
     heartbeat_interval: float,
 ) -> AsyncIterator[str]:
     """Yield SSE-formatted chunks while injecting ``: keep-alive`` comments during pauses."""
-    queue: asyncio.Queue[TurnStreamEvent | BaseException | object] = asyncio.Queue()
+    queue: asyncio.Queue[TurnStreamEvent | Exception | object] = asyncio.Queue()
 
     async def _produce() -> None:
         try:
             async for item in source:
                 await queue.put(item)
-        except BaseException as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             await queue.put(exc)
         finally:
             await queue.put(_STREAM_END)
@@ -85,10 +86,10 @@ async def stream_with_heartbeats(
                 continue
             if item is _STREAM_END:
                 return
-            if isinstance(item, BaseException):
+            if isinstance(item, Exception):
                 raise item
-            assert isinstance(item, TurnStreamEvent)  # noqa: S101
-            yield format_sse_event(item)
+            if isinstance(item, TurnStreamEvent):
+                yield format_sse_event(item)
     finally:
         if not producer.done():
             producer.cancel()
@@ -108,33 +109,46 @@ async def _finalize_turn(
             params.body.turn_id,
             status=status,
             response_payload=payload,
+            expected_lease_expires_at=params.lease.lease_expires_at,
         )
 
 
-def _iter_replay_events(params: SessionTurnParams) -> AsyncIterator[TurnStreamEvent]:
-    """Return an async iterator emitting cached events for a completed ``turn_id``."""
-
-    async def _gen() -> AsyncIterator[TurnStreamEvent]:
-        payload = params.lease.replay_payload or {}
-        turn_id = params.body.turn_id
-        board_version = int(payload.get("board_version", params.board_version))
-        if payload.get("student_response") is not None:
-            yield TurnStreamEvent(type="student_response", turn_id=turn_id, payload=payload["student_response"])
-        if payload.get("audio") is not None:
-            yield TurnStreamEvent(type="student_audio", turn_id=turn_id, payload=payload["audio"])
-        if payload.get("inline_feedback") is not None:
-            yield TurnStreamEvent(
-                type="inline_feedback",
+def _build_replay_events(params: SessionTurnParams) -> list[TurnStreamEvent]:
+    """Construct cached SSE events for a previously completed ``turn_id``."""
+    payload = params.lease.replay_payload or {}
+    turn_id = params.body.turn_id
+    board_version = int(payload.get("board_version", params.board_version))
+    events: list[TurnStreamEvent] = []
+    if payload.get("student_response") is not None:
+        events.append(
+            TurnStreamEvent(
+                type=TurnStreamEventType.STUDENT_RESPONSE,
+                turn_id=turn_id,
+                payload=payload["student_response"],
+            )
+        )
+    if params.body.include_audio and payload.get("audio") is not None:
+        events.append(
+            TurnStreamEvent(type=TurnStreamEventType.STUDENT_AUDIO, turn_id=turn_id, payload=payload["audio"])
+        )
+    if payload.get("inline_feedback") is not None:
+        events.append(
+            TurnStreamEvent(
+                type=TurnStreamEventType.INLINE_FEEDBACK,
                 turn_id=turn_id,
                 payload={"items": payload["inline_feedback"]},
             )
-        yield TurnStreamEvent(
-            type="done",
+        )
+    for warning in payload.get("warnings") or []:
+        events.append(TurnStreamEvent(type=TurnStreamEventType.WARNING, turn_id=turn_id, payload=warning))
+    events.append(
+        TurnStreamEvent(
+            type=TurnStreamEventType.DONE,
             turn_id=turn_id,
             payload={"status": "completed", "replayed": True, "board_version": board_version},
         )
-
-    return _gen()
+    )
+    return events
 
 
 async def _synthesize_audio_event(
@@ -153,12 +167,12 @@ async def _synthesize_audio_event(
     except Exception as exc:  # noqa: BLE001
         logger.warning("session_turn_tts_failed", turn_id=turn_id, error_type=type(exc).__name__, error=str(exc))
         return TurnStreamEvent(
-            type="warning",
+            type=TurnStreamEventType.WARNING,
             turn_id=turn_id,
             payload={"code": "tts_unavailable", "message": "Student audio could not be generated."},
         )
     return TurnStreamEvent(
-        type="student_audio",
+        type=TurnStreamEventType.STUDENT_AUDIO,
         turn_id=turn_id,
         payload={
             "student_id": response_payload.get("student_id"),
@@ -188,7 +202,7 @@ async def _handle_student_response_event(
     )
     if audio_event is None:
         return emitted
-    if audio_event.type == "student_audio":
+    if audio_event.type == TurnStreamEventType.STUDENT_AUDIO:
         capture.audio_payload = audio_event.payload
     else:
         capture.warnings.append(audio_event.payload)
@@ -206,9 +220,11 @@ async def _handle_blocked_turn(
     blocked_payload = {**event.payload, "board_version": params.board_version}
     await _finalize_turn(database_service, params, TurnStatus.BLOCKED)
     return [
-        TurnStreamEvent(type="guardrail_blocked", turn_id=params.body.turn_id, payload=blocked_payload),
         TurnStreamEvent(
-            type="done",
+            type=TurnStreamEventType.GUARDRAIL_BLOCKED, turn_id=params.body.turn_id, payload=blocked_payload
+        ),
+        TurnStreamEvent(
+            type=TurnStreamEventType.DONE,
             turn_id=params.body.turn_id,
             payload={"status": "blocked", "board_version": params.board_version},
         ),
@@ -224,16 +240,16 @@ async def _dispatch_orchestrator_event(
     capture: _ReplayCapture,
 ) -> tuple[list[TurnStreamEvent], bool]:
     """Map one orchestrator event to outbound SSE events and signal termination."""
-    if event.type == "guardrail_blocked":
+    if event.type == TurnStreamEventType.GUARDRAIL_BLOCKED:
         return await _handle_blocked_turn(event, params=params, database_service=database_service), True
-    if event.type == "student_response":
+    if event.type == TurnStreamEventType.STUDENT_RESPONSE:
         out = await _handle_student_response_event(event, params=params, tts_service=tts_service, capture=capture)
         return out, False
-    if event.type == "inline_feedback":
+    if event.type == TurnStreamEventType.INLINE_FEEDBACK:
         capture.inline_feedback = list(event.payload.get("items", []))
-    elif event.type == "warning":
+    elif event.type == TurnStreamEventType.WARNING:
         capture.warnings.append(event.payload)
-    elif event.type == "done":
+    elif event.type == TurnStreamEventType.DONE:
         await _finalize_turn(
             database_service,
             params,
@@ -241,12 +257,49 @@ async def _dispatch_orchestrator_event(
             capture.to_payload(params.board_version),
         )
         done_event = TurnStreamEvent(
-            type="done",
+            type=TurnStreamEventType.DONE,
             turn_id=params.body.turn_id,
             payload={**event.payload, "board_version": params.board_version},
         )
         return [done_event], True
     return [event], False
+
+
+async def _safe_finalize_failed(database_service: DatabaseService, params: SessionTurnParams) -> None:
+    """Release an unfinished turn lease as ``FAILED`` even under task cancellation."""
+    try:
+        await asyncio.shield(_finalize_turn(database_service, params, TurnStatus.FAILED))
+    except Exception as cleanup_exc:  # noqa: BLE001
+        logger.error(
+            "session_turn_lease_cleanup_failed",
+            run_id=params.run_id,
+            turn_id=params.body.turn_id,
+            error_type=type(cleanup_exc).__name__,
+            error=str(cleanup_exc),
+        )
+
+
+def _error_events(params: SessionTurnParams) -> list[TurnStreamEvent]:
+    """Build terminal ``error`` + ``done`` events for a failed turn."""
+    return [
+        TurnStreamEvent(
+            type=TurnStreamEventType.ERROR,
+            turn_id=params.body.turn_id,
+            payload={"message": "Turn execution failed.", "board_version": params.board_version},
+        ),
+        TurnStreamEvent(
+            type=TurnStreamEventType.DONE,
+            turn_id=params.body.turn_id,
+            payload={"status": "failed", "board_version": params.board_version},
+        ),
+    ]
+
+
+async def _close_stream_if_supported(stream: AsyncIterator[TurnStreamEvent]) -> None:
+    """Deterministically close async generators so trace contexts exit in the same task."""
+    aclose = getattr(stream, "aclose", None)
+    if callable(aclose):
+        await aclose()
 
 
 async def execute_session_turn_events(
@@ -258,11 +311,12 @@ async def execute_session_turn_events(
 ) -> AsyncIterator[TurnStreamEvent]:
     """Execute or replay one classroom turn without holding a DB session open across AI calls."""
     if params.lease.state == TurnLeaseState.REPLAY:
-        async for replay_event in _iter_replay_events(params):
+        for replay_event in _build_replay_events(params):
             yield replay_event
         return
 
     capture = _ReplayCapture()
+    finalized = False
     turn_request = TurnRequest(
         run_id=params.run_id,
         user_id=params.user_id,
@@ -271,8 +325,9 @@ async def execute_session_turn_events(
         teacher_text=params.body.teacher_text,
         target_agent_id=params.body.target_agent_id,
     )
+    stream = orchestrator.stream_turn(turn_request)
     try:
-        async for event in orchestrator.stream_turn(turn_request):
+        async for event in stream:
             out_events, is_terminal = await _dispatch_orchestrator_event(
                 event,
                 params=params,
@@ -280,20 +335,26 @@ async def execute_session_turn_events(
                 database_service=database_service,
                 capture=capture,
             )
+            if is_terminal:
+                finalized = True
             for out_event in out_events:
                 yield out_event
             if is_terminal:
                 return
     except Exception as exc:  # noqa: BLE001
-        logger.error("session_turn_failed", run_id=params.run_id, turn_id=params.body.turn_id, error=str(exc))
+        logger.error(
+            "session_turn_failed",
+            run_id=params.run_id,
+            turn_id=params.body.turn_id,
+            error_type=type(exc).__name__,
+            error=str(exc),
+            exc_info=True,
+        )
+        finalized = True
         await _finalize_turn(database_service, params, TurnStatus.FAILED)
-        yield TurnStreamEvent(
-            type="error",
-            turn_id=params.body.turn_id,
-            payload={"message": "Turn execution failed.", "board_version": params.board_version},
-        )
-        yield TurnStreamEvent(
-            type="done",
-            turn_id=params.body.turn_id,
-            payload={"status": "failed", "board_version": params.board_version},
-        )
+        for err_event in _error_events(params):
+            yield err_event
+    finally:
+        await _close_stream_if_supported(stream)
+        if not finalized:
+            await _safe_finalize_failed(database_service, params)

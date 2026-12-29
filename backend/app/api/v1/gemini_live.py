@@ -119,7 +119,7 @@ async def _authenticate_websocket(websocket: WebSocket, db: DatabaseService) -> 
         return None
 
 
-@observe(name="gemini_live_session")
+@observe(name="gemini_live_session", capture_input=False)
 async def _handle_gemini_session(
     websocket: WebSocket,
     session_id: str,

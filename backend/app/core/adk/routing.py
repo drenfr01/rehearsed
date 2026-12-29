@@ -313,7 +313,7 @@ async def _route_with_generate_content(
     return _extract_routed_student(getattr(response, "text", None), students)
 
 
-@observe(name="adk_student_router", as_type="generation")
+@observe(name="adk_student_router", as_type="generation", capture_input=False)
 async def route_student_with_llm(
     *,
     client: genai.Client,

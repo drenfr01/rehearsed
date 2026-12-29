@@ -2,10 +2,13 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   afterNextRender,
+  afterRenderEffect,
   computed,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -23,6 +26,7 @@ import { ChatGraphService } from '@core/services/chat-graph.service';
 import { ClassroomAudioService } from '@core/services/classroom-audio.service';
 import { ScenarioService } from '@core/services/scenario.service';
 import { getAgentColorClass } from '@core/utils/agent-display-colors.util';
+import { userAudioKey } from '@core/utils/chat-graph.util';
 import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
 import { extractHttpErrorMessage } from '@core/utils/http-error.util';
 import { safeResourceValue } from '@core/utils/resource.util';
@@ -33,6 +37,8 @@ import {
 import { finalize } from 'rxjs';
 import { ClassroomStatus } from './classroom-status/classroom-status';
 
+const TRANSCRIBING_LABEL = 'Transcribing...';
+
 interface ClassroomMessageViewModel {
   message: Message;
   trackKey: string;
@@ -42,6 +48,7 @@ interface ClassroomMessageViewModel {
   audioKey: string | null;
   hasAudio: boolean;
   isPlaying: boolean;
+  isTranscribing: boolean;
   audioIcon: string;
   audioTooltip: string;
 }
@@ -70,6 +77,9 @@ export class Classroom {
   private readonly audioService = inject(ClassroomAudioService);
   private readonly dialog = inject(MatDialog);
 
+  private readonly messagesContainer = viewChild<ElementRef<HTMLElement>>('messagesContainer');
+  private readonly feedbackContainer = viewChild<ElementRef<HTMLElement>>('feedbackContainer');
+
   protected readonly isLoading = signal(false);
   protected readonly userInput = signal('');
   protected readonly error = signal('');
@@ -77,12 +87,17 @@ export class Classroom {
   protected readonly messages = this.chatGraphService.loadedGraphMessages;
   protected readonly inlineFeedback = this.chatGraphService.loadedInlineFeedback;
   protected readonly feedbackStatus = this.chatGraphService.loadedFeedbackStatus;
-  protected readonly transcribedText = this.chatGraphService.loadedTranscribedText;
   protected readonly warnings = this.chatGraphService.loadedWarnings;
   protected readonly isStreaming = this.chatGraphService.loadedIsStreaming;
   protected readonly isRecording = this.audioService.isRecording;
-  protected readonly recordedAudioUrl = this.audioService.recordedAudioUrl;
-  protected readonly isPlayingRecordedAudio = this.audioService.isPlayingRecorded;
+  protected readonly isFeedbackPending = computed(
+    () => this.feedbackStatus() === 'pending' || this.isStreaming(),
+  );
+  protected readonly inputPlaceholder = computed(() =>
+    this.isRecording()
+      ? 'Listening... click stop when finished'
+      : 'Type your response or question to the students...',
+  );
 
   private readonly agentsResource = this.scenarioService.createAgentsByScenarioResource(
     () => this.scenarioService.loadedCurrentScenario()?.id ?? null,
@@ -101,13 +116,10 @@ export class Classroom {
     const playingKey = this.audioService.playingKey();
 
     return this.messages().map((message, index) => {
+      const isUser = message.role === 'user';
       const agent = message.student_name ? agentsByName.get(message.student_name) : undefined;
-      const audioKey = message.turn_id ?? null;
-      const hasAudio =
-        message.role === 'assistant' &&
-        (!!message.has_audio ||
-          !!message.audio_base64 ||
-          this.audioService.hasAudio(audioKey ?? undefined));
+      const audioKey = this.resolveMessageAudioKey(message);
+      const hasAudio = this.resolveMessageHasAudio(message, audioKey);
       const isPlaying = !!audioKey && playingKey === audioKey;
       const speakerLabel =
         message.student_name || (message.role === 'assistant' ? 'Student...' : 'Teacher');
@@ -123,8 +135,9 @@ export class Classroom {
         audioKey,
         hasAudio,
         isPlaying,
+        isTranscribing: isUser && message.content === TRANSCRIBING_LABEL,
         audioIcon: isPlaying ? 'pause_circle' : 'play_circle',
-        audioTooltip: isPlaying ? 'Pause audio' : 'Play audio',
+        audioTooltip: this.resolveAudioTooltip(isUser, isPlaying),
       };
     });
   });
@@ -134,6 +147,25 @@ export class Classroom {
       const pendingPrompt = this.chatGraphService.consumePendingInitialPrompt();
       if (pendingPrompt) {
         this.submitTurn(pendingPrompt);
+      }
+    });
+
+    afterRenderEffect(() => {
+      const currentMessages = this.messages();
+      const lastMessageLength =
+        currentMessages.length > 0 ? currentMessages[currentMessages.length - 1].content.length : 0;
+      const container = this.messagesContainer()?.nativeElement;
+      if (container && (currentMessages.length > 0 || lastMessageLength > 0)) {
+        container.scrollTop = container.scrollHeight;
+      }
+    });
+
+    afterRenderEffect(() => {
+      const feedbackCount = this.inlineFeedback().length;
+      const pending = this.isFeedbackPending();
+      const container = this.feedbackContainer()?.nativeElement;
+      if (container && (feedbackCount > 0 || pending)) {
+        container.scrollTop = container.scrollHeight;
       }
     });
   }
@@ -157,14 +189,6 @@ export class Classroom {
     if (!started) {
       this.error.set('Could not access microphone. Please check permissions.');
     }
-  }
-
-  togglePlayRecordedAudio(): void {
-    this.audioService.togglePlayRecorded();
-  }
-
-  clearRecordedAudio(): void {
-    this.audioService.clearRecordedAudio();
   }
 
   onSubmit(): void {
@@ -234,6 +258,29 @@ export class Classroom {
           this.error.set(extractHttpErrorMessage(err, 'Failed to transcribe voice message.'));
         },
       });
+  }
+
+  private resolveMessageAudioKey(message: Message): string | null {
+    if (!message.turn_id) return null;
+    return message.role === 'user' ? userAudioKey(message.turn_id) : message.turn_id;
+  }
+
+  private resolveMessageHasAudio(message: Message, audioKey: string | null): boolean {
+    if (message.role === 'user') {
+      return this.audioService.hasAudio(audioKey ?? undefined);
+    }
+    return (
+      !!message.has_audio ||
+      !!message.audio_base64 ||
+      this.audioService.hasAudio(audioKey ?? undefined)
+    );
+  }
+
+  private resolveAudioTooltip(isUser: boolean, isPlaying: boolean): string {
+    if (isUser) {
+      return isPlaying ? 'Pause your recording' : 'Play your recording';
+    }
+    return isPlaying ? 'Pause audio' : 'Play audio';
   }
 
   private openFeedbackDialog(feedback: SessionFeedbackDialogData['feedback']): void {

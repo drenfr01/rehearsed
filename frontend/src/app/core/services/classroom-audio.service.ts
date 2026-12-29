@@ -19,7 +19,12 @@ interface CachedPcmAudio {
   sampleRate: number;
 }
 
-type CachedAudio = CachedMp3Audio | CachedPcmAudio;
+interface CachedBlobAudio {
+  kind: 'blob';
+  blob: Blob;
+}
+
+type CachedAudio = CachedMp3Audio | CachedPcmAudio | CachedBlobAudio;
 
 interface PendingPcmBuffer {
   sampleRate: number;
@@ -39,18 +44,14 @@ export class ClassroomAudioService {
   private readonly _activeReplayKey = signal<string | null>(null);
   private readonly _activeKind = signal<'mp3' | 'pcm' | null>(null);
   private readonly _isRecording = signal(false);
-  private readonly _recordedAudioUrl = signal<string | null>(null);
-  private readonly _isPlayingRecorded = signal(false);
+  private readonly _cacheVersion = signal(0);
 
   private activeAudioElement: HTMLAudioElement | null = null;
-  private recordedAudioElement: HTMLAudioElement | null = null;
   private mediaRecorder: MediaRecorder | null = null;
   private recordedChunks: Blob[] = [];
   private activeStream: MediaStream | null = null;
 
   readonly isRecording = this._isRecording.asReadonly();
-  readonly recordedAudioUrl = this._recordedAudioUrl.asReadonly();
-  readonly isPlayingRecorded = this._isPlayingRecorded.asReadonly();
   readonly playingKey = computed<string | null>(() => {
     const key = this._activeReplayKey();
     if (!key) return null;
@@ -72,6 +73,11 @@ export class ClassroomAudioService {
   cacheAudio(key: string, base64: string, mimeType = 'audio/mpeg'): void {
     if (!key || !base64) return;
     this.setCacheEntry(key, { kind: 'mp3', base64, mimeType });
+  }
+
+  cacheBlob(key: string, blob: Blob): void {
+    if (!key || blob.size === 0) return;
+    this.setCacheEntry(key, { kind: 'blob', blob });
   }
 
   appendPcmChunk(turnId: string, bytes: Uint8Array, sampleRate = DEFAULT_PCM_SAMPLE_RATE): void {
@@ -103,6 +109,7 @@ export class ClassroomAudioService {
   }
 
   hasAudio(key: string | undefined): boolean {
+    this._cacheVersion();
     return !!key && this.cachedAudio.has(key);
   }
 
@@ -123,7 +130,7 @@ export class ClassroomAudioService {
       return;
     }
 
-    const url = this.resolveMp3BlobUrl(key, entry?.base64 ?? fallbackBase64, entry?.mimeType);
+    const url = this.resolveElementBlobUrl(key, entry, fallbackBase64);
     if (!url) return;
 
     const audio = new Audio(url);
@@ -176,8 +183,6 @@ export class ClassroomAudioService {
         this.releaseStream();
         if (this.recordedChunks.length > 0) {
           const blob = new Blob(this.recordedChunks, { type: mimeType });
-          this.clearRecordedAudio();
-          this._recordedAudioUrl.set(URL.createObjectURL(blob));
           onComplete(blob);
         }
       };
@@ -201,48 +206,15 @@ export class ClassroomAudioService {
     this._isRecording.set(false);
   }
 
-  togglePlayRecorded(): void {
-    const url = this._recordedAudioUrl();
-    if (!url) return;
-
-    if (this.recordedAudioElement && this._isPlayingRecorded()) {
-      this.recordedAudioElement.pause();
-      this._isPlayingRecorded.set(false);
-      return;
-    }
-
-    if (!this.recordedAudioElement) {
-      this.recordedAudioElement = new Audio(url);
-      this.recordedAudioElement.onended = () => this._isPlayingRecorded.set(false);
-    }
-
-    void this.recordedAudioElement.play().catch(() => this._isPlayingRecorded.set(false));
-    this._isPlayingRecorded.set(true);
-  }
-
-  clearRecordedAudio(): void {
-    if (this.recordedAudioElement) {
-      this.recordedAudioElement.pause();
-      this.recordedAudioElement.onended = null;
-      this.recordedAudioElement = null;
-    }
-    const url = this._recordedAudioUrl();
-    if (url) {
-      URL.revokeObjectURL(url);
-    }
-    this._recordedAudioUrl.set(null);
-    this._isPlayingRecorded.set(false);
-  }
-
   clearCache(): void {
     this.stopPlayback();
-    this.clearRecordedAudio();
     this.pendingPcm.clear();
     for (const url of this.blobUrls.values()) {
       URL.revokeObjectURL(url);
     }
     this.blobUrls.clear();
     this.cachedAudio.clear();
+    this._cacheVersion.update((version) => version + 1);
   }
 
   disposeAll(): void {
@@ -253,6 +225,7 @@ export class ClassroomAudioService {
   private setCacheEntry(key: string, entry: CachedAudio): void {
     if (this.cachedAudio.has(key)) {
       this.cachedAudio.delete(key);
+      this.revokeBlobUrl(key);
     }
     this.cachedAudio.set(key, entry);
     while (this.cachedAudio.size > MAX_AUDIO_CACHE_ENTRIES) {
@@ -261,17 +234,27 @@ export class ClassroomAudioService {
       this.cachedAudio.delete(oldestKey);
       this.revokeBlobUrl(oldestKey);
     }
+    this._cacheVersion.update((version) => version + 1);
   }
 
-  private resolveMp3BlobUrl(
+  private resolveElementBlobUrl(
     key: string,
-    base64: string | undefined,
-    mimeType = 'audio/mpeg',
+    entry: CachedAudio | undefined,
+    fallbackBase64: string | undefined,
   ): string | null {
     const existing = this.blobUrls.get(key);
     if (existing) return existing;
+
+    if (entry?.kind === 'blob') {
+      const url = URL.createObjectURL(entry.blob);
+      this.blobUrls.set(key, url);
+      return url;
+    }
+
+    const base64 = entry?.kind === 'mp3' ? entry.base64 : fallbackBase64;
     if (!base64) return null;
 
+    const mimeType = entry?.kind === 'mp3' ? entry.mimeType : 'audio/mpeg';
     const bytes = base64ToUint8Array(base64);
     const url = URL.createObjectURL(
       new Blob(

@@ -67,6 +67,8 @@ describe('AuthService', () => {
       });
 
       expect(service.isLoggedIn()).toBeTrue();
+      expect(localStorage.getItem('token')).toBe(sessionToken);
+      expect(localStorage.getItem('userToken')).toBeNull();
     });
 
     it('should derive admin status from session token JWT, not localStorage flag', () => {
@@ -209,6 +211,21 @@ describe('AuthService', () => {
       });
 
       expect(service.isAdmin()).toBeTrue();
+    });
+
+    it('should remove any legacy userToken when storing a new session token', () => {
+      localStorage.setItem('userToken', 'stale-user-token');
+      const sessionToken = fakeJwt({ sub: 'sess-3', type: 'session', is_admin: false });
+      service.createSession().subscribe();
+
+      httpTesting.expectOne(`${environment.baseUrl}/api/v1/auth/session`).flush({
+        session_id: 's3',
+        name: 'fresh-session',
+        token: { access_token: sessionToken, token_type: 'bearer', expires_at: '2026-12-31' },
+      });
+
+      expect(localStorage.getItem('token')).toBe(sessionToken);
+      expect(localStorage.getItem('userToken')).toBeNull();
     });
   });
 

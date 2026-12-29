@@ -121,6 +121,29 @@ describe('ChatGraphService', () => {
     expect(service.loadedInlineFeedback()).toEqual(['Great question!']);
     expect(service.loadedFeedbackStatus()).toBe('ready');
 
+    // Sending a second turn preserves previous immediate feedback and appends new items
+    sseSpy.postStream.and.callFake((_url, body) => {
+      const turn2Id = (body as { turn_id: string }).turn_id;
+      return of(
+        {
+          event: 'student_response',
+          data: {
+            turn_id: turn2Id,
+            student_id: 'student_2_sage',
+            student_name: 'Sage',
+            text: 'Three fish per tank.',
+          },
+        },
+        {
+          event: 'inline_feedback',
+          data: { turn_id: turn2Id, items: ['Nice follow-up probe!'] },
+        },
+        { event: 'done', data: { turn_id: turn2Id, status: 'completed', board_version: 0 } },
+      );
+    });
+    await lastValueFrom(service.sendTurn('Can you say more?', null, 1));
+    expect(service.loadedInlineFeedback()).toEqual(['Great question!', 'Nice follow-up probe!']);
+
     const persisted = localStorage.getItem('chat_graph_messages') ?? '';
     expect(persisted).not.toContain('audio_base64');
   });
@@ -226,6 +249,7 @@ describe('ChatGraphService', () => {
 
     expect(service.loadedTranscribedText()).toBe('Sage, why parallel?');
     expect(service.loadedGraphMessages()[0].content).toBe('Sage, why parallel?');
+    expect(audioService.hasAudio(`user-${capturedTurnId}`)).toBeTrue();
 
     // Empty transcript clears "Transcribing..." placeholder instead of leaving it stuck
     sseSpy.postStream.and.callFake((_url, body) => {

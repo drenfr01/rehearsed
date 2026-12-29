@@ -301,6 +301,7 @@ class ADKClassroomOrchestrator:
         turn_id: str,
         whiteboard_enabled: bool,
         acc: _TurnAccumulator,
+        selected_student: StudentProfile | None = None,
     ) -> TurnStreamEvent | None:
         """Process one ADK event into an optional SSE delta event and update telemetry."""
         acc.record_usage(event)
@@ -318,7 +319,12 @@ class ADKClassroomOrchestrator:
         acc.chunks.append(text)
         if whiteboard_enabled:
             return None
-        return TurnStreamEvent(type=TurnStreamEventType.STUDENT_TEXT_DELTA, turn_id=turn_id, payload={"delta": text})
+        payload: dict[str, Any] = {"delta": text}
+        if selected_student is not None:
+            payload["student_id"] = selected_student.id
+            payload["student_name"] = selected_student.name
+            payload["voice_name"] = selected_student.voice_name
+        return TurnStreamEvent(type=TurnStreamEventType.STUDENT_TEXT_DELTA, turn_id=turn_id, payload=payload)
 
     async def _run_student_stream(
         self,
@@ -356,6 +362,7 @@ class ADKClassroomOrchestrator:
                     turn_id=request.turn_id,
                     whiteboard_enabled=snapshot.whiteboard_enabled,
                     acc=acc,
+                    selected_student=selected_student,
                 )
                 if stream_event is not None:
                     yield stream_event

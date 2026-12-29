@@ -13,6 +13,7 @@ import { MatChipsModule } from '@angular/material/chips';
 import { MatIconModule } from '@angular/material/icon';
 import { Router, RouterModule } from '@angular/router';
 import { ChatGraphService } from '@core/services/chat-graph.service';
+import { ClassroomAudioService } from '@core/services/classroom-audio.service';
 import { ScenarioService } from '@core/services/scenario.service';
 import { extractHttpErrorMessage } from '@core/utils/http-error.util';
 import { safeResourceValue } from '@core/utils/resource.util';
@@ -37,6 +38,7 @@ export class ScenarioOverview {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
   private readonly chatGraphService = inject(ChatGraphService);
+  private readonly classroomAudio = inject(ClassroomAudioService);
   private readonly scenarioService = inject(ScenarioService);
 
   private readonly submitError = signal('');
@@ -59,6 +61,7 @@ export class ScenarioOverview {
     const currentScenario = this.scenario();
     if (!currentScenario) return;
 
+    this.classroomAudio.unlockPlayback();
     this.isLoading.set(true);
     this.submitError.set('');
 

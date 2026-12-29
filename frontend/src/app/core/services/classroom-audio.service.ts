@@ -1,19 +1,29 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import {
+  DEFAULT_PCM_SAMPLE_RATE,
+  PcmAudioPlayerService,
+} from '@core/services/pcm-audio-player.service';
+import { base64ToUint8Array, concatUint8Arrays } from '@core/utils/base64.util';
 
 const MAX_AUDIO_CACHE_ENTRIES = 20;
 
-interface CachedAudio {
+interface CachedMp3Audio {
+  kind: 'mp3';
   base64: string;
   mimeType: string;
 }
 
-function base64ToBlob(base64: string, mimeType: string): Blob {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new Blob([bytes], { type: mimeType });
+interface CachedPcmAudio {
+  kind: 'pcm';
+  pcm: Uint8Array;
+  sampleRate: number;
+}
+
+type CachedAudio = CachedMp3Audio | CachedPcmAudio;
+
+interface PendingPcmBuffer {
+  sampleRate: number;
+  chunks: Uint8Array[];
 }
 
 @Injectable({
@@ -21,10 +31,13 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
 })
 export class ClassroomAudioService {
   private readonly destroyRef = inject(DestroyRef);
+  private readonly pcmPlayer = inject(PcmAudioPlayerService);
 
   private readonly cachedAudio = new Map<string, CachedAudio>();
+  private readonly pendingPcm = new Map<string, PendingPcmBuffer>();
   private readonly blobUrls = new Map<string, string>();
-  private readonly _playingKey = signal<string | null>(null);
+  private readonly _activeReplayKey = signal<string | null>(null);
+  private readonly _activeKind = signal<'mp3' | 'pcm' | null>(null);
   private readonly _isRecording = signal(false);
   private readonly _recordedAudioUrl = signal<string | null>(null);
   private readonly _isPlayingRecorded = signal(false);
@@ -35,71 +48,112 @@ export class ClassroomAudioService {
   private recordedChunks: Blob[] = [];
   private activeStream: MediaStream | null = null;
 
-  readonly playingKey = this._playingKey.asReadonly();
   readonly isRecording = this._isRecording.asReadonly();
   readonly recordedAudioUrl = this._recordedAudioUrl.asReadonly();
   readonly isPlayingRecorded = this._isPlayingRecorded.asReadonly();
-  readonly isPlaying = computed(() => this._playingKey() !== null);
+  readonly playingKey = computed<string | null>(() => {
+    const key = this._activeReplayKey();
+    if (!key) return null;
+    if (this._activeKind() === 'pcm' && !this.pcmPlayer.isPlaying()) {
+      return null;
+    }
+    return key;
+  });
+  readonly isPlaying = computed(() => this.playingKey() !== null);
 
   constructor() {
     this.destroyRef.onDestroy(() => this.disposeAll());
   }
 
+  unlockPlayback(sampleRate = DEFAULT_PCM_SAMPLE_RATE): void {
+    this.pcmPlayer.unlock(sampleRate);
+  }
+
   cacheAudio(key: string, base64: string, mimeType = 'audio/mpeg'): void {
     if (!key || !base64) return;
-    if (this.cachedAudio.has(key)) {
-      this.cachedAudio.delete(key);
+    this.setCacheEntry(key, { kind: 'mp3', base64, mimeType });
+  }
+
+  appendPcmChunk(turnId: string, bytes: Uint8Array, sampleRate = DEFAULT_PCM_SAMPLE_RATE): void {
+    if (!turnId || bytes.byteLength === 0) return;
+    this.pcmPlayer.enqueuePcmBytes(bytes, sampleRate);
+    let pending = this.pendingPcm.get(turnId);
+    if (!pending) {
+      pending = { sampleRate, chunks: [] };
+      this.pendingPcm.set(turnId, pending);
     }
-    this.cachedAudio.set(key, { base64, mimeType });
-    while (this.cachedAudio.size > MAX_AUDIO_CACHE_ENTRIES) {
-      const oldestKey = this.cachedAudio.keys().next().value;
-      if (!oldestKey) break;
-      this.cachedAudio.delete(oldestKey);
-      this.revokeBlobUrl(oldestKey);
+    pending.chunks.push(bytes);
+  }
+
+  commitPcmChunks(turnId: string): boolean {
+    const pending = this.pendingPcm.get(turnId);
+    if (!pending || pending.chunks.length === 0) {
+      this.pendingPcm.delete(turnId);
+      return false;
     }
+    // Single O(N) merge once per turn instead of O(N^2) merging + base64 encoding per chunk.
+    const merged = concatUint8Arrays(pending.chunks);
+    this.pendingPcm.delete(turnId);
+    this.setCacheEntry(turnId, { kind: 'pcm', pcm: merged, sampleRate: pending.sampleRate });
+    return true;
+  }
+
+  discardPendingPcm(turnId: string): void {
+    this.pendingPcm.delete(turnId);
   }
 
   hasAudio(key: string | undefined): boolean {
     return !!key && this.cachedAudio.has(key);
   }
 
-  getAudioBase64(key: string): string | null {
-    return this.cachedAudio.get(key)?.base64 ?? null;
-  }
-
   togglePlay(key: string, fallbackBase64?: string): void {
-    if (this._playingKey() === key && this.activeAudioElement) {
+    if (this.playingKey() === key) {
       this.stopPlayback();
       return;
     }
 
-    const url = this.resolveBlobUrl(key, fallbackBase64);
+    this.unlockPlayback();
+    this.stopPlayback();
+
+    const entry = this.cachedAudio.get(key);
+    if (entry?.kind === 'pcm') {
+      this._activeKind.set('pcm');
+      this._activeReplayKey.set(key);
+      this.pcmPlayer.enqueuePcmBytes(entry.pcm, entry.sampleRate);
+      return;
+    }
+
+    const url = this.resolveMp3BlobUrl(key, entry?.base64 ?? fallbackBase64, entry?.mimeType);
     if (!url) return;
 
-    this.stopPlayback();
     const audio = new Audio(url);
     audio.onended = () => {
-      if (this._playingKey() === key) {
-        this._playingKey.set(null);
+      if (this._activeReplayKey() === key) {
+        this._activeReplayKey.set(null);
+        this._activeKind.set(null);
       }
     };
     this.activeAudioElement = audio;
-    this._playingKey.set(key);
+    this._activeKind.set('mp3');
+    this._activeReplayKey.set(key);
     void audio.play().catch((err: unknown) => {
       console.warn('Audio playback failed:', err);
-      if (this._playingKey() === key) {
-        this._playingKey.set(null);
+      if (this._activeReplayKey() === key) {
+        this._activeReplayKey.set(null);
+        this._activeKind.set(null);
       }
     });
   }
 
   stopPlayback(): void {
+    this.pcmPlayer.stop();
     if (this.activeAudioElement) {
       this.activeAudioElement.pause();
       this.activeAudioElement.onended = null;
       this.activeAudioElement = null;
     }
-    this._playingKey.set(null);
+    this._activeReplayKey.set(null);
+    this._activeKind.set(null);
   }
 
   async startRecording(onComplete: (blob: Blob) => void): Promise<boolean> {
@@ -183,6 +237,7 @@ export class ClassroomAudioService {
   clearCache(): void {
     this.stopPlayback();
     this.clearRecordedAudio();
+    this.pendingPcm.clear();
     for (const url of this.blobUrls.values()) {
       URL.revokeObjectURL(url);
     }
@@ -195,15 +250,37 @@ export class ClassroomAudioService {
     this.clearCache();
   }
 
-  private resolveBlobUrl(key: string, fallbackBase64?: string): string | null {
+  private setCacheEntry(key: string, entry: CachedAudio): void {
+    if (this.cachedAudio.has(key)) {
+      this.cachedAudio.delete(key);
+    }
+    this.cachedAudio.set(key, entry);
+    while (this.cachedAudio.size > MAX_AUDIO_CACHE_ENTRIES) {
+      const oldestKey = this.cachedAudio.keys().next().value;
+      if (!oldestKey) break;
+      this.cachedAudio.delete(oldestKey);
+      this.revokeBlobUrl(oldestKey);
+    }
+  }
+
+  private resolveMp3BlobUrl(
+    key: string,
+    base64: string | undefined,
+    mimeType = 'audio/mpeg',
+  ): string | null {
     const existing = this.blobUrls.get(key);
     if (existing) return existing;
-
-    const entry = this.cachedAudio.get(key);
-    const base64 = entry?.base64 ?? fallbackBase64;
     if (!base64) return null;
 
-    const url = URL.createObjectURL(base64ToBlob(base64, entry?.mimeType ?? 'audio/mpeg'));
+    const bytes = base64ToUint8Array(base64);
+    const url = URL.createObjectURL(
+      new Blob(
+        [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+        {
+          type: mimeType,
+        },
+      ),
+    );
     this.blobUrls.set(key, url);
     return url;
   }

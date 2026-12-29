@@ -54,6 +54,7 @@ export type FeedbackStatus = 'pending' | 'ready' | 'failed';
 export const SSE_EVENT_TYPES = {
   STUDENT_TEXT_DELTA: 'student_text_delta',
   STUDENT_RESPONSE: 'student_response',
+  STUDENT_AUDIO_CHUNK: 'student_audio_chunk',
   STUDENT_AUDIO: 'student_audio',
   INLINE_FEEDBACK: 'inline_feedback',
   GUARDRAIL_BLOCKED: 'guardrail_blocked',
@@ -76,6 +77,16 @@ export interface StudentResponsePayload {
   student_name: string;
   text: string;
   display_text_color?: string;
+  voice_name?: string;
+}
+
+interface StudentAudioChunkPayload {
+  turn_id: string;
+  chunk_index: number;
+  mime_type?: string;
+  sample_rate?: number;
+  audio_base64: string;
+  student_id?: string;
   voice_name?: string;
 }
 
@@ -115,11 +126,13 @@ interface TurnDonePayload {
   status: 'completed' | 'blocked' | 'failed';
   replayed?: boolean;
   board_version?: number;
+  tts_ttfa_ms?: number;
 }
 
 export type SseTurnEvent =
   | { event: typeof SSE_EVENT_TYPES.STUDENT_TEXT_DELTA; data: StudentTextDeltaPayload }
   | { event: typeof SSE_EVENT_TYPES.STUDENT_RESPONSE; data: StudentResponsePayload }
+  | { event: typeof SSE_EVENT_TYPES.STUDENT_AUDIO_CHUNK; data: StudentAudioChunkPayload }
   | { event: typeof SSE_EVENT_TYPES.STUDENT_AUDIO; data: StudentAudioPayload }
   | { event: typeof SSE_EVENT_TYPES.INLINE_FEEDBACK; data: InlineFeedbackPayload }
   | { event: typeof SSE_EVENT_TYPES.GUARDRAIL_BLOCKED; data: GuardrailBlockedPayload }

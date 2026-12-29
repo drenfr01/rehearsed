@@ -143,6 +143,58 @@ describe('ChatGraphService', () => {
     expect(service.loadedFeedbackStatus()).toBe('failed');
   });
 
+  it('commits streamed PCM audio chunks once on done without mutating messages per chunk', async () => {
+    let capturedTurnId = '';
+    const appendSpy = spyOn(audioService, 'appendPcmChunk').and.callThrough();
+    const commitSpy = spyOn(audioService, 'commitPcmChunks').and.callThrough();
+    sseSpy.postStream.and.callFake((_url, body) => {
+      capturedTurnId = (body as { turn_id: string }).turn_id;
+      return of(
+        {
+          event: 'student_text_delta',
+          data: { turn_id: capturedTurnId, delta: 'Hi!', student_name: 'Ash' },
+        },
+        {
+          event: 'student_audio_chunk',
+          data: {
+            turn_id: capturedTurnId,
+            chunk_index: 0,
+            sample_rate: 24000,
+            audio_base64: btoa('\x01\x02\x03\x04'),
+          },
+        },
+        {
+          event: 'student_audio_chunk',
+          data: {
+            turn_id: capturedTurnId,
+            chunk_index: 1,
+            sample_rate: 24000,
+            audio_base64: btoa('\x05\x06\x07\x08'),
+          },
+        },
+        {
+          event: 'student_response',
+          data: {
+            turn_id: capturedTurnId,
+            student_id: 'student_1_ash',
+            student_name: 'Ash',
+            text: 'Hi!',
+          },
+        },
+        { event: 'done', data: { turn_id: capturedTurnId, status: 'completed', tts_ttfa_ms: 55 } },
+      );
+    });
+
+    const p = lastValueFrom(service.sendTurn('Hello?', null, 1));
+    httpMock.expectOne(`${environment.baseUrl}/api/v1/sessions`).flush({ id: 'run-pcm' });
+    await p;
+
+    expect(appendSpy).toHaveBeenCalledTimes(2);
+    expect(commitSpy).toHaveBeenCalled();
+    expect(audioService.hasAudio(capturedTurnId)).toBeTrue();
+    expect(service.loadedGraphMessages()[1].has_audio).toBeTrue();
+  });
+
   it('fetches server-side summary feedback on endSessionAndFetchSummary()', async () => {
     const startP = firstValueFrom(service.startClassroomRun(1));
     httpMock.expectOne(`${environment.baseUrl}/api/v1/sessions`).flush({ id: 'run-sum' });

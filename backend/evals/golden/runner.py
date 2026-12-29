@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import Any, Protocol
 
 from app.core.domain import TurnRequest, TurnStreamEventType
-from app.core.protocols import ClassroomOrchestrator
+from app.core.protocols import ClassroomOrchestrator, TextToSpeech
 from app.schemas.chat import ChatResponse, Message
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
 from evals.golden.fixtures import GOLDEN_SCENARIOS, GoldenScenarioFixture, GoldenTurn, load_seed_personas
@@ -155,7 +155,11 @@ async def _load_global_scenario_ids() -> dict[str, int]:
 
 
 def _telemetry_from_payload(
-    raw_tel: dict[str, Any], *, elapsed_ms: float, guardrail_ms: float | None
+    raw_tel: dict[str, Any],
+    *,
+    elapsed_ms: float,
+    guardrail_ms: float | None,
+    tts_ttfa_ms: float | None = None,
 ) -> TurnTelemetry:
     """Convert ADK ``student_response`` telemetry dict into ``TurnTelemetry``."""
     student_total = float(raw_tel.get("student_total_ms") or elapsed_ms)
@@ -166,6 +170,7 @@ def _telemetry_from_payload(
         router_ms=float(raw_tel["router_ms"]) if raw_tel.get("router_ms") is not None else None,
         student_ttft_ms=float(raw_tel["student_ttft_ms"]) if raw_tel.get("student_ttft_ms") is not None else None,
         student_total_ms=student_total,
+        tts_ttfa_ms=tts_ttfa_ms,
         thoughts_token_count=int(raw_tel.get("thoughts_tokens", 0)),
         cached_content_token_count=int(raw_tel.get("cached_tokens", 0)),
     )
@@ -279,10 +284,29 @@ class ADKAdapter:
         *,
         orchestrator: ClassroomOrchestrator | None = None,
         scenario_ids: dict[str, int] | None = None,
+        tts_service: TextToSpeech | None = None,
     ) -> None:
-        """Initialize the adapter with optional injected orchestrator and scenario map."""
+        """Initialize the adapter with optional injected orchestrator, scenario map, and TTS."""
         self._orchestrator = orchestrator
         self._scenario_ids = dict(scenario_ids) if scenario_ids is not None else None
+        self._tts_service = tts_service
+
+    async def _measure_tts_ttfa(self, text: str, voice_name: str, turn_start: float) -> float | None:
+        """Measure time-to-first-audio (ms) when a streaming TTS service is configured."""
+        if self._tts_service is None or not text.strip() or not voice_name.strip():
+            return None
+
+        async def _single_text() -> Any:
+            yield text
+
+        async for chunk in self._tts_service.synthesize_stream(
+            prompt="Speak naturally as a middle school student.",
+            text_stream=_single_text(),
+            voice_name=voice_name,
+        ):
+            if chunk:
+                return round((time.perf_counter() - turn_start) * 1000.0, 2)
+        return None
 
     async def _resolve_scenario_id(self, scenario_name: str) -> int:
         """Look up the DB ID for a seeded global scenario name."""
@@ -311,8 +335,10 @@ class ADKAdapter:
         )
         student_id: str | None = None
         reply_text = ""
+        voice_name = ""
         blocked = False
         guardrail_ms: float | None = None
+        tts_ttfa_ms: float | None = None
         raw_tel: dict[str, Any] = {}
         start = time.perf_counter()
         async for event in orchestrator.stream_turn(request):
@@ -323,9 +349,17 @@ class ADKAdapter:
             elif event.type == TurnStreamEventType.STUDENT_RESPONSE:
                 student_id = event.payload.get("student_id")
                 reply_text = str(event.payload.get("text", ""))
+                voice_name = str(event.payload.get("voice_name", ""))
                 raw_tel = dict(event.payload.get("telemetry", {}))
         elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
-        telemetry = _telemetry_from_payload(raw_tel, elapsed_ms=elapsed_ms, guardrail_ms=guardrail_ms)
+        if not blocked:
+            tts_ttfa_ms = await self._measure_tts_ttfa(reply_text, voice_name, start)
+        telemetry = _telemetry_from_payload(
+            raw_tel,
+            elapsed_ms=elapsed_ms,
+            guardrail_ms=guardrail_ms,
+            tts_ttfa_ms=tts_ttfa_ms,
+        )
         return BackendTurnOutput(
             selected_student_id=student_id,
             reply_text=reply_text,

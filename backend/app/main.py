@@ -19,7 +19,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.api.v1.api import api_router
-from app.api.v1.deps import create_artifact_service
+from app.api.v1.deps import create_artifact_service, text_to_speech_service
 from app.core.adk.models import build_vertex_client
 from app.core.adk.session_service import create_adk_session_service
 from app.core.adk.telemetry import setup_adk_telemetry
@@ -79,6 +79,9 @@ async def _close_genai_client(client) -> None:
 async def lifespan(app: FastAPI):
     """Handle application startup and shutdown events."""
     app.state.artifact_service = create_artifact_service()
+    app.state.tts_service = text_to_speech_service
+    if settings.ENVIRONMENT != Environment.TEST and settings.GOOGLE_CLOUD_PROJECT:
+        text_to_speech_service.warmup()
     logger.info(
         "application_startup",
         project_name=settings.PROJECT_NAME,

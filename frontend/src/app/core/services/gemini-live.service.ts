@@ -1,4 +1,9 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
+import {
+  DEFAULT_PCM_SAMPLE_RATE,
+  PcmAudioPlayerService,
+} from '@core/services/pcm-audio-player.service';
+import { uint8ArrayToBase64 } from '@core/utils/base64.util';
 import { environment } from '../../../environments/environment';
 import { SummaryFeedbackResponse } from '../models/chat-graph.model';
 
@@ -22,17 +27,15 @@ type GeminiLiveServerMessage =
   providedIn: 'root',
 })
 export class GeminiLiveService {
+  private readonly pcmPlayer = inject(PcmAudioPlayerService);
   private ws: WebSocket | null = null;
   private audioContext: AudioContext | null = null;
   private mediaStream: MediaStream | null = null;
   private audioWorkletNode: AudioWorkletNode | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
 
-  private playbackCtx: AudioContext | null = null;
-  private nextPlaybackTime = 0;
-
   private readonly SAMPLE_RATE_INPUT = 16000;
-  private readonly SAMPLE_RATE_OUTPUT = 24000;
+  private readonly SAMPLE_RATE_OUTPUT = DEFAULT_PCM_SAMPLE_RATE;
   private readonly NATIVE_SAMPLE_RATE = 48000;
 
   readonly connectionState = signal<ConnectionState>('disconnected');
@@ -243,11 +246,7 @@ export class GeminiLiveService {
       this.ws.close();
       this.ws = null;
     }
-    if (this.playbackCtx && this.playbackCtx.state !== 'closed') {
-      this.playbackCtx.close();
-    }
-    this.playbackCtx = null;
-    this.nextPlaybackTime = 0;
+    this.pcmPlayer.stop();
     this.connectionState.set('disconnected');
   }
 
@@ -278,32 +277,7 @@ export class GeminiLiveService {
   }
 
   private enqueueAudioPlayback(base64Pcm: string) {
-    const bytes = Uint8Array.from(atob(base64Pcm), (c) => c.charCodeAt(0));
-    const int16 = new Int16Array(bytes.buffer);
-    const float32 = new Float32Array(int16.length);
-    for (let i = 0; i < int16.length; i++) {
-      float32[i] = int16[i] / 32768;
-    }
-    this.scheduleAudioChunk(float32);
-  }
-
-  private scheduleAudioChunk(samples: Float32Array) {
-    if (!this.playbackCtx || this.playbackCtx.state === 'closed') {
-      this.playbackCtx = new AudioContext({ sampleRate: this.SAMPLE_RATE_OUTPUT });
-      this.nextPlaybackTime = this.playbackCtx.currentTime;
-    }
-
-    const ctx = this.playbackCtx;
-    const buffer = ctx.createBuffer(1, samples.length, this.SAMPLE_RATE_OUTPUT);
-    buffer.getChannelData(0).set(samples);
-
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(ctx.destination);
-
-    const startAt = Math.max(this.nextPlaybackTime, ctx.currentTime);
-    source.start(startAt);
-    this.nextPlaybackTime = startAt + buffer.duration;
+    this.pcmPlayer.enqueueBase64Pcm(base64Pcm, this.SAMPLE_RATE_OUTPUT);
   }
 
   private float32ToInt16(float32: Float32Array): Int16Array {
@@ -316,11 +290,6 @@ export class GeminiLiveService {
   }
 
   private arrayBufferToBase64(buffer: ArrayBuffer): string {
-    const bytes = new Uint8Array(buffer);
-    let binary = '';
-    for (let i = 0; i < bytes.length; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    return btoa(binary);
+    return uint8ArrayToBase64(new Uint8Array(buffer));
   }
 }

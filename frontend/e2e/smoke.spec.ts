@@ -56,7 +56,16 @@ async function mockClassroomSse(page: Page): Promise<void> {
       status: 200,
       contentType: 'text/event-stream',
       body: ssePayload([
-        { event: 'student_text_delta', data: { turn_id: body.turn_id, delta: reply } },
+        {
+          event: 'student_text_delta',
+          data: {
+            turn_id: body.turn_id,
+            delta: reply,
+            student_id: MOCK_AGENT.id,
+            student_name: MOCK_AGENT.name,
+            voice_name: 'Aoede',
+          },
+        },
         {
           event: 'student_response',
           data: {
@@ -66,8 +75,26 @@ async function mockClassroomSse(page: Page): Promise<void> {
             text: reply,
           },
         },
+        {
+          event: 'student_audio_chunk',
+          data: {
+            turn_id: body.turn_id,
+            chunk_index: 0,
+            audio_base64: 'AAAAAA==',
+            sample_rate: 24000,
+            mime_type: 'audio/pcm',
+          },
+        },
         { event: 'inline_feedback', data: { turn_id: body.turn_id, items: [feedback] } },
-        { event: 'done', data: { turn_id: body.turn_id, status: 'completed', board_version: 0 } },
+        {
+          event: 'done',
+          data: {
+            turn_id: body.turn_id,
+            status: 'completed',
+            board_version: 0,
+            tts_ttfa_ms: 42,
+          },
+        },
       ]),
     });
   });

@@ -14,7 +14,9 @@ import {
   SummaryFeedbackResponse,
 } from '@core/models/chat-graph.model';
 import { ClassroomAudioService } from '@core/services/classroom-audio.service';
+import { DEFAULT_PCM_SAMPLE_RATE } from '@core/services/pcm-audio-player.service';
 import { SseClient, SseEvent } from '@core/services/sse-client.service';
+import { base64ToUint8Array } from '@core/utils/base64.util';
 import {
   applyStudentResponseToMessages,
   applyTextDeltaToMessages,
@@ -182,6 +184,7 @@ export class ChatGraphService {
     teacherText: string,
     targetAgentId: string | null,
   ): Observable<SseEvent> {
+    this.classroomAudio.stopPlayback();
     const turnId = generateTurnId();
     const userMessage: Message = { role: 'user', content: teacherText, turn_id: turnId };
     this.graphMessages.update((messages) => [...messages, userMessage]);
@@ -205,6 +208,9 @@ export class ChatGraphService {
         }
       }),
       finalize(() => {
+        if (this.classroomAudio.commitPcmChunks(turnId)) {
+          this.graphMessages.update((messages) => markMessageHasAudio(messages, turnId));
+        }
         this.isStreaming.set(false);
         if (this.feedbackStatus() === 'pending') {
           this.feedbackStatus.set(null);
@@ -223,6 +229,15 @@ export class ChatGraphService {
           applyStudentResponseToMessages(messages, event.data),
         );
         break;
+      case SSE_EVENT_TYPES.STUDENT_AUDIO_CHUNK:
+        if (event.data.audio_base64) {
+          this.classroomAudio.appendPcmChunk(
+            event.data.turn_id,
+            base64ToUint8Array(event.data.audio_base64),
+            event.data.sample_rate ?? DEFAULT_PCM_SAMPLE_RATE,
+          );
+        }
+        break;
       case SSE_EVENT_TYPES.STUDENT_AUDIO:
         if (event.data.audio_base64) {
           this.classroomAudio.cacheAudio(
@@ -240,6 +255,7 @@ export class ChatGraphService {
         this.feedbackStatus.set('ready');
         break;
       case SSE_EVENT_TYPES.GUARDRAIL_BLOCKED:
+        this.classroomAudio.discardPendingPcm(event.data.turn_id);
         this.graphMessages.update((messages) => removeTurnMessages(messages, event.data.turn_id));
         this.feedbackStatus.set('failed');
         this.warnings.update((items) => [...items, event.data.message]);
@@ -248,10 +264,16 @@ export class ChatGraphService {
         this.warnings.update((items) => [...items, event.data.message]);
         break;
       case SSE_EVENT_TYPES.ERROR:
+        this.classroomAudio.discardPendingPcm(event.data.turn_id);
         this.feedbackStatus.set('failed');
         this.warnings.update((items) => [...items, event.data.message]);
         break;
       case SSE_EVENT_TYPES.DONE:
+        if (this.classroomAudio.commitPcmChunks(event.data.turn_id)) {
+          this.graphMessages.update((messages) =>
+            markMessageHasAudio(messages, event.data.turn_id),
+          );
+        }
         this.isStreaming.set(false);
         if (event.data.status === 'failed') {
           this.feedbackStatus.set('failed');

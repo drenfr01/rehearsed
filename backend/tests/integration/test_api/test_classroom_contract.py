@@ -80,8 +80,13 @@ class _FakeTts:
         text_stream: AsyncIterator[str],
         voice_name: str,
     ) -> AsyncIterator[bytes]:
-        del prompt, text_stream, voice_name
-        yield b"ID3fake-mp3-bytes"
+        del prompt
+        collected = [chunk async for chunk in text_stream]
+        self.calls.append(("".join(collected), voice_name))
+        if self.should_fail:
+            raise RuntimeError("tts backend unavailable")
+        yield b"\x00\x01\x02\x03"
+        yield b"\x04\x05\x06\x07"
 
 
 def _parse_sse(raw_body: str) -> list[tuple[str, dict]]:
@@ -282,11 +287,20 @@ class TestClassroomSseContract:
             names_1 = [name for name, _ in events_1]
             assert "student_text_delta" in names_1
             assert "student_response" in names_1
-            assert "student_audio" in names_1
+            assert "student_audio_chunk" in names_1
             assert "inline_feedback" in names_1
             assert names_1[-1] == "done"
+            assert events_1[-1][1]["tts_ttfa_ms"] >= 0.0
             assert tracker.count == 1
             assert len(tts.calls) == 1
+
+            # Verify raw PCM chunks are NOT bloated into Postgres JSONB replay payload
+            async with database_service.unit_of_work() as uow:
+                turn_row = await uow.simulation_sessions._get_turn_record(run_id, "t1")
+            assert turn_row is not None
+            assert turn_row.response_payload is not None
+            assert "audio" not in turn_row.response_payload
+            assert "audio_chunks" not in turn_row.response_payload
 
             # Replay completed turn 1 with include_audio=False omits cached audio
             replay = await async_client.post(
@@ -296,7 +310,7 @@ class TestClassroomSseContract:
             )
             assert replay.status_code == 200
             replay_events = _parse_sse(replay.text)
-            assert "student_audio" not in [name for name, _ in replay_events]
+            assert "student_audio_chunk" not in [name for name, _ in replay_events]
             assert replay_events[-1][1]["replayed"] is True
             assert tracker.count == 1
             assert len(tts.calls) == 1

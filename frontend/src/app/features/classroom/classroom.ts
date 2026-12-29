@@ -23,6 +23,7 @@ import { ChatGraphService } from '@core/services/chat-graph.service';
 import { ClassroomAudioService } from '@core/services/classroom-audio.service';
 import { ScenarioService } from '@core/services/scenario.service';
 import { getAgentColorClass } from '@core/utils/agent-display-colors.util';
+import { blobToBase64 } from '@core/utils/base64.util';
 import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
 import { extractHttpErrorMessage } from '@core/utils/http-error.util';
 import { safeResourceValue } from '@core/utils/resource.util';
@@ -145,9 +146,11 @@ export class Classroom {
 
   async toggleRecording(): Promise<void> {
     if (this.isRecording()) {
+      this.audioService.unlockPlayback();
       this.audioService.stopRecording();
       return;
     }
+    this.audioService.unlockPlayback();
     this.error.set('');
     const started = await this.audioService.startRecording((blob) => {
       void this.sendAudioMessage(blob);
@@ -168,6 +171,7 @@ export class Classroom {
   onSubmit(): void {
     const text = this.userInput().trim();
     if (!text) return;
+    this.audioService.unlockPlayback();
     this.userInput.set('');
     this.submitTurn(text);
   }
@@ -217,15 +221,8 @@ export class Classroom {
   }
 
   private async sendAudioMessage(audioBlob: Blob): Promise<void> {
-    const arrayBuffer = await audioBlob.arrayBuffer();
+    const audioBase64 = await blobToBase64(audioBlob);
     if (this.destroyRef.destroyed) return;
-    const uint8Array = new Uint8Array(arrayBuffer);
-    let binary = '';
-    const chunkSize = 0x8000;
-    for (let i = 0; i < uint8Array.length; i += chunkSize) {
-      binary += String.fromCharCode(...uint8Array.subarray(i, i + chunkSize));
-    }
-    const audioBase64 = btoa(binary);
 
     this.isLoading.set(true);
     this.error.set('');

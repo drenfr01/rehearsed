@@ -154,7 +154,7 @@ class Settings:
         self.LLM_ANSWERING_STUDENT_MODEL = os.getenv("LLM_ANSWERING_STUDENT_MODEL", "gemini-decision-2")
         self.DEFAULT_LLM_TEMPERATURE = float(os.getenv("DEFAULT_LLM_TEMPERATURE", "0.2"))
         self.MAX_TOKENS = int(os.getenv("MAX_TOKENS", "2048"))
-        self.MAX_OUTPUT_TOKENS_VOICE_INGRESS = int(os.getenv("MAX_OUTPUT_TOKENS_VOICE_INGRESS", "256"))
+        self.MAX_OUTPUT_TOKENS_VOICE_INGRESS = int(os.getenv("MAX_OUTPUT_TOKENS_VOICE_INGRESS", "512"))
         self.MAX_OUTPUT_TOKENS_ROUTER = int(os.getenv("MAX_OUTPUT_TOKENS_ROUTER", "64"))
         self.MAX_OUTPUT_TOKENS_STUDENT = int(os.getenv("MAX_OUTPUT_TOKENS_STUDENT", "1024"))
         self.MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD = int(os.getenv("MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD", "1536"))

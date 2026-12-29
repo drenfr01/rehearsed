@@ -27,31 +27,10 @@ export interface Message {
   audio_id?: string;
 }
 
-export interface ChatRequest {
-  messages: Message[];
-  is_resumption: boolean;
-  resumption_text: string;
-  resumption_approved: boolean;
-  audio_base64?: string;
-  scenario_id?: number;
-}
-
-interface LegacyStudentResponse {
-  student_response: string;
-  student_details: { id: string; name: string };
-  audio_base64?: string;
-  audio_id?: string;
-}
-
-export interface ChatResponse {
-  student_responses?: LegacyStudentResponse[];
-  inline_feedback?: string[];
-  transcribed_text?: string;
-}
-
 export type FeedbackStatus = 'pending' | 'ready' | 'failed';
 
 export const SSE_EVENT_TYPES = {
+  UTTERANCE_TRANSCRIBED: 'utterance_transcribed',
   STUDENT_TEXT_DELTA: 'student_text_delta',
   STUDENT_RESPONSE: 'student_response',
   STUDENT_AUDIO_CHUNK: 'student_audio_chunk',
@@ -62,6 +41,13 @@ export const SSE_EVENT_TYPES = {
   ERROR: 'error',
   DONE: 'done',
 } as const;
+
+interface UtteranceTranscribedPayload {
+  turn_id: string;
+  text: string;
+  target_student_id?: string | null;
+  stt_ms?: number;
+}
 
 export interface StudentTextDeltaPayload {
   turn_id: string;
@@ -130,6 +116,7 @@ interface TurnDonePayload {
 }
 
 export type SseTurnEvent =
+  | { event: typeof SSE_EVENT_TYPES.UTTERANCE_TRANSCRIBED; data: UtteranceTranscribedPayload }
   | { event: typeof SSE_EVENT_TYPES.STUDENT_TEXT_DELTA; data: StudentTextDeltaPayload }
   | { event: typeof SSE_EVENT_TYPES.STUDENT_RESPONSE; data: StudentResponsePayload }
   | { event: typeof SSE_EVENT_TYPES.STUDENT_AUDIO_CHUNK; data: StudentAudioChunkPayload }

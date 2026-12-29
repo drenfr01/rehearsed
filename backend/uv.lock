@@ -1003,22 +1003,6 @@ requests = [
 ]
 
 [[package]]
-name = "google-cloud-speech"
-version = "2.41.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "google-api-core", extra = ["grpc"] },
-    { name = "google-auth" },
-    { name = "grpcio" },
-    { name = "proto-plus" },
-    { name = "protobuf" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b2/f6/1af146975bb5d9a2a411b47b61bc6321c3947f388dd7921c9b455fe89da1/google_cloud_speech-2.41.0.tar.gz", hash = "sha256:f1abf0c3260fbf3a4c3df9ede8a8013bb42bdd583cbbfeeba752c7a4f781d261", size = 400610 }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ad/66/ca9258847c8215a17fd58c82a7e7b04f04ed7cd2689a8d704786ae9fdb0b/google_cloud_speech-2.41.0-py3-none-any.whl", hash = "sha256:a4939b5afdc9038ce8f49ffe523532057fe647280e323a2031c76043a867301a", size = 343423 },
-]
-
-[[package]]
 name = "google-cloud-texttospeech"
 version = "2.38.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2703,7 +2687,6 @@ dependencies = [
     { name = "email-validator" },
     { name = "fastapi", extra = ["standard"] },
     { name = "google-adk" },
-    { name = "google-cloud-speech" },
     { name = "google-cloud-texttospeech" },
     { name = "google-genai" },
     { name = "greenlet" },
@@ -2755,7 +2738,6 @@ requires-dist = [
     { name = "email-validator", specifier = ">=2.2.0" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.115.12" },
     { name = "google-adk", specifier = ">=2.0.0" },
-    { name = "google-cloud-speech", specifier = ">=2.34.0" },
     { name = "google-cloud-texttospeech", specifier = ">=2.33.0" },
     { name = "google-genai", specifier = ">=3.2.0" },
     { name = "greenlet", specifier = ">=3.1.0" },

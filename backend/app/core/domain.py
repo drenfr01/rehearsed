@@ -43,6 +43,7 @@ class TurnRequest:
     turn_id: str
     teacher_text: str | None = None
     teacher_audio: bytes | None = None
+    teacher_audio_mime_type: str = "audio/webm"
     target_agent_id: str | None = None
     whiteboard: WhiteboardContext | None = None
 

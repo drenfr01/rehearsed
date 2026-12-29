@@ -63,12 +63,7 @@ describe('Classroom', () => {
 
     chatGraphSpy = jasmine.createSpyObj<ChatGraphService>(
       'ChatGraphService',
-      [
-        'sendTurn',
-        'endSessionAndFetchSummary',
-        'consumePendingInitialPrompt',
-        'sendLegacyAudioMessage',
-      ],
+      ['sendTurn', 'endSessionAndFetchSummary', 'consumePendingInitialPrompt', 'sendAudioTurn'],
       {
         loadedGraphMessages: messagesSignal.asReadonly(),
         loadedInlineFeedback: inlineFeedbackSignal.asReadonly(),

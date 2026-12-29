@@ -195,6 +195,52 @@ describe('ChatGraphService', () => {
     expect(service.loadedGraphMessages()[1].has_audio).toBeTrue();
   });
 
+  it('streams audio turn via SSE, updates transcript, and clears placeholder on empty transcript/error', async () => {
+    let capturedTurnId = '';
+    sseSpy.postStream.and.callFake((_url, body) => {
+      capturedTurnId = (body as { turn_id: string }).turn_id;
+      expect((body as { audio_mime_type?: string }).audio_mime_type).toBe('audio/webm');
+      return of(
+        {
+          event: 'utterance_transcribed',
+          data: { turn_id: capturedTurnId, text: 'Sage, why parallel?', stt_ms: 45 },
+        },
+        {
+          event: 'student_response',
+          data: {
+            turn_id: capturedTurnId,
+            student_id: 'student_2_sage',
+            student_name: 'Sage',
+            text: 'Same slope!',
+          },
+        },
+        { event: 'done', data: { turn_id: capturedTurnId, status: 'completed' } },
+      );
+    });
+
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/webm;codecs=opus' });
+    const p = lastValueFrom(service.sendAudioTurn(blob, null, 1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    httpMock.expectOne(`${environment.baseUrl}/api/v1/sessions`).flush({ id: 'run-aud' });
+    await p;
+
+    expect(service.loadedTranscribedText()).toBe('Sage, why parallel?');
+    expect(service.loadedGraphMessages()[0].content).toBe('Sage, why parallel?');
+
+    // Empty transcript clears "Transcribing..." placeholder instead of leaving it stuck
+    sseSpy.postStream.and.callFake((_url, body) => {
+      const tid = (body as { turn_id: string }).turn_id;
+      return of(
+        { event: 'utterance_transcribed', data: { turn_id: tid, text: '' } },
+        { event: 'error', data: { turn_id: tid, message: 'Could not hear speech.' } },
+        { event: 'done', data: { turn_id: tid, status: 'failed' } },
+      );
+    });
+    const emptyP = lastValueFrom(service.sendAudioTurn(blob, null, 1));
+    await emptyP;
+    expect(service.loadedGraphMessages().some((m) => m.content === 'Transcribing...')).toBeFalse();
+  });
+
   it('fetches server-side summary feedback on endSessionAndFetchSummary()', async () => {
     const startP = firstValueFrom(service.startClassroomRun(1));
     httpMock.expectOne(`${environment.baseUrl}/api/v1/sessions`).flush({ id: 'run-sum' });

@@ -43,6 +43,7 @@ from app.core.adk.types import (
     StudentProfile,
     resolve_agent_config,
 )
+from app.core.adk.voice_ingress import VoiceIngressRequest, transcribe_and_route_audio
 from app.core.config import settings
 from app.core.domain import TurnRequest, TurnStreamEvent, TurnStreamEventType
 from app.core.logging import logger
@@ -63,6 +64,7 @@ class _TurnAccumulator:
     student_start: float | None = None
     student_ttft_ms: float | None = None
     student_total_ms: float | None = None
+    stt_ms: float | None = None
     chunks: list[str] = field(default_factory=list)
     final_text: str = ""
     router_ms: float = 0.0
@@ -137,6 +139,8 @@ def _build_student_response_event(
         "thoughts_tokens": acc.thoughts_tokens,
         "cached_tokens": acc.cached_tokens,
     }
+    if acc.stt_ms is not None:
+        telemetry["stt_ms"] = acc.stt_ms
     return TurnStreamEvent(
         type=TurnStreamEventType.STUDENT_RESPONSE,
         turn_id=turn_id,
@@ -178,6 +182,52 @@ class ADKClassroomOrchestrator:
         if self._genai_client is not None:
             return self._genai_client
         return build_vertex_client()
+
+    async def _resolve_audio_ingress(
+        self,
+        request: TurnRequest,
+        snapshot: ScenarioTurnSnapshot,
+        client: genai.Client,
+        recent_history: list[HistorySummary],
+        acc: _TurnAccumulator,
+    ) -> tuple[TurnRequest, TurnStreamEvent | None]:
+        """Run single-call Gemini audio ingress when ``request.teacher_audio`` is present."""
+        if not request.teacher_audio:
+            return request, None
+        cfg = resolve_agent_config(snapshot.agent_configs, AgentType.VOICE_INGRESS)
+        ingress = await transcribe_and_route_audio(
+            VoiceIngressRequest(
+                audio_bytes=request.teacher_audio,
+                mime_type=request.teacher_audio_mime_type,
+                model_name=cfg.model_name,
+                thinking_level=cfg.thinking_level,
+                students=snapshot.students,
+                recent_history=recent_history,
+                explicit_target_student_id=request.target_agent_id,
+            ),
+            client=client,
+        )
+        acc.stt_ms = ingress.stt_ms
+        resolved_target = request.target_agent_id or ingress.target_student_id
+        effective_request = TurnRequest(
+            run_id=request.run_id,
+            user_id=request.user_id,
+            scenario_id=request.scenario_id,
+            turn_id=request.turn_id,
+            teacher_text=ingress.utterance_text,
+            target_agent_id=resolved_target,
+            whiteboard=request.whiteboard,
+        )
+        transcribed_event = TurnStreamEvent(
+            type=TurnStreamEventType.UTTERANCE_TRANSCRIBED,
+            turn_id=request.turn_id,
+            payload={
+                "text": ingress.utterance_text,
+                "target_student_id": resolved_target,
+                "stt_ms": ingress.stt_ms,
+            },
+        )
+        return effective_request, transcribed_event
 
     async def _load_router_history(
         self,
@@ -376,6 +426,42 @@ class ADKClassroomOrchestrator:
             "turn_id": turn_id,
         }
 
+    def _empty_transcript_events(self, turn_id: str) -> list[TurnStreamEvent]:
+        """Build terminal ``error`` + ``done`` events for silent/empty audio recordings."""
+        return [
+            TurnStreamEvent(
+                type=TurnStreamEventType.ERROR,
+                turn_id=turn_id,
+                payload={
+                    "code": "empty_transcript",
+                    "message": "Could not hear speech in the recording. Please try again.",
+                },
+            ),
+            TurnStreamEvent(type=TurnStreamEventType.DONE, turn_id=turn_id, payload={"status": "failed"}),
+        ]
+
+    async def _prepare_effective_request(
+        self,
+        request: TurnRequest,
+        snapshot: ScenarioTurnSnapshot,
+        client: genai.Client,
+        acc: _TurnAccumulator,
+    ) -> tuple[TurnRequest, list[TurnStreamEvent], bool]:
+        """Resolve audio ingress (if any) before student routing."""
+        events: list[TurnStreamEvent] = []
+        if not request.teacher_audio:
+            return request, events, False
+        recent_history = await self._load_router_history(request, snapshot)
+        effective_request, transcribed_event = await self._resolve_audio_ingress(
+            request, snapshot, client, recent_history, acc
+        )
+        if transcribed_event is not None:
+            events.append(transcribed_event)
+            if not (effective_request.teacher_text or "").strip():
+                events.extend(self._empty_transcript_events(effective_request.turn_id))
+                return effective_request, events, True
+        return effective_request, events, False
+
     def _resolve_reply_text(self, acc: _TurnAccumulator, request: TurnRequest, student: StudentProfile) -> str:
         """Return visible student reply text or a safe fallback if the model emitted empty output."""
         reply_text = (acc.final_text or "".join(acc.chunks)).strip()
@@ -390,7 +476,7 @@ class ADKClassroomOrchestrator:
         return EMPTY_STUDENT_REPLY_FALLBACK
 
     async def stream_turn(self, request: TurnRequest) -> AsyncIterator[TurnStreamEvent]:
-        """Execute a classroom turn via ADK and yield typed SSE streaming events."""
+        """Execute a classroom text or audio turn via ADK and yield typed SSE streaming events."""
         acc = _TurnAccumulator(turn_start=time.perf_counter())
         snapshot = await load_turn_snapshot(self._db, request)
         client = self._client()
@@ -401,14 +487,22 @@ class ADKClassroomOrchestrator:
             research_subject_id=snapshot.research_subject_id,
             metadata=self._trace_metadata(snapshot, request.turn_id),
         ):
-            decision = await self._select_student(request, snapshot, client)
+            effective_request, pre_events, halted = await self._prepare_effective_request(
+                request, snapshot, client, acc
+            )
+            for event in pre_events:
+                yield event
+            if halted:
+                return
+
+            decision = await self._select_student(effective_request, snapshot, client)
             acc.router_ms = decision.router_ms
             acc.used_fast_path = decision.used_fast_path
             selected_student = decision.selected_student
 
             async with aclosing(
                 self._run_student_stream(
-                    request=request,
+                    request=effective_request,
                     snapshot=snapshot,
                     selected_student=selected_student,
                     client=client,
@@ -419,25 +513,26 @@ class ADKClassroomOrchestrator:
                 async for stream_event in model_stream:
                     yield stream_event
 
-            reply_text = self._resolve_reply_text(acc, request, selected_student)
+            reply_text = self._resolve_reply_text(acc, effective_request, selected_student)
             feedback_task = self._spawn_inline_feedback(
                 snapshot=snapshot,
-                request=request,
+                request=effective_request,
                 selected_student=selected_student,
                 reply_text=reply_text,
                 recent_history=prior_history,
                 client=client,
             )
-
         yield _build_student_response_event(
-            turn_id=request.turn_id,
+            turn_id=effective_request.turn_id,
             student=selected_student,
             reply_text=reply_text,
             acc=acc,
         )
         if feedback_task is not None:
-            yield await self._await_inline_feedback(feedback_task, request.turn_id)
-        yield TurnStreamEvent(type=TurnStreamEventType.DONE, turn_id=request.turn_id, payload={"status": "completed"})
+            yield await self._await_inline_feedback(feedback_task, effective_request.turn_id)
+        yield TurnStreamEvent(
+            type=TurnStreamEventType.DONE, turn_id=effective_request.turn_id, payload={"status": "completed"}
+        )
 
     async def get_session_snapshot_typed(self, run_id: str, user_id: int) -> SessionSnapshot:
         """Return typed ADK conversation events plus persisted ``public.inline_feedback`` records."""

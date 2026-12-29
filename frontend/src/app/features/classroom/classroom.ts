@@ -23,7 +23,6 @@ import { ChatGraphService } from '@core/services/chat-graph.service';
 import { ClassroomAudioService } from '@core/services/classroom-audio.service';
 import { ScenarioService } from '@core/services/scenario.service';
 import { getAgentColorClass } from '@core/utils/agent-display-colors.util';
-import { blobToBase64 } from '@core/utils/base64.util';
 import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
 import { extractHttpErrorMessage } from '@core/utils/http-error.util';
 import { safeResourceValue } from '@core/utils/resource.util';
@@ -220,15 +219,12 @@ export class Classroom {
       });
   }
 
-  private async sendAudioMessage(audioBlob: Blob): Promise<void> {
-    const audioBase64 = await blobToBase64(audioBlob);
-    if (this.destroyRef.destroyed) return;
-
+  private sendAudioMessage(audioBlob: Blob): void {
     this.isLoading.set(true);
     this.error.set('');
     const scenarioId = this.scenarioService.loadedCurrentScenario()?.id;
     this.chatGraphService
-      .sendLegacyAudioMessage(audioBase64, scenarioId)
+      .sendAudioTurn(audioBlob, null, scenarioId)
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.isLoading.set(false)),

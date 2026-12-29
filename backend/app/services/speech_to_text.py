@@ -1,50 +1,23 @@
-"""Speech-to-text service using Google Cloud Speech API."""
+"""Legacy SpeechToTextService shim delegating to async Gemini audio ingress."""
 
-from google.cloud import speech
+from google import genai
+from google.genai.errors import APIError
 
+from app.core.adk.voice_ingress import transcribe_audio_only
 from app.core.logging import logger
 
 
 class SpeechToTextService:
-    """Service for transcribing audio using Google Cloud Speech-to-Text."""
+    """Thin compatibility shim over Gemini audio ingress (removed with ``/chatbot/*`` in PR 6f)."""
 
-    def __init__(self):
-        """Initialize the Speech-to-Text service."""
-        self._client = None
+    def __init__(self, client: genai.Client | None = None) -> None:
+        """Initialize the shim with an optional injected ``genai.Client``."""
+        self._client = client
 
-    @property
-    def client(self):
-        """Lazy-load the Speech-to-Text client on first access."""
-        if self._client is None:
-            self._client = speech.SpeechClient()
-        return self._client
-
-    async def transcribe_audio(self, audio_content: bytes) -> str | None:
-        """Transcribe audio content using Google Cloud Speech-to-Text.
-
-        Args:
-            audio_content: The audio content in bytes.
-
-        Returns:
-            The transcribed text or None if transcription fails.
-        """
+    async def transcribe_audio(self, audio_content: bytes, *, mime_type: str = "audio/webm") -> str | None:
+        """Transcribe audio content via async Gemini multimodal generation."""
         try:
-            # Configure the audio and recognition settings
-            audio = speech.RecognitionAudio(content=audio_content)
-            config = speech.RecognitionConfig(
-                encoding=speech.RecognitionConfig.AudioEncoding.WEBM_OPUS,
-                sample_rate_hertz=48000,  # WebM Opus typically uses 48kHz
-                language_code="en-US",
-                enable_automatic_punctuation=True,
-            )
-
-            # Perform the transcription
-            response = self.client.recognize(config=config, audio=audio)
-
-            # Combine all transcribed text
-            transcript = " ".join([result.alternatives[0].transcript for result in response.results])
-            return transcript
-
-        except Exception as e:
-            logger.error("audio_transcription_failed", error=str(e))
+            return await transcribe_audio_only(audio_content, mime_type=mime_type, client=self._client)
+        except (APIError, ValueError, RuntimeError) as exc:
+            logger.error("audio_transcription_failed", error_type=type(exc).__name__, error=str(exc))
             return None

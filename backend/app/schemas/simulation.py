@@ -3,10 +3,13 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, model_validator
 
+from app.core.adk.voice_ingress import normalize_audio_mime_type
 from app.models.simulation import InlineFeedbackStatus, OrchestratorBackend, SimulationMode
 from app.schemas.graph import SummaryFeedbackResponse
+
+MAX_TURN_AUDIO_BASE64_LENGTH = 14_000_000
 
 
 class ScenarioSnapshotData(BaseModel):
@@ -96,20 +99,35 @@ class DeleteSimulationSessionResponse(BaseModel):
 
 
 class SessionTurnRequest(BaseModel):
-    """Request body for executing a single ADK classroom turn over SSE."""
+    """Request body for executing a single ADK classroom text or audio turn over SSE."""
 
     turn_id: str = Field(..., min_length=1, max_length=64, description="Client-generated idempotency turn ID")
-    teacher_text: str = Field(..., min_length=1, max_length=8000, description="Teacher utterance text")
+    teacher_text: str | None = Field(default=None, max_length=8000, description="Optional teacher utterance text")
+    audio_base64: str | None = Field(
+        default=None,
+        max_length=MAX_TURN_AUDIO_BASE64_LENGTH,
+        description="Optional base64-encoded teacher audio clip (<= 10 MB decoded)",
+    )
+    audio_mime_type: str = Field(
+        default="audio/webm",
+        max_length=64,
+        description="MIME type of ``audio_base64`` (e.g. audio/webm, audio/wav)",
+    )
     target_agent_id: str | None = Field(default=None, description="Optional explicit student ID click target")
     include_audio: bool = Field(default=True, description="Whether to synthesize student TTS audio")
 
-    @field_validator("teacher_text")
-    @classmethod
-    def _reject_blank_teacher_text(cls, value: str) -> str:
-        """Reject whitespace-only teacher utterances with 422."""
-        if not value.strip():
-            raise ValueError("teacher_text must not be empty")
-        return value
+    @model_validator(mode="after")
+    def _validate_text_or_audio(self) -> "SessionTurnRequest":
+        """Require exactly one of non-blank ``teacher_text`` or ``audio_base64`` and normalize MIME."""
+        has_text = bool(self.teacher_text and self.teacher_text.strip())
+        has_audio = bool(self.audio_base64 and self.audio_base64.strip())
+        if has_text and has_audio:
+            raise ValueError("Provide either teacher_text or audio_base64, not both")
+        if not has_text and not has_audio:
+            raise ValueError("Either teacher_text or audio_base64 must be provided")
+        if has_audio:
+            self.audio_mime_type = normalize_audio_mime_type(self.audio_mime_type)
+        return self
 
 
 class SessionMessageItem(BaseModel):

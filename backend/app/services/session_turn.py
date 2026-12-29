@@ -32,6 +32,7 @@ class SessionTurnParams:
     body: SessionTurnRequest
     board_version: int
     lease: TurnLeaseResult
+    audio_bytes: bytes | None = None
 
 
 @dataclass(slots=True)
@@ -355,15 +356,17 @@ class _TurnStreamRunner:
 
     async def _handle_done(self, event: TurnStreamEvent) -> None:
         await self.tts.finish()
+        done_status = str(event.payload.get("status", "completed"))
+        is_failed = done_status == "failed"
         done_payload = {**event.payload, "board_version": self.params.board_version}
-        if self.tts.tts_ttfa_ms is not None:
+        if not is_failed and self.tts.tts_ttfa_ms is not None:
             done_payload["tts_ttfa_ms"] = self.tts.tts_ttfa_ms
         self.finalized = True
         await _finalize_turn(
             self.database_service,
             self.params,
-            TurnStatus.COMPLETED,
-            self.capture.to_payload(self.params.board_version),
+            TurnStatus.FAILED if is_failed else TurnStatus.COMPLETED,
+            None if is_failed else self.capture.to_payload(self.params.board_version),
         )
         await self.out_queue.put(
             TurnStreamEvent(type=TurnStreamEventType.DONE, turn_id=self.params.body.turn_id, payload=done_payload)
@@ -401,6 +404,8 @@ class _TurnStreamRunner:
             scenario_id=self.params.scenario_id,
             turn_id=self.params.body.turn_id,
             teacher_text=self.params.body.teacher_text,
+            teacher_audio=self.params.audio_bytes,
+            teacher_audio_mime_type=self.params.body.audio_mime_type,
             target_agent_id=self.params.body.target_agent_id,
         )
         stream = self.orchestrator.stream_turn(turn_request)

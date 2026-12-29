@@ -1,8 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, effect, inject, signal } from '@angular/core';
 import {
-  ChatRequest,
-  ChatResponse,
   FeedbackStatus,
   Message,
   SSE_EVENT_TYPES,
@@ -16,7 +14,7 @@ import {
 import { ClassroomAudioService } from '@core/services/classroom-audio.service';
 import { DEFAULT_PCM_SAMPLE_RATE } from '@core/services/pcm-audio-player.service';
 import { SseClient, SseEvent } from '@core/services/sse-client.service';
-import { base64ToUint8Array } from '@core/utils/base64.util';
+import { base64ToUint8Array, blobToBase64 } from '@core/utils/base64.util';
 import {
   applyStudentResponseToMessages,
   applyTextDeltaToMessages,
@@ -30,8 +28,10 @@ import {
   writeStorageJson,
   writeStorageString,
 } from '@core/utils/chat-graph.util';
-import { Observable, finalize, map, of, switchMap, tap, throwError } from 'rxjs';
+import { Observable, catchError, finalize, from, map, of, switchMap, tap, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
+
+const TRANSCRIBING_PLACEHOLDER = 'Transcribing...';
 
 @Injectable({
   providedIn: 'root',
@@ -99,7 +99,39 @@ export class ChatGraphService {
       return throwError(() => new Error('Message text cannot be empty.'));
     }
     return this.ensureActiveRunId(scenarioId).pipe(
-      switchMap((runId) => this.executeTurnStream(runId, trimmed, targetAgentId)),
+      switchMap((runId) =>
+        this.streamTurn(runId, trimmed, {
+          teacher_text: trimmed,
+          target_agent_id: targetAgentId,
+          include_audio: true,
+        }),
+      ),
+    );
+  }
+
+  sendAudioTurn(
+    audioBlob: Blob,
+    targetAgentId: string | null = null,
+    scenarioId?: number,
+  ): Observable<SseEvent> {
+    if (audioBlob.size === 0) {
+      return throwError(() => new Error('Audio recording is empty.'));
+    }
+    const rawMime = audioBlob.type || 'audio/webm';
+    const normalizedMime = rawMime.split(';', 1)[0].trim().toLowerCase() || 'audio/webm';
+    return from(blobToBase64(audioBlob)).pipe(
+      switchMap((audioBase64) =>
+        this.ensureActiveRunId(scenarioId).pipe(
+          switchMap((runId) =>
+            this.streamTurn(runId, TRANSCRIBING_PLACEHOLDER, {
+              audio_base64: audioBase64,
+              audio_mime_type: normalizedMime,
+              target_agent_id: targetAgentId,
+              include_audio: true,
+            }),
+          ),
+        ),
+      ),
     );
   }
 
@@ -117,25 +149,6 @@ export class ChatGraphService {
         map((response) => response.summary_feedback),
         tap((summary) => this.summaryFeedback.set(summary)),
       );
-  }
-
-  sendLegacyAudioMessage(audioBase64: string, scenarioId?: number): Observable<ChatResponse> {
-    const humanMessage: Message = { role: 'user', content: 'Transcribing...' };
-    this.graphMessages.update((messages) => [...messages, humanMessage]);
-    this.inlineFeedback.set([]);
-    this.feedbackStatus.set('pending');
-
-    const chatRequest: ChatRequest = {
-      is_resumption: true,
-      resumption_text: '',
-      resumption_approved: false,
-      messages: [],
-      audio_base64: audioBase64,
-      scenario_id: scenarioId,
-    };
-    return this.httpClient
-      .post<ChatResponse>(`${environment.baseUrl}/api/v1/chatbot/chat`, chatRequest)
-      .pipe(tap((response) => this.handleLegacyAudioResponse(response)));
   }
 
   resetGraphMessages(): void {
@@ -179,26 +192,21 @@ export class ChatGraphService {
     return this.createSessionRun(scenarioId);
   }
 
-  private executeTurnStream(
+  private streamTurn(
     runId: string,
-    teacherText: string,
-    targetAgentId: string | null,
+    placeholderText: string,
+    payload: Omit<SessionTurnRequest, 'turn_id'>,
   ): Observable<SseEvent> {
     this.classroomAudio.stopPlayback();
     const turnId = generateTurnId();
-    const userMessage: Message = { role: 'user', content: teacherText, turn_id: turnId };
+    const userMessage: Message = { role: 'user', content: placeholderText, turn_id: turnId };
     this.graphMessages.update((messages) => [...messages, userMessage]);
     this.inlineFeedback.set([]);
     this.feedbackStatus.set('pending');
     this.warnings.set([]);
     this.isStreaming.set(true);
 
-    const request: SessionTurnRequest = {
-      turn_id: turnId,
-      teacher_text: teacherText,
-      target_agent_id: targetAgentId,
-      include_audio: true,
-    };
+    const request: SessionTurnRequest = { turn_id: turnId, ...payload };
     const url = `${environment.baseUrl}/api/v1/sessions/${runId}/turn`;
     return this.sseClient.postStream(url, request).pipe(
       tap((event) => {
@@ -207,10 +215,15 @@ export class ChatGraphService {
           this.handleSseEvent(typed);
         }
       }),
+      catchError((err: unknown) => {
+        this.clearUnresolvedPlaceholder(turnId);
+        return throwError(() => err);
+      }),
       finalize(() => {
         if (this.classroomAudio.commitPcmChunks(turnId)) {
           this.graphMessages.update((messages) => markMessageHasAudio(messages, turnId));
         }
+        this.clearUnresolvedPlaceholder(turnId);
         this.isStreaming.set(false);
         if (this.feedbackStatus() === 'pending') {
           this.feedbackStatus.set(null);
@@ -221,6 +234,9 @@ export class ChatGraphService {
 
   private handleSseEvent(event: SseTurnEvent): void {
     switch (event.event) {
+      case SSE_EVENT_TYPES.UTTERANCE_TRANSCRIBED:
+        this.applyUtteranceTranscribed(event.data.turn_id, event.data.text);
+        break;
       case SSE_EVENT_TYPES.STUDENT_TEXT_DELTA:
         this.graphMessages.update((messages) => applyTextDeltaToMessages(messages, event.data));
         break;
@@ -265,6 +281,7 @@ export class ChatGraphService {
         break;
       case SSE_EVENT_TYPES.ERROR:
         this.classroomAudio.discardPendingPcm(event.data.turn_id);
+        this.clearUnresolvedPlaceholder(event.data.turn_id);
         this.feedbackStatus.set('failed');
         this.warnings.update((items) => [...items, event.data.message]);
         break;
@@ -274,48 +291,41 @@ export class ChatGraphService {
             markMessageHasAudio(messages, event.data.turn_id),
           );
         }
-        this.isStreaming.set(false);
         if (event.data.status === 'failed') {
+          this.clearUnresolvedPlaceholder(event.data.turn_id);
           this.feedbackStatus.set('failed');
         }
+        this.isStreaming.set(false);
         break;
     }
   }
 
-  private handleLegacyAudioResponse(response: ChatResponse): void {
-    const transcribed = response.transcribed_text;
-    if (transcribed) {
-      this.transcribedText.set(transcribed);
+  private applyUtteranceTranscribed(turnId: string, text: string): void {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      this.clearUnresolvedPlaceholder(turnId);
+      return;
     }
-    this.graphMessages.update((messages) => {
-      const updated = [...messages];
-      const lastUserIdx = updated.length - 1;
-      if (lastUserIdx >= 0 && updated[lastUserIdx].content === 'Transcribing...' && transcribed) {
-        updated[lastUserIdx] = { ...updated[lastUserIdx], content: transcribed };
-      }
-      const lastStudent = response.student_responses?.at(-1);
-      if (lastStudent) {
-        const key = lastStudent.audio_id ?? generateTurnId();
-        if (lastStudent.audio_base64) {
-          this.classroomAudio.cacheAudio(key, lastStudent.audio_base64, 'audio/mpeg');
-        }
-        updated.push({
-          role: 'assistant',
-          content: lastStudent.student_response,
-          student_id: lastStudent.student_details.id,
-          student_name: lastStudent.student_details.name,
-          turn_id: key,
-          has_audio: !!lastStudent.audio_base64,
-        });
-      }
-      return updated;
-    });
+    this.transcribedText.set(trimmed);
+    this.graphMessages.update((messages) =>
+      messages.map((message) =>
+        message.role === 'user' && message.turn_id === turnId
+          ? { ...message, content: trimmed }
+          : message,
+      ),
+    );
+  }
 
-    if (response.inline_feedback?.length) {
-      this.inlineFeedback.set(response.inline_feedback);
-      this.feedbackStatus.set('ready');
-    } else {
-      this.feedbackStatus.set(null);
-    }
+  private clearUnresolvedPlaceholder(turnId: string): void {
+    this.graphMessages.update((messages) =>
+      messages.filter(
+        (message) =>
+          !(
+            message.role === 'user' &&
+            message.turn_id === turnId &&
+            message.content === TRANSCRIBING_PLACEHOLDER
+          ),
+      ),
+    );
   }
 }

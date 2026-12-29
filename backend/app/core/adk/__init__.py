@@ -62,9 +62,19 @@ from app.core.adk.types import (
     StudentProfile,
     resolve_agent_config,
 )
+from app.core.adk.voice_ingress import (
+    ALLOWED_AUDIO_MIME_TYPES,
+    VoiceIngressOutput,
+    VoiceIngressRequest,
+    VoiceIngressResult,
+    normalize_audio_mime_type,
+    transcribe_and_route_audio,
+    transcribe_audio_only,
+)
 
 __all__ = [
     "ADK_APP_NAME",
+    "ALLOWED_AUDIO_MIME_TYPES",
     "CLASSROOM_STUDENT_AGENT_NAME",
     "DEFAULT_THINKING_LEVELS",
     "GEMINI_DECISION_2_MODEL",
@@ -86,6 +96,9 @@ __all__ = [
     "SessionSummaryRequest",
     "StudentAgentBuildRequest",
     "StudentProfile",
+    "VoiceIngressOutput",
+    "VoiceIngressRequest",
+    "VoiceIngressResult",
     "adk_trace_context",
     "build_classroom_contents",
     "build_classroom_contents_callback",
@@ -110,6 +123,7 @@ __all__ = [
     "generate_and_persist_inline_feedback",
     "is_decision_model",
     "load_turn_snapshot",
+    "normalize_audio_mime_type",
     "parse_structured_json",
     "resolve_agent_config",
     "resolve_event_speaker",
@@ -118,4 +132,6 @@ __all__ = [
     "strip_historical_images_callback",
     "strip_markdown_json_fence",
     "summarize_line",
+    "transcribe_and_route_audio",
+    "transcribe_audio_only",
 ]

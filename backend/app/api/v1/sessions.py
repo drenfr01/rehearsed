@@ -1,5 +1,7 @@
 """Simulation practice run API endpoints decoupled from login auth sessions."""
 
+import base64
+import binascii
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -134,13 +136,35 @@ async def delete_simulation_session(
     return await service.delete_run(run_id, user)
 
 
+_MAX_TURN_AUDIO_BYTES = 10 * 1024 * 1024
+
+
+def _decode_turn_audio(body: SessionTurnRequest) -> bytes | None:
+    """Decode and validate an optional base64 audio payload (<= 10 MB)."""
+    if not body.audio_base64:
+        return None
+    stripped = body.audio_base64.strip()
+    if not stripped:
+        return None
+    try:
+        audio_bytes = base64.b64decode(stripped, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail="Invalid base64 audio payload")
+    if not audio_bytes:
+        raise HTTPException(status_code=422, detail="Decoded audio payload is empty")
+    if len(audio_bytes) > _MAX_TURN_AUDIO_BYTES:
+        raise HTTPException(status_code=422, detail="Audio payload exceeds maximum allowed size")
+    return audio_bytes
+
+
 async def _prepare_turn_lease(
     database_service: DatabaseService,
     run_id: str,
     user_id: int,
     body: SessionTurnRequest,
-) -> tuple[SimulationSession, int, TurnLeaseResult]:
-    """Run short Tx 1 validating ownership, backend pinning, and turn idempotency lease."""
+) -> tuple[SimulationSession, int, TurnLeaseResult, bytes | None]:
+    """Run short Tx 1 validating input, ownership, backend pinning, and turn idempotency lease."""
+    audio_bytes = _decode_turn_audio(body)
     async with database_service.unit_of_work() as uow:
         run = await _get_owned_run_with_access(uow, run_id, user_id)
         if str(run.orchestrator_backend) != OrchestratorBackend.ADK.value:
@@ -157,7 +181,7 @@ async def _prepare_turn_lease(
 
     if lease.state == TurnLeaseState.IN_PROGRESS:
         raise HTTPException(status_code=409, detail="Turn is already in progress.")
-    return run, board_version, lease
+    return run, board_version, lease, audio_bytes
 
 
 @router.post(
@@ -179,7 +203,7 @@ async def stream_session_turn(
 ) -> StreamingResponse:
     """Execute or replay an ADK classroom turn over Server-Sent Events."""
     user_id = _require_user_id(user)
-    run, board_version, lease = await _prepare_turn_lease(deps.database_service, run_id, user_id, body)
+    run, board_version, lease, audio_bytes = await _prepare_turn_lease(deps.database_service, run_id, user_id, body)
     params = SessionTurnParams(
         run_id=run_id,
         user_id=user_id,
@@ -187,6 +211,7 @@ async def stream_session_turn(
         body=body,
         board_version=board_version,
         lease=lease,
+        audio_bytes=audio_bytes,
     )
     event_source = execute_session_turn_events(
         params,

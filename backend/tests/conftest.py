@@ -284,16 +284,6 @@ def mock_google_cloud_text_to_speech():
 
 
 @pytest.fixture
-def mock_google_cloud_speech():
-    """Mock Google Cloud Speech client."""
-    with patch("app.services.speech_to_text.SpeechClient") as mock:
-        mock_instance = AsyncMock()
-        mock.return_value = mock_instance
-        mock_instance.recognize = AsyncMock(return_value=MagicMock(results=[]))
-        yield mock_instance
-
-
-@pytest.fixture
 def mock_langgraph_agent():
     """Mock LangGraphAgent instance methods."""
     from app.schemas.chat import ChatResponse, Message

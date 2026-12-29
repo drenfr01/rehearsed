@@ -5,13 +5,15 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatIconModule } from '@angular/material/icon';
-import { Scenario } from '../../../core/models/scenario.model';
+import { ScenarioAdminResponse, ScenarioUpdateRequest, ScenarioWithOwnerResponse } from '@core/api';
 
 export interface EditScenarioDialogData {
-  scenario: Scenario;
+  scenario: ScenarioAdminResponse | ScenarioWithOwnerResponse;
 }
 
-export interface EditScenarioDialogResult {
+export type EditScenarioDialogResult = ScenarioUpdateRequest;
+
+interface EditScenarioFormModel {
   name: string;
   description: string;
   overview: string;
@@ -36,7 +38,7 @@ export class EditScenarioDialog {
   private readonly dialogRef = inject(MatDialogRef<EditScenarioDialog, EditScenarioDialogResult>);
   protected readonly data: EditScenarioDialogData = inject(MAT_DIALOG_DATA);
 
-  private readonly model = signal<EditScenarioDialogResult>({
+  private readonly model = signal<EditScenarioFormModel>({
     name: this.data.scenario.name,
     description: this.data.scenario.description,
     overview: this.data.scenario.overview,

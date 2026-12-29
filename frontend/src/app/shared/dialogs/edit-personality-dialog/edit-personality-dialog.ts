@@ -5,13 +5,15 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatIconModule } from '@angular/material/icon';
-import { AgentPersonality } from '../../../core/models/agent.model';
+import { AgentPersonalityResponse, AgentPersonalityUpdate } from '@core/api';
 
 export interface EditPersonalityDialogData {
-  personality: AgentPersonality;
+  personality: AgentPersonalityResponse;
 }
 
-export interface EditPersonalityDialogResult {
+export type EditPersonalityDialogResult = AgentPersonalityUpdate;
+
+interface EditPersonalityFormModel {
   name: string;
   personality_description: string;
 }
@@ -34,7 +36,7 @@ export class EditPersonalityDialog {
   );
   protected readonly data: EditPersonalityDialogData = inject(MAT_DIALOG_DATA);
 
-  private readonly model = signal<EditPersonalityDialogResult>({
+  private readonly model = signal<EditPersonalityFormModel>({
     name: this.data.personality.name,
     personality_description: this.data.personality.personality_description,
   });

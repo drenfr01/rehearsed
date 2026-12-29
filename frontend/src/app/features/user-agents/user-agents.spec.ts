@@ -1,10 +1,10 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { UserAgents } from './user-agents';
-import { AGENT_DISPLAY_COLORS } from '../../core/models/agent.model';
+import { AGENT_DISPLAY_COLORS } from '@core/utils/agent-display-colors.util';
 import { environment } from '../../../environments/environment';
+import { UserAgents } from './user-agents';
 
 describe('UserAgents', () => {
   let component: UserAgents;
@@ -29,21 +29,23 @@ describe('UserAgents', () => {
     localStorage.clear();
   });
 
-  function flushInit() {
+  async function flushInit() {
     fixture.detectChanges();
     httpTesting.expectOne(`${ucUrl}/agents`).flush([]);
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/get-all`).flush([]);
     httpTesting.expectOne(`${ucUrl}/agent-personalities`).flush([]);
     httpTesting.expectOne(`${ucUrl}/agent-voices`).flush([]);
+    await fixture.whenStable();
+    fixture.detectChanges();
   }
 
-  it('should create', () => {
-    flushInit();
+  it('should create', async () => {
+    await flushInit();
     expect(component).toBeTruthy();
   });
 
-  it('should load all data on init', () => {
-    flushInit();
+  it('should load all data on init', async () => {
+    await flushInit();
     expect(component.isLoading()).toBeFalse();
     expect(component.agents()).toEqual([]);
   });
@@ -55,35 +57,26 @@ describe('UserAgents', () => {
     );
   });
 
-  it('should toggle create form', () => {
-    flushInit();
+  it('should toggle create form', async () => {
+    await flushInit();
     component.toggleCreateForm();
     expect(component.showCreateForm()).toBeTrue();
   });
 
-  describe('getScenarioName', () => {
-    it('should return Unknown for missing scenario', () => {
-      flushInit();
-      expect(component.getScenarioName(999)).toBe('Unknown');
-    });
-  });
+  it('should build scenarioNames and personalityNames lookups', async () => {
+    fixture.detectChanges();
+    httpTesting.expectOne(`${ucUrl}/agents`).flush([]);
+    httpTesting
+      .expectOne(`${environment.baseUrl}/api/v1/scenario/get-all`)
+      .flush([{ id: 4, name: 'Linear Systems' }]);
+    httpTesting.expectOne(`${ucUrl}/agent-personalities`).flush([{ id: 5, name: 'Playful' }]);
+    httpTesting.expectOne(`${ucUrl}/agent-voices`).flush([]);
+    await fixture.whenStable();
+    fixture.detectChanges();
 
-  describe('getPersonalityName', () => {
-    it('should return Unknown for missing personality', () => {
-      flushInit();
-      expect(component.getPersonalityName(999)).toBe('Unknown');
-    });
-  });
-
-  describe('formatDate', () => {
-    it('should return N/A for null', () => {
-      flushInit();
-      expect(component.formatDate(null)).toBe('N/A');
-    });
-
-    it('should format valid date', () => {
-      flushInit();
-      expect(component.formatDate('2025-01-01')).not.toBe('N/A');
-    });
+    expect(component.scenarioNames().get(4)).toBe('Linear Systems');
+    expect(component.scenarioNames().get(999)).toBeUndefined();
+    expect(component.personalityNames().get(5)).toBe('Playful');
+    expect(component.personalityNames().get(999)).toBeUndefined();
   });
 });

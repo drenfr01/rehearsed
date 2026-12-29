@@ -1,6 +1,7 @@
-import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterModule } from '@angular/router';
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -8,16 +9,19 @@ import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatDialogModule, MatDialog } from '@angular/material/dialog';
-import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
-import { UserContentService } from '../../core/services/user-content.service';
-import { Scenario, ScenarioCreate } from '../../core/models/scenario.model';
+import { ScenarioAdminResponse, ScenarioCreateRequest, ScenarioUpdateRequest } from '@core/api';
+import { UserContentService } from '@core/services/user-content.service';
+import { buildCreateScenarioForm } from '@core/utils/content-forms.util';
+import { createCrudList } from '@core/utils/crud-list.util';
+import { LoadingSpinner } from '@shared/loading-spinner/loading-spinner';
+import { DisplayDatePipe } from '@shared/pipes/display-date.pipe';
 import {
   EditScenarioDialog,
   EditScenarioDialogData,
   EditScenarioDialogResult,
-} from '../../shared/dialogs/edit-scenario-dialog/edit-scenario-dialog';
+} from '@shared/dialogs/edit-scenario-dialog/edit-scenario-dialog';
 
 @Component({
   selector: 'app-user-scenarios',
@@ -34,83 +38,54 @@ import {
     MatSnackBarModule,
     MatTooltipModule,
     LoadingSpinner,
+    DisplayDatePipe,
   ],
   templateUrl: './user-scenarios.html',
   styleUrl: './user-scenarios.css',
 })
-export class UserScenarios implements OnInit {
-  private userContentService = inject(UserContentService);
-  private destroyRef = inject(DestroyRef);
-  private fb = inject(FormBuilder);
-  private snackBar = inject(MatSnackBar);
-  private dialog = inject(MatDialog);
+export class UserScenarios {
+  private readonly userContentService = inject(UserContentService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly fb = inject(FormBuilder).nonNullable;
+  private readonly dialog = inject(MatDialog);
 
-  scenarios = signal<Scenario[]>([]);
-  displayedColumns: string[] = ['id', 'name', 'description', 'created_at', 'actions'];
-  isLoading = signal(false);
-  showCreateForm = signal(false);
+  private readonly scenariosList = createCrudList<
+    ScenarioAdminResponse,
+    number,
+    ScenarioCreateRequest,
+    ScenarioUpdateRequest
+  >({
+    resource: this.userContentService.createMyScenariosResource(),
+    getId: (s) => s.id,
+    entityLabel: 'Scenario',
+    create: (data) => this.userContentService.createScenario(data),
+    update: (id, data) => this.userContentService.updateScenario(id, data),
+    remove: (id) => this.userContentService.deleteScenario(id),
+  });
 
-  createScenarioForm: FormGroup;
+  readonly scenarios = this.scenariosList.items;
+  readonly isLoading = this.scenariosList.isLoading;
+  readonly showCreateForm = signal(false);
+  readonly displayedColumns: string[] = ['id', 'name', 'description', 'created_at', 'actions'];
 
-  constructor() {
-    this.createScenarioForm = this.fb.group({
-      name: ['', [Validators.required, Validators.minLength(2)]],
-      description: ['', [Validators.required, Validators.minLength(10)]],
-      overview: ['', [Validators.required, Validators.minLength(10)]],
-      system_instructions: ['', [Validators.required, Validators.minLength(10)]],
-      initial_prompt: ['', [Validators.required, Validators.minLength(5)]],
-      teaching_objectives: ['', [Validators.required, Validators.minLength(5)]],
-    });
-  }
+  readonly createScenarioForm = buildCreateScenarioForm(this.fb);
 
-  ngOnInit() {
-    this.loadScenarios();
-  }
-
-  loadScenarios() {
-    this.isLoading.set(true);
-    const subscription = this.userContentService.getMyScenarios().subscribe({
-      next: (scenarios) => {
-        this.scenarios.set(scenarios);
-        this.isLoading.set(false);
-      },
-      error: (error) => {
-        console.error('Failed to load scenarios', error);
-        this.snackBar.open('Failed to load scenarios', 'Close', { duration: 3000 });
-        this.isLoading.set(false);
-      },
-    });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
-  }
-
-  toggleCreateForm() {
+  toggleCreateForm(): void {
     this.showCreateForm.set(!this.showCreateForm());
     if (!this.showCreateForm()) {
       this.createScenarioForm.reset();
     }
   }
 
-  createScenario() {
-    if (this.createScenarioForm.valid) {
-      const scenarioData: ScenarioCreate = this.createScenarioForm.value;
-      const subscription = this.userContentService.createScenario(scenarioData).subscribe({
-        next: (scenario) => {
-          this.scenarios.update((scenarios) => [...scenarios, scenario]);
-          this.snackBar.open('Scenario created successfully', 'Close', { duration: 3000 });
-          this.createScenarioForm.reset();
-          this.showCreateForm.set(false);
-        },
-        error: (error) => {
-          console.error('Failed to create scenario', error);
-          const errorMessage = error.error?.detail || 'Failed to create scenario';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-        },
-      });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
+  createScenario(): void {
+    if (!this.createScenarioForm.valid) return;
+    this.scenariosList.create(this.createScenarioForm.getRawValue(), () => {
+      this.createScenarioForm.reset();
+      this.showCreateForm.set(false);
+    });
   }
 
-  openEditDialog(scenario: Scenario) {
+  openEditDialog(scenario: ScenarioAdminResponse): void {
     const dialogData: EditScenarioDialogData = { scenario };
     const dialogRef = this.dialog.open(EditScenarioDialog, {
       width: '700px',
@@ -118,49 +93,17 @@ export class UserScenarios implements OnInit {
       data: dialogData,
     });
 
-    dialogRef.afterClosed().subscribe((result: EditScenarioDialogResult | undefined) => {
-      if (result) {
-        this.saveEdit(scenario.id, result);
-      }
-    });
-  }
-
-  private saveEdit(scenarioId: number, data: EditScenarioDialogResult) {
-    const subscription = this.userContentService.updateScenario(scenarioId, data).subscribe({
-      next: (updatedScenario) => {
-        this.scenarios.update((scenarios) =>
-          scenarios.map((s) => (s.id === scenarioId ? updatedScenario : s)),
-        );
-        this.snackBar.open('Scenario updated successfully', 'Close', { duration: 3000 });
-      },
-      error: (error) => {
-        console.error('Failed to update scenario', error);
-        const errorMessage = error.error?.detail || 'Failed to update scenario';
-        this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-      },
-    });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
-  }
-
-  deleteScenario(scenarioId: number, name: string) {
-    if (confirm(`Are you sure you want to delete scenario "${name}"?`)) {
-      const subscription = this.userContentService.deleteScenario(scenarioId).subscribe({
-        next: () => {
-          this.scenarios.update((scenarios) => scenarios.filter((s) => s.id !== scenarioId));
-          this.snackBar.open('Scenario deleted successfully', 'Close', { duration: 3000 });
-        },
-        error: (error) => {
-          console.error('Failed to delete scenario', error);
-          const errorMessage = error.error?.detail || 'Failed to delete scenario';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-        },
+    dialogRef
+      .afterClosed()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: EditScenarioDialogResult | undefined) => {
+        if (result) {
+          this.scenariosList.update(scenario.id, result);
+        }
       });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
   }
 
-  formatDate(dateString: string | null | undefined): string {
-    if (!dateString) return 'N/A';
-    return new Date(dateString).toLocaleString();
+  deleteScenario(scenarioId: number, name: string): void {
+    this.scenariosList.remove(scenarioId, `Are you sure you want to delete scenario "${name}"?`);
   }
 }

@@ -1,8 +1,9 @@
-import { TestBed } from '@angular/core/testing';
+import { ApplicationRef } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { UserContentService } from './user-content.service';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
 import { environment } from '../../../environments/environment';
+import { UserContentService } from './user-content.service';
 
 describe('UserContentService', () => {
   let service: UserContentService;
@@ -28,11 +29,14 @@ describe('UserContentService', () => {
   // ========== Scenario Methods ==========
 
   describe('Scenario methods', () => {
-    it('getMyScenarios should GET /scenarios', () => {
-      service.getMyScenarios().subscribe((s) => expect(s).toEqual([]));
+    it('createMyScenariosResource should GET /scenarios', async () => {
+      const resource = TestBed.runInInjectionContext(() => service.createMyScenariosResource());
+      TestBed.tick();
       const req = httpTesting.expectOne(`${baseUrl}/scenarios`);
       expect(req.request.method).toBe('GET');
       req.flush([]);
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value()).toEqual([]);
     });
 
     it('createScenario should POST /scenarios', () => {
@@ -76,11 +80,16 @@ describe('UserContentService', () => {
   // ========== AgentPersonality Methods ==========
 
   describe('AgentPersonality methods', () => {
-    it('getMyAgentPersonalities should GET /agent-personalities', () => {
-      service.getMyAgentPersonalities().subscribe();
+    it('createMyAgentPersonalitiesResource should GET /agent-personalities', async () => {
+      const resource = TestBed.runInInjectionContext(() =>
+        service.createMyAgentPersonalitiesResource(),
+      );
+      TestBed.tick();
       const req = httpTesting.expectOne(`${baseUrl}/agent-personalities`);
       expect(req.request.method).toBe('GET');
       req.flush([]);
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value()).toEqual([]);
     });
 
     it('createAgentPersonality should POST /agent-personalities', () => {
@@ -116,22 +125,28 @@ describe('UserContentService', () => {
   // ========== AgentVoice Methods ==========
 
   describe('AgentVoice methods', () => {
-    it('getAgentVoices should GET /agent-voices', () => {
-      service.getAgentVoices().subscribe();
+    it('createAgentVoicesResource should GET /agent-voices', async () => {
+      const resource = TestBed.runInInjectionContext(() => service.createAgentVoicesResource());
+      TestBed.tick();
       const req = httpTesting.expectOne(`${baseUrl}/agent-voices`);
       expect(req.request.method).toBe('GET');
       req.flush([{ id: 1, voice_name: 'Kore' }]);
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value()).toEqual([{ id: 1, voice_name: 'Kore' }]);
     });
   });
 
   // ========== Agent Methods ==========
 
   describe('Agent methods', () => {
-    it('getMyAgents should GET /agents', () => {
-      service.getMyAgents().subscribe();
+    it('createMyAgentsResource should GET /agents', async () => {
+      const resource = TestBed.runInInjectionContext(() => service.createMyAgentsResource());
+      TestBed.tick();
       const req = httpTesting.expectOne(`${baseUrl}/agents`);
       expect(req.request.method).toBe('GET');
       req.flush([]);
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value()).toEqual([]);
     });
 
     it('createAgent should POST /agents', () => {
@@ -168,11 +183,14 @@ describe('UserContentService', () => {
   // ========== Feedback Methods ==========
 
   describe('Feedback methods', () => {
-    it('getMyFeedback should GET /feedback', () => {
-      service.getMyFeedback().subscribe();
+    it('createMyFeedbackResource should GET /feedback', async () => {
+      const resource = TestBed.runInInjectionContext(() => service.createMyFeedbackResource());
+      TestBed.tick();
       const req = httpTesting.expectOne(`${baseUrl}/feedback`);
       expect(req.request.method).toBe('GET');
       req.flush([]);
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value()).toEqual([]);
     });
 
     it('createFeedback should POST /feedback', () => {

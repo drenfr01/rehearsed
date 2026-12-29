@@ -1,27 +1,22 @@
-import { Component, DestroyRef, inject, signal, computed, OnInit } from '@angular/core';
-import { FormControl, FormGroup, Validators, ReactiveFormsModule } from '@angular/forms';
-import { ScenarioService } from '../../core/services/scenario.service';
-import { UserContentService } from '../../core/services/user-content.service';
-import { Scenario } from '../../core/models/scenario.model';
+import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Router } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatInputModule } from '@angular/material/input';
-import { MatSelectModule } from '@angular/material/select';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
-import { Router } from '@angular/router';
+import { ScenarioWithOwnerResponse } from '@core/api';
+import { ScenarioService } from '@core/services/scenario.service';
+import { UserContentService } from '@core/services/user-content.service';
+import { extractHttpErrorMessage } from '@core/utils/http-error.util';
+import { safeResourceValue } from '@core/utils/resource.util';
+import { LoadingSpinner } from '@shared/loading-spinner/loading-spinner';
 
 @Component({
   selector: 'app-scenario-selection',
   imports: [
-    ReactiveFormsModule,
     MatCardModule,
-    MatFormFieldModule,
-    MatInputModule,
-    MatSelectModule,
     MatButtonModule,
     MatIconModule,
     MatTooltipModule,
@@ -31,104 +26,72 @@ import { Router } from '@angular/router';
   templateUrl: './scenario-selection.html',
   styleUrl: './scenario-selection.css',
 })
-export class ScenarioSelection implements OnInit {
-  protected isLoading = signal(false);
-  protected copyingScenarioId = signal<number | null>(null);
-  protected error = signal<string>('');
-  private scenarioService = inject(ScenarioService);
-  private userContentService = inject(UserContentService);
-  private snackBar = inject(MatSnackBar);
-  protected allScenarios = signal<Scenario[]>([]);
-  private destroyRef = inject(DestroyRef);
-  private router = inject(Router);
+export class ScenarioSelection {
+  private readonly scenarioService = inject(ScenarioService);
+  private readonly userContentService = inject(UserContentService);
+  private readonly snackBar = inject(MatSnackBar);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly router = inject(Router);
 
-  // Computed signals for global and local scenarios
-  protected globalScenarios = computed(() =>
-    this.allScenarios().filter((s) => s.is_global === true || s.owner_id === null),
-  );
-  protected myScenarios = computed(() =>
-    this.allScenarios().filter((s) => s.is_global === false && s.owner_id !== null),
-  );
+  private readonly scenariosResource = this.scenarioService.createScenariosResource();
+  private readonly isSubmitting = signal(false);
+  private readonly submitError = signal('');
 
-  form = new FormGroup({
-    selectedScenario: new FormControl<Scenario | null>(null, [Validators.required]),
+  protected readonly copyingScenarioId = signal<number | null>(null);
+  protected readonly allScenarios = computed(() => safeResourceValue(this.scenariosResource, []));
+  protected readonly isLoading = computed(
+    () => this.scenariosResource.isLoading() || this.isSubmitting(),
+  );
+  protected readonly error = computed(() => {
+    const submitErr = this.submitError();
+    if (submitErr) return submitErr;
+    const loadErr = this.scenariosResource.error();
+    return loadErr ? extractHttpErrorMessage(loadErr, 'Failed to load scenarios') : '';
   });
 
-  ngOnInit() {
-    this.loadScenarios();
+  loadScenarios(): void {
+    this.submitError.set('');
+    this.scenariosResource.reload();
   }
 
-  loadScenarios() {
-    this.isLoading.set(true);
-    const subscription = this.scenarioService.getScenarios().subscribe({
-      next: (scenarios) => {
-        this.allScenarios.set(scenarios);
-        this.isLoading.set(false);
-      },
-      error: (error: Error) => {
-        this.error.set(error.message);
-        this.isLoading.set(false);
-      },
-    });
-
-    this.destroyRef.onDestroy(() => {
-      subscription.unsubscribe();
-    });
-  }
-
-  get selectedScenario(): Scenario | null {
-    return this.form.get('selectedScenario')?.value || null;
-  }
-
-  copyToMyScenarios(scenario: Scenario) {
+  copyToMyScenarios(scenario: ScenarioWithOwnerResponse): void {
     this.copyingScenarioId.set(scenario.id);
-    const subscription = this.userContentService.copyGlobalScenario(scenario.id).subscribe({
-      next: () => {
-        this.snackBar.open(`Copied "${scenario.name}" to My Scenarios`, 'Close', {
-          duration: 3000,
-        });
-        // Reload scenarios to include the new copy
-        this.loadScenarios();
-        this.copyingScenarioId.set(null);
-      },
-      error: (error) => {
-        console.error('Failed to copy scenario', error);
-        const errorMessage = error.error?.detail || 'Failed to copy scenario';
-        this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-        this.copyingScenarioId.set(null);
-      },
-    });
-
-    this.destroyRef.onDestroy(() => {
-      subscription.unsubscribe();
-    });
+    this.userContentService
+      .copyGlobalScenario(scenario.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.snackBar.open(`Copied "${scenario.name}" to My Scenarios`, 'Close', {
+            duration: 3000,
+          });
+          this.loadScenarios();
+          this.copyingScenarioId.set(null);
+        },
+        error: (error: unknown) => {
+          console.error('Failed to copy scenario', error);
+          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to copy scenario'), 'Close', {
+            duration: 5000,
+          });
+          this.copyingScenarioId.set(null);
+        },
+      });
   }
 
-  selectScenario(scenario: Scenario) {
-    this.form.patchValue({ selectedScenario: scenario });
-    this.onSubmit();
-  }
-
-  onSubmit() {
-    if (this.form.invalid) return;
-
-    const selectedScenario = this.form.value.selectedScenario;
-    if (selectedScenario) {
-      this.isLoading.set(true);
-      const subscription = this.scenarioService.setCurrentScenario(selectedScenario.id).subscribe({
-        error: (error: Error) => {
-          this.error.set(error.message);
-          this.isLoading.set(false);
+  selectScenario(scenario: ScenarioWithOwnerResponse): void {
+    this.isSubmitting.set(true);
+    this.submitError.set('');
+    this.scenarioService
+      .setCurrentScenario(scenario.id)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        error: (error: unknown) => {
+          this.submitError.set(extractHttpErrorMessage(error, 'Failed to select scenario'));
+          this.isSubmitting.set(false);
         },
         complete: () => {
-          this.isLoading.set(false);
+          this.isSubmitting.set(false);
           this.router.navigate(['/app/scenario-overview'], { replaceUrl: true });
         },
       });
-
-      this.destroyRef.onDestroy(() => {
-        subscription.unsubscribe();
-      });
-    }
   }
 }

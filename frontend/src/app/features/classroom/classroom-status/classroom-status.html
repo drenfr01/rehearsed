@@ -17,13 +17,9 @@
   } @else {
     <div class="students-grid">
       @for (status of studentStatuses(); track status.agent.id; let i = $index) {
-        <div class="student-card" [class]="getColorClass(status.agent.display_text_color)">
-          @if (getAvatarUrl(status.agent)) {
-            <img
-              [src]="getAvatarUrl(status.agent)"
-              [alt]="status.agent.name"
-              class="student-avatar-img"
-            />
+        <div class="student-card" [class]="status.colorClass">
+          @if (status.avatarUrl) {
+            <img [src]="status.avatarUrl" [alt]="status.agent.name" class="student-avatar-img" />
           } @else {
             <div class="student-avatar-placeholder">
               <mat-icon class="student-icon">person</mat-icon>

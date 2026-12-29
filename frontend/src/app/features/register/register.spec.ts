@@ -2,8 +2,8 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
-import { AuthService } from '../../core/services/auth.service';
-import { RegistrationResponse } from '../../core/models/login-session.model';
+import { RegistrationResponse } from '@core/api';
+import { AuthService } from '@core/services/auth.service';
 import { Register } from './register.component';
 
 const MOCK_REGISTRATION_RESPONSE: RegistrationResponse = {

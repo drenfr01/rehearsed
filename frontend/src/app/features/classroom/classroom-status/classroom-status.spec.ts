@@ -1,117 +1,85 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { provideRouter } from '@angular/router';
+import { AgentResponse } from '@core/api';
+import { Message } from '@core/models/chat-graph.model';
 import { ClassroomStatus } from './classroom-status';
-import { Scenario } from '../../../core/models/scenario.model';
-import { Agent } from '../../../core/models/agent.model';
-import { environment } from '../../../../environments/environment';
 
 describe('ClassroomStatus', () => {
   let component: ClassroomStatus;
   let fixture: ComponentFixture<ClassroomStatus>;
-  let httpTesting: HttpTestingController;
 
-  const mockScenario: Scenario = {
-    id: 1,
-    name: 'Test',
-    description: 'd',
-    overview: 'o',
-    system_instructions: 'si',
-    initial_prompt: 'ip',
-    teaching_objectives: 'to',
-  };
+  const mockAgents: AgentResponse[] = [
+    {
+      id: 'a1',
+      name: 'Alice',
+      scenario_id: 1,
+      agent_personality_id: 1,
+      voice: 'v',
+      display_text_color: 'Light Blue',
+      avatar_gcs_uri: 'avatars/alice.png',
+      objective: '',
+      instructions: '',
+      constraints: '',
+      context: '',
+      created_at: '2026-01-01T00:00:00Z',
+    },
+    {
+      id: 'a2',
+      name: 'Bob',
+      scenario_id: 1,
+      agent_personality_id: 1,
+      voice: 'v',
+      display_text_color: 'pink',
+      avatar_gcs_uri: 'gs://bucket/bob.png',
+      objective: '',
+      instructions: '',
+      constraints: '',
+      context: '',
+      created_at: '2026-01-01T00:00:00Z',
+    },
+  ];
 
   beforeEach(async () => {
-    localStorage.clear();
-    localStorage.setItem('rehearsed_current_scenario', JSON.stringify(mockScenario));
-
     await TestBed.configureTestingModule({
       imports: [ClassroomStatus],
-      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
 
-    httpTesting = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(ClassroomStatus);
     component = fixture.componentInstance;
   });
 
-  afterEach(() => {
-    httpTesting.verify();
-    localStorage.clear();
-  });
-
-  function flushInit() {
+  it('should render loading, error, and empty states from inputs', () => {
+    fixture.componentRef.setInput('isLoading', true);
     fixture.detectChanges();
-    httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/1/agents`).flush([]);
-  }
+    expect(fixture.nativeElement.textContent).toContain('Loading students...');
 
-  it('should create', () => {
-    flushInit();
-    expect(component).toBeTruthy();
+    fixture.componentRef.setInput('isLoading', false);
+    fixture.componentRef.setInput('error', 'Failed to load students');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Failed to load students');
+
+    fixture.componentRef.setInput('error', '');
+    fixture.componentRef.setInput('agents', []);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('No students in this scenario');
   });
 
-  it('should load agents on init when scenario is set', () => {
-    const mockAgents: Agent[] = [
-      {
-        id: 'a1',
-        name: 'Alice',
-        scenario_id: 1,
-        agent_personality_id: 1,
-        voice: 'v',
-        display_text_color: 'teal',
-        objective: '',
-        instructions: '',
-        constraints: '',
-        context: '',
-      },
+  it('should compute student statuses with message counts, avatar URLs, and color classes', () => {
+    const messages: Message[] = [
+      { role: 'user', content: 'Hello class' },
+      { role: 'assistant', student_name: 'Alice', content: 'Hi!' },
+      { role: 'assistant', student_name: 'Alice', content: 'Another thought' },
     ];
+    fixture.componentRef.setInput('agents', mockAgents);
+    fixture.componentRef.setInput('messages', messages);
     fixture.detectChanges();
-    httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/1/agents`).flush(mockAgents);
-  });
 
-  describe('getAvatarUrl', () => {
-    it('should return empty string when no avatar_gcs_uri', () => {
-      flushInit();
-      const agent = { id: 'a1', name: 'A' } as Agent;
-      expect(component.getAvatarUrl(agent)).toBe('');
-    });
-
-    it('should convert GCS URI to HTTP URL', () => {
-      flushInit();
-      const agent = { avatar_gcs_uri: 'gs://bucket/avatar.png' } as Agent;
-      expect(component.getAvatarUrl(agent)).toContain('storage.cloud.google.com');
-    });
-
-    it('should prepend / for non-GCS avatar paths', () => {
-      flushInit();
-      const agent = { avatar_gcs_uri: 'avatars/alice.png' } as Agent;
-      expect(component.getAvatarUrl(agent)).toBe('/avatars/alice.png');
-    });
-  });
-
-  describe('getColorClass', () => {
-    it('should return default for undefined color', () => {
-      flushInit();
-      expect(component.getColorClass(undefined)).toBe('student-teal');
-    });
-
-    it('should map known colors', () => {
-      flushInit();
-      expect(component.getColorClass('teal')).toBe('student-teal');
-      expect(component.getColorClass('light purple')).toBe('student-light-purple');
-      expect(component.getColorClass('coral')).toBe('student-coral');
-    });
-
-    it('should return default for unknown colors', () => {
-      flushInit();
-      expect(component.getColorClass('pink')).toBe('student-teal');
-    });
-
-    it('should be case-insensitive', () => {
-      flushInit();
-      expect(component.getColorClass('TEAL')).toBe('student-teal');
-      expect(component.getColorClass('Light Blue')).toBe('student-light-blue');
-    });
+    const statuses = component['studentStatuses']();
+    expect(statuses.length).toBe(2);
+    expect(statuses[0].messageCount).toBe(2);
+    expect(statuses[0].avatarUrl).toBe('/avatars/alice.png');
+    expect(statuses[0].colorClass).toBe('student-light-blue');
+    expect(statuses[1].messageCount).toBe(0);
+    expect(statuses[1].avatarUrl).toContain('storage.cloud.google.com/bucket/bob.png');
+    expect(statuses[1].colorClass).toBe('student-teal');
   });
 });

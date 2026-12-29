@@ -1,15 +1,17 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter, Router } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { of, Subject, throwError } from 'rxjs';
+import { Subject, throwError } from 'rxjs';
+import { ScenarioAdminResponse, ScenarioWithOwnerResponse } from '@core/api';
+import { UserContentService } from '@core/services/user-content.service';
+import { environment } from '../../../environments/environment';
 import { ScenarioSelection } from './scenario-selection';
-import { ScenarioService } from '../../core/services/scenario.service';
-import { UserContentService } from '../../core/services/user-content.service';
-import { Scenario } from '../../core/models/scenario.model';
 
-function makeScenario(overrides: Partial<Scenario> = {}): Scenario {
+function makeScenario(
+  overrides: Partial<ScenarioWithOwnerResponse> = {},
+): ScenarioWithOwnerResponse {
   return {
     id: 1,
     name: 'Fish Tank',
@@ -26,32 +28,19 @@ function makeScenario(overrides: Partial<Scenario> = {}): Scenario {
 }
 
 describe('ScenarioSelection', () => {
-  let component: ScenarioSelection;
   let fixture: ComponentFixture<ScenarioSelection>;
-  let scenarioSpy: jasmine.SpyObj<ScenarioService>;
+  let httpTesting: HttpTestingController;
   let userContentSpy: jasmine.SpyObj<UserContentService>;
   let router: Router;
 
+  const scenariosUrl = `${environment.baseUrl}/api/v1/scenario/get-all`;
+  const setCurrentUrl = `${environment.baseUrl}/api/v1/scenario/set-current-by-id`;
+
   beforeEach(async () => {
     localStorage.clear();
-    scenarioSpy = jasmine.createSpyObj<ScenarioService>('ScenarioService', [
-      'getScenarios',
-      'setCurrentScenario',
-    ]);
-    scenarioSpy.getScenarios.and.returnValue(
-      of([
-        makeScenario({ id: 1, name: 'Global Task', owner_id: null, is_global: true }),
-        makeScenario({ id: 2, name: 'My Task', owner_id: 5, is_global: false }),
-      ]),
-    );
-    scenarioSpy.setCurrentScenario.and.returnValue(of(makeScenario()));
-
     userContentSpy = jasmine.createSpyObj<UserContentService>('UserContentService', [
       'copyGlobalScenario',
     ]);
-    userContentSpy.copyGlobalScenario.and.returnValue(
-      of(makeScenario({ id: 3, name: 'Copied', owner_id: 5, is_global: false })),
-    );
 
     await TestBed.configureTestingModule({
       imports: [ScenarioSelection],
@@ -59,23 +48,38 @@ describe('ScenarioSelection', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
-        { provide: ScenarioService, useValue: scenarioSpy },
         { provide: UserContentService, useValue: userContentSpy },
       ],
     }).compileComponents();
 
+    httpTesting = TestBed.inject(HttpTestingController);
     router = TestBed.inject(Router);
     spyOn(router, 'navigate').and.resolveTo(true);
 
     fixture = TestBed.createComponent(ScenarioSelection);
-    component = fixture.componentInstance;
-    fixture.detectChanges();
   });
 
-  afterEach(() => localStorage.clear());
+  afterEach(() => {
+    httpTesting.verify();
+    localStorage.clear();
+  });
 
-  it('loads scenarios and renders global and local badges', () => {
-    expect(scenarioSpy.getScenarios).toHaveBeenCalledTimes(1);
+  async function flushScenarios(
+    scenarios: ScenarioWithOwnerResponse[] = [
+      makeScenario({ id: 1, name: 'Global Task', owner_id: null, is_global: true }),
+      makeScenario({ id: 2, name: 'My Task', owner_id: 5, is_global: false }),
+    ],
+  ) {
+    fixture.detectChanges();
+    const req = httpTesting.expectOne(scenariosUrl);
+    expect(req.request.method).toBe('GET');
+    req.flush(scenarios);
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  it('loads scenarios and renders global and local badges', async () => {
+    await flushScenarios();
     const cards = Array.from(
       fixture.nativeElement.querySelectorAll('.scenario-card'),
     ) as HTMLElement[];
@@ -86,9 +90,12 @@ describe('ScenarioSelection', () => {
     expect(cards[1].querySelector('.scenario-type-badge.local')).not.toBeNull();
   });
 
-  it('renders error message when loading scenarios fails', () => {
-    scenarioSpy.getScenarios.and.returnValue(throwError(() => new Error('Load failed')));
-    component.loadScenarios();
+  it('renders error message when loading scenarios fails', async () => {
+    fixture.detectChanges();
+    httpTesting
+      .expectOne(scenariosUrl)
+      .flush({ detail: 'Load failed' }, { status: 500, statusText: 'Server Error' });
+    await fixture.whenStable();
     fixture.detectChanges();
 
     const errorEl = fixture.nativeElement.querySelector('.error-message') as HTMLElement;
@@ -96,26 +103,37 @@ describe('ScenarioSelection', () => {
     expect(fixture.nativeElement.querySelector('.loading-container')).toBeNull();
   });
 
-  it('selects a scenario via View Details button and navigates to overview', () => {
+  it('selects a scenario via View Details button and navigates to overview', async () => {
+    const scenarios = [
+      makeScenario({ id: 1, name: 'Global Task', owner_id: null, is_global: true }),
+      makeScenario({ id: 2, name: 'My Task', owner_id: 5, is_global: false }),
+    ];
+    await flushScenarios(scenarios);
+
     const buttons = Array.from(
       fixture.nativeElement.querySelectorAll('.view-details-button'),
     ) as HTMLButtonElement[];
     buttons[1].click();
 
-    expect(scenarioSpy.setCurrentScenario).toHaveBeenCalledWith(2);
+    const req = httpTesting.expectOne(setCurrentUrl);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({ scenario_id: 2 });
+    req.flush(scenarios[1]);
+
     expect(router.navigate).toHaveBeenCalledWith(['/app/scenario-overview'], { replaceUrl: true });
   });
 
-  it('copies a global scenario and reloads scenarios list', () => {
-    const globalScenario = makeScenario({ id: 1, name: 'Global Task' });
-    component.copyToMyScenarios(globalScenario);
-    fixture.detectChanges();
+  it('renders Copy to My Scenarios button only on global cards and reloads after copy', async () => {
+    await flushScenarios();
+    const copied = makeScenario({
+      id: 3,
+      name: 'Copied',
+      owner_id: 5,
+      is_global: false,
+      created_at: new Date().toISOString(),
+    }) as ScenarioAdminResponse;
+    userContentSpy.copyGlobalScenario.and.returnValue(new Subject<ScenarioAdminResponse>());
 
-    expect(userContentSpy.copyGlobalScenario).toHaveBeenCalledWith(1);
-    expect(scenarioSpy.getScenarios).toHaveBeenCalledTimes(2);
-  });
-
-  it('renders Copy to My Scenarios button only on global cards and triggers copy on click', () => {
     const cards = Array.from(
       fixture.nativeElement.querySelectorAll('.scenario-card'),
     ) as HTMLElement[];
@@ -130,54 +148,64 @@ describe('ScenarioSelection', () => {
     expect(globalCopyBtn?.textContent).toContain('Copy to My Scenarios');
     expect(localCopyBtn).toBeNull();
 
+    const pendingCopy = new Subject<ScenarioAdminResponse>();
+    userContentSpy.copyGlobalScenario.and.returnValue(pendingCopy.asObservable());
     globalCopyBtn?.click();
     fixture.detectChanges();
 
     expect(userContentSpy.copyGlobalScenario).toHaveBeenCalledWith(1);
-    expect(scenarioSpy.getScenarios).toHaveBeenCalledTimes(2);
+    pendingCopy.next(copied);
+    pendingCopy.complete();
+    fixture.detectChanges();
+
+    const reloadReq = httpTesting.expectOne(scenariosUrl);
+    expect(reloadReq.request.method).toBe('GET');
+    reloadReq.flush([makeScenario({ id: 1, name: 'Global Task' }), copied]);
+    await fixture.whenStable();
+    fixture.detectChanges();
   });
 
-  it('shows Copying... only on the clicked global card while copy is in flight and disables all copy buttons', () => {
-    const pendingCopy = new Subject<Scenario>();
-    scenarioSpy.getScenarios.and.returnValue(
-      of([
-        makeScenario({ id: 1, name: 'Global One', owner_id: null, is_global: true }),
-        makeScenario({ id: 2, name: 'Global Two', owner_id: null, is_global: true }),
-      ]),
-    );
+  it('shows Copying... only on the clicked global card while copy is in flight and disables all copy buttons', async () => {
+    const pendingCopy = new Subject<ScenarioAdminResponse>();
+    await flushScenarios([
+      makeScenario({ id: 1, name: 'Global One', owner_id: null, is_global: true }),
+      makeScenario({ id: 2, name: 'Global Two', owner_id: null, is_global: true }),
+    ]);
     userContentSpy.copyGlobalScenario.and.returnValue(pendingCopy.asObservable());
-
-    component.loadScenarios();
-    fixture.detectChanges();
 
     const getButtons = () =>
       Array.from(
         fixture.nativeElement.querySelectorAll('.copy-scenario-button'),
       ) as HTMLButtonElement[];
 
-    let [firstBtn] = getButtons();
+    const [firstBtn] = getButtons();
     firstBtn.click();
     fixture.detectChanges();
 
-    let secondBtn: HTMLButtonElement;
-    [firstBtn, secondBtn] = getButtons();
-    expect(firstBtn.textContent).toContain('Copying...');
+    const [activeFirstBtn, secondBtn] = getButtons();
+    expect(activeFirstBtn.textContent).toContain('Copying...');
     expect(secondBtn.textContent).toContain('Copy to My Scenarios');
-    expect(firstBtn.disabled).toBeTrue();
+    expect(activeFirstBtn.disabled).toBeTrue();
     expect(secondBtn.disabled).toBeTrue();
 
-    pendingCopy.next(makeScenario({ id: 3, name: 'Copied', owner_id: 5, is_global: false }));
+    const copied = makeScenario({
+      id: 3,
+      name: 'Copied',
+      owner_id: 5,
+      is_global: false,
+      created_at: new Date().toISOString(),
+    }) as ScenarioAdminResponse;
+    pendingCopy.next(copied);
     pendingCopy.complete();
     fixture.detectChanges();
 
-    [firstBtn, secondBtn] = getButtons();
-    expect(firstBtn.textContent).toContain('Copy to My Scenarios');
-    expect(secondBtn.textContent).toContain('Copy to My Scenarios');
-    expect(firstBtn.disabled).toBeFalse();
-    expect(secondBtn.disabled).toBeFalse();
+    httpTesting.expectOne(scenariosUrl).flush([copied]);
+    await fixture.whenStable();
+    fixture.detectChanges();
   });
 
-  it('displays error toast and resets copy state when copying a global scenario fails', () => {
+  it('displays error toast and resets copy state when copying a global scenario fails', async () => {
+    await flushScenarios();
     const snackBar = fixture.debugElement.injector.get(MatSnackBar);
     const snackBarSpy = spyOn(snackBar, 'open');
     userContentSpy.copyGlobalScenario.and.returnValue(

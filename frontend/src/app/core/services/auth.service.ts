@@ -1,9 +1,10 @@
 import { HttpClient } from '@angular/common/http';
 import {
-  LoginResponse,
   RegistrationResponse,
   SessionResponse,
-} from '../models/login-session.model';
+  TokenResponse,
+  UserCreateWritable,
+} from '@core/api';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Observable, catchError, map, switchMap, tap, throwError } from 'rxjs';
 import { Router } from '@angular/router';
@@ -73,22 +74,22 @@ export class AuthService {
    * @param password - The password of the user
    * @returns An observable of the login response
    */
-  login(username: string, password: string): Observable<LoginResponse> {
+  login(username: string, password: string): Observable<TokenResponse> {
     const formData = new URLSearchParams();
     formData.append('username', username);
     formData.append('password', password);
     formData.append('grant_type', 'password');
     return this.httpClient
-      .post<LoginResponse>(`${environment.baseUrl}/api/v1/auth/login`, formData.toString(), {
+      .post<TokenResponse>(`${environment.baseUrl}/api/v1/auth/login`, formData.toString(), {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
       })
       .pipe(
-        tap((response: LoginResponse) => {
+        tap((response: TokenResponse) => {
           this.storeLoginTokens(response.access_token);
         }),
-        switchMap((response: LoginResponse) =>
+        switchMap((response: TokenResponse) =>
           this.createSession().pipe(
             map(() => response),
             catchError((err) => {
@@ -118,9 +119,10 @@ export class AuthService {
    * @returns An observable of the registration response
    */
   register(email: string, password: string): Observable<RegistrationResponse> {
+    const payload: UserCreateWritable = { email, password };
     return this.httpClient.post<RegistrationResponse>(
       `${environment.baseUrl}/api/v1/auth/register`,
-      { email, password },
+      payload,
     );
   }
 }

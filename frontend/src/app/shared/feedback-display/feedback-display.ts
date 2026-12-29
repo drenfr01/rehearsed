@@ -2,7 +2,7 @@ import { Component, computed, inject, input } from '@angular/core';
 import { MatCardModule } from '@angular/material/card';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { marked } from 'marked';
-import { SummaryFeedbackResponse } from '../../core/models/chat-graph.model';
+import { SummaryFeedbackResponse } from '@core/api';
 
 @Component({
   selector: 'app-feedback-display',

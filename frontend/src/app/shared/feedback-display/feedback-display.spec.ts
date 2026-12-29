@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { SummaryFeedbackResponse } from '../../core/models/chat-graph.model';
+import { SummaryFeedbackResponse } from '@core/api';
 import { FeedbackDisplay } from './feedback-display';
 
 describe('FeedbackDisplay', () => {

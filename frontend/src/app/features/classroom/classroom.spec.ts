@@ -1,18 +1,17 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { EMPTY, of, throwError } from 'rxjs';
+import { AgentResponse, ScenarioWithOwnerResponse } from '@core/api';
+import { ChatGraphService } from '@core/services/chat-graph.service';
+import { ChatResponse } from '@core/models/chat-graph.model';
+import { environment } from '../../../environments/environment';
 import { Classroom } from './classroom';
-import { ChatGraphService } from '../../core/services/chat-graph.service';
-import { ScenarioService } from '../../core/services/scenario.service';
-import { ChatResponse } from '../../core/models/chat-graph.model';
-import { Agent } from '../../core/models/agent.model';
-import { Scenario } from '../../core/models/scenario.model';
 
-function makeAgent(overrides: Partial<Agent> = {}): Agent {
+function makeAgent(overrides: Partial<AgentResponse> = {}): AgentResponse {
   return {
     id: 'agent-1',
     name: 'Maya',
@@ -83,12 +82,36 @@ function stubRecordingBrowserApis(getUserMedia: jasmine.Spy): RecordingStub {
 describe('Classroom', () => {
   let component: Classroom;
   let fixture: ComponentFixture<Classroom>;
+  let httpTesting: HttpTestingController;
   let chatGraphSpy: jasmine.SpyObj<ChatGraphService>;
-  let scenarioServiceSpy: jasmine.SpyObj<ScenarioService>;
   let dialogSpy: jasmine.SpyObj<MatDialog>;
   let summaryFeedbackSig: ReturnType<typeof signal<string>>;
-  let currentScenarioSig: ReturnType<typeof signal<Scenario | null>>;
   let cleanups: Array<() => void>;
+
+  const defaultAgents: AgentResponse[] = [
+    makeAgent({ name: 'Maya', display_text_color: 'Light Purple', avatar_gcs_uri: 'Maya.jpg' }),
+    makeAgent({
+      id: 'agent-2',
+      name: 'Leo',
+      display_text_color: 'Coral',
+      avatar_gcs_uri: 'gs://my-bucket/avatars/leo.png',
+    }),
+  ];
+
+  const defaultScenario: ScenarioWithOwnerResponse = {
+    id: 1,
+    name: 'Fish Tank',
+    description: 'desc',
+    overview: 'overview',
+    system_instructions: 'inst',
+    initial_prompt: 'prompt',
+    teaching_objectives: 'obj',
+    created_at: new Date().toISOString(),
+    owner_id: null,
+    is_global: true,
+  };
+
+  const agentsUrl = `${environment.baseUrl}/api/v1/scenario/1/agents`;
 
   function setTextareaValue(value: string) {
     const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
@@ -97,22 +120,19 @@ describe('Classroom', () => {
     fixture.detectChanges();
   }
 
+  async function flushAgents(agents: AgentResponse[] = defaultAgents) {
+    const req = httpTesting.expectOne(agentsUrl);
+    expect(req.request.method).toBe('GET');
+    req.flush(agents);
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
   beforeEach(async () => {
     localStorage.clear();
+    localStorage.setItem('rehearsed_current_scenario', JSON.stringify(defaultScenario));
     cleanups = [];
     summaryFeedbackSig = signal<string>('');
-    currentScenarioSig = signal<Scenario | null>({
-      id: 1,
-      name: 'Fish Tank',
-      description: 'desc',
-      overview: 'overview',
-      system_instructions: 'inst',
-      initial_prompt: 'prompt',
-      teaching_objectives: 'obj',
-      created_at: new Date().toISOString(),
-      owner_id: null,
-      is_global: true,
-    });
 
     chatGraphSpy = jasmine.createSpyObj<ChatGraphService>(
       'ChatGraphService',
@@ -129,25 +149,6 @@ describe('Classroom', () => {
     chatGraphSpy.sendGraphRequest.and.returnValue(EMPTY);
     chatGraphSpy.getTtsStatus.and.returnValue('pending');
 
-    scenarioServiceSpy = jasmine.createSpyObj<ScenarioService>(
-      'ScenarioService',
-      ['getAgentsByScenario'],
-      {
-        loadedCurrentScenario: currentScenarioSig,
-      },
-    );
-    scenarioServiceSpy.getAgentsByScenario.and.returnValue(
-      of([
-        makeAgent({ name: 'Maya', display_text_color: 'Light Purple', avatar_gcs_uri: 'Maya.jpg' }),
-        makeAgent({
-          id: 'agent-2',
-          name: 'Leo',
-          display_text_color: 'Coral',
-          avatar_gcs_uri: 'gs://my-bucket/avatars/leo.png',
-        }),
-      ]),
-    );
-
     dialogSpy = jasmine.createSpyObj<MatDialog>('MatDialog', ['open']);
 
     await TestBed.configureTestingModule({
@@ -157,11 +158,11 @@ describe('Classroom', () => {
         provideHttpClientTesting(),
         provideRouter([]),
         { provide: ChatGraphService, useValue: chatGraphSpy },
-        { provide: ScenarioService, useValue: scenarioServiceSpy },
         { provide: MatDialog, useValue: dialogSpy },
       ],
     }).compileComponents();
 
+    httpTesting = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(Classroom);
     component = fixture.componentInstance;
     fixture.detectChanges();
@@ -169,47 +170,46 @@ describe('Classroom', () => {
 
   afterEach(() => {
     cleanups.forEach((fn) => fn());
+    httpTesting.verify();
     localStorage.clear();
   });
 
-  it('loads agent colors and avatars on init', () => {
-    expect(scenarioServiceSpy.getAgentsByScenario).toHaveBeenCalledWith(1);
+  it('fetches scenario agents only once for Classroom and ClassroomStatus', async () => {
+    await flushAgents();
     expect(component.getAgentColorClass('Maya')).toBe('agent-light-purple');
     expect(component.getAgentColorClass('Leo')).toBe('agent-coral');
     expect(component.getAgentColorClass('Unknown')).toBe('agent-teal');
     expect(component.getAgentColorClass(undefined)).toBe('agent-teal');
+    expect(fixture.nativeElement.textContent).toContain('Maya');
+    expect(fixture.nativeElement.textContent).toContain('Leo');
   });
 
-  it('maps remaining agent palette colors and falls back to agent-teal', () => {
-    scenarioServiceSpy.getAgentsByScenario.and.returnValue(
-      of([
-        makeAgent({ id: 'a1', name: 'A', display_text_color: 'teal' }),
-        makeAgent({ id: 'a2', name: 'B', display_text_color: 'dark purple' }),
-        makeAgent({ id: 'a3', name: 'C', display_text_color: 'mustard' }),
-        makeAgent({ id: 'a4', name: 'D', display_text_color: 'light blue' }),
-        makeAgent({ id: 'a5', name: 'E', display_text_color: 'rainbow' }),
-      ]),
-    );
+  it('maps remaining agent palette colors and falls back to agent-teal', async () => {
+    await flushAgents([
+      makeAgent({ id: 'a1', name: 'A', display_text_color: 'teal' }),
+      makeAgent({ id: 'a2', name: 'B', display_text_color: 'dark purple' }),
+      makeAgent({ id: 'a3', name: 'C', display_text_color: 'mustard' }),
+      makeAgent({ id: 'a4', name: 'D', display_text_color: 'light blue' }),
+      makeAgent({ id: 'a5', name: 'E', display_text_color: 'rainbow' }),
+    ]);
 
-    const paletteFixture = TestBed.createComponent(Classroom);
-    const paletteComponent = paletteFixture.componentInstance;
-    paletteFixture.detectChanges();
-
-    expect(paletteComponent.getAgentColorClass('A')).toBe('agent-teal');
-    expect(paletteComponent.getAgentColorClass('B')).toBe('agent-dark-purple');
-    expect(paletteComponent.getAgentColorClass('C')).toBe('agent-mustard');
-    expect(paletteComponent.getAgentColorClass('D')).toBe('agent-light-blue');
-    expect(paletteComponent.getAgentColorClass('E')).toBe('agent-teal');
+    expect(component.getAgentColorClass('A')).toBe('agent-teal');
+    expect(component.getAgentColorClass('B')).toBe('agent-dark-purple');
+    expect(component.getAgentColorClass('C')).toBe('agent-mustard');
+    expect(component.getAgentColorClass('D')).toBe('agent-light-blue');
+    expect(component.getAgentColorClass('E')).toBe('agent-teal');
   });
 
-  it('resolves student avatar URLs for public paths and GCS URIs', () => {
+  it('resolves student avatar URLs for public paths and GCS URIs', async () => {
+    await flushAgents();
     expect(component.getStudentAvatarUrl('Maya')).toBe('/Maya.jpg');
     expect(component.getStudentAvatarUrl('Leo')).toContain('leo.png');
     expect(component.getStudentAvatarUrl('Unknown')).toBe('');
     expect(component.getStudentAvatarUrl(undefined)).toBe('');
   });
 
-  it('maps audio state helpers accurately across ready, pending, failed, and none', () => {
+  it('maps audio state helpers accurately across ready, pending, failed, and none', async () => {
+    await flushAgents();
     expect(component.getAudioState({})).toBe('none');
     expect(component.hasAudioForMessage({})).toBeFalse();
 
@@ -232,7 +232,8 @@ describe('Classroom', () => {
     );
   });
 
-  it('submits teacher text turn and clears input on completion', () => {
+  it('submits teacher text turn and clears input on completion', async () => {
+    await flushAgents();
     chatGraphSpy.sendGraphRequest.and.returnValue(of({} as ChatResponse));
     setTextareaValue('How many fish?');
 
@@ -254,7 +255,8 @@ describe('Classroom', () => {
     expect(submitButton.disabled).toBeTrue();
   });
 
-  it('surfaces error message in DOM when onSubmit fails', () => {
+  it('surfaces error message in DOM when onSubmit fails', async () => {
+    await flushAgents();
     chatGraphSpy.sendGraphRequest.and.returnValue(throwError(() => new Error('Network down')));
     setTextareaValue('Hello');
 
@@ -266,7 +268,8 @@ describe('Classroom', () => {
     expect(errorEl?.textContent?.trim()).toBe('Network down');
   });
 
-  it('ends scenario and opens feedback dialog when summary feedback arrives', () => {
+  it('ends scenario and opens feedback dialog when summary feedback arrives', async () => {
+    await flushAgents();
     jasmine.clock().install();
     try {
       summaryFeedbackSig.set('Strong questioning throughout!');
@@ -286,6 +289,7 @@ describe('Classroom', () => {
   });
 
   it('handles audio URL creation and on-demand TTS polling in togglePlayPauseForMessage', async () => {
+    await flushAgents();
     chatGraphSpy.ensureTtsAudio.and.returnValue(of(btoa('mp3-bytes')));
     const playSpy = spyOn(HTMLMediaElement.prototype, 'play').and.resolveTo();
     spyOn(HTMLMediaElement.prototype, 'pause');
@@ -301,6 +305,7 @@ describe('Classroom', () => {
   });
 
   it('records audio, plays and clears it, and sends base64 audio message', async () => {
+    await flushAgents();
     const playSpy = spyOn(HTMLMediaElement.prototype, 'play').and.resolveTo();
     const pauseSpy = spyOn(HTMLMediaElement.prototype, 'pause');
     const revokeSpy = spyOn(URL, 'revokeObjectURL');
@@ -312,7 +317,6 @@ describe('Classroom', () => {
     cleanups.push(stub.restore);
     chatGraphSpy.sendGraphRequest.and.returnValue(of({} as ChatResponse));
 
-    // No-op when no recorded audio exists yet
     component.togglePlayRecordedAudio();
     expect(playSpy).not.toHaveBeenCalled();
 
@@ -350,6 +354,7 @@ describe('Classroom', () => {
   });
 
   it('stops tracks without creating a blob URL when destroyed mid-recording', async () => {
+    await flushAgents();
     const createUrlSpy = spyOn(URL, 'createObjectURL').and.returnValue('blob:http://localhost/rec');
     const getUserMedia = jasmine.createSpy('getUserMedia');
     const stub = stubRecordingBrowserApis(getUserMedia);
@@ -368,6 +373,7 @@ describe('Classroom', () => {
   });
 
   it('handles microphone permission errors cleanly during toggleRecording', async () => {
+    await flushAgents();
     const stub = stubRecordingBrowserApis(
       jasmine.createSpy('getUserMedia').and.rejectWith(new Error('denied')),
     );
@@ -380,7 +386,8 @@ describe('Classroom', () => {
     expect(errorEl?.textContent).toContain('Could not access microphone');
   });
 
-  it('surfaces error message in DOM on onEndScenario failure', () => {
+  it('surfaces error message in DOM on onEndScenario failure', async () => {
+    await flushAgents();
     chatGraphSpy.sendGraphRequest.and.returnValue(throwError(() => new Error('end failed')));
 
     component.onEndScenario();

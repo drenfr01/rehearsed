@@ -6,10 +6,10 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
-import { User } from '../../../core/models/user.model';
+import { UserResponse } from '@core/api';
 
 export interface EditUserDialogData {
-  user: User;
+  user: UserResponse;
 }
 
 export interface EditUserDialogResult {
@@ -36,7 +36,7 @@ export class EditUserDialog {
 
   private readonly model = signal<EditUserDialogResult>({
     email: this.data.user.email,
-    is_admin: this.data.user.is_admin,
+    is_admin: this.data.user.is_admin ?? false,
   });
 
   protected readonly editForm = form(this.model, (s) => {

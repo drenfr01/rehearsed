@@ -1,9 +1,12 @@
-import { Component, DestroyRef, inject, signal, OnInit } from '@angular/core';
+import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { ChatGraphService } from '../../core/services/chat-graph.service';
-import { ScenarioService } from '../../core/services/scenario.service';
-import { ChatRequest } from '../../core/models/chat-graph.model';
-import { Agent } from '../../core/models/agent.model';
+import { AgentResponse } from '@core/api';
+import { ChatGraphService } from '@core/services/chat-graph.service';
+import { ScenarioService } from '@core/services/scenario.service';
+import { ChatRequest } from '@core/models/chat-graph.model';
+import { getAgentColorClass } from '@core/utils/agent-display-colors.util';
+import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
+import { safeResourceValue } from '@core/utils/resource.util';
 import { firstValueFrom } from 'rxjs';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -20,7 +23,6 @@ import {
   SessionFeedbackDialog,
   SessionFeedbackDialogData,
 } from '../../shared/dialogs/session-feedback-dialog/session-feedback-dialog';
-import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
 
 @Component({
   selector: 'app-classroom',
@@ -39,7 +41,7 @@ import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
   templateUrl: './classroom.html',
   styleUrl: './classroom.css',
 })
-export class Classroom implements OnInit {
+export class Classroom {
   protected isLoading = signal(false);
   protected error = signal<string>('');
   private chatGraphService = inject(ChatGraphService);
@@ -48,11 +50,31 @@ export class Classroom implements OnInit {
   private router = inject(Router);
   private dialog = inject(MatDialog);
 
+  private readonly agentsResource = this.scenarioService.createAgentsByScenarioResource(
+    () => this.scenarioService.loadedCurrentScenario()?.id ?? null,
+  );
+  protected readonly agents = computed(() => safeResourceValue(this.agentsResource, []));
+  protected readonly isAgentsLoading = this.agentsResource.isLoading;
+  protected readonly agentsError = computed(() => {
+    if (!this.scenarioService.loadedCurrentScenario()) return 'No scenario selected';
+    return this.agentsResource.error() ? 'Failed to load students' : '';
+  });
+
   // Map of agent name to their display_text_color
-  private agentColorMap = signal<Map<string, string>>(new Map());
+  private readonly agentColorMap = computed(() => {
+    const colorMap = new Map<string, string>();
+    for (const agent of this.agents()) {
+      if (agent.display_text_color) {
+        colorMap.set(agent.name, agent.display_text_color);
+      }
+    }
+    return colorMap;
+  });
 
   // Map of agent name to Agent object for avatar access
-  private agentMap = signal<Map<string, Agent>>(new Map());
+  private readonly agentMap = computed(
+    () => new Map<string, AgentResponse>(this.agents().map((agent) => [agent.name, agent])),
+  );
 
   protected userInput = signal<string>('');
   protected isApproved = signal<boolean>(false);
@@ -89,67 +111,16 @@ export class Classroom implements OnInit {
     });
   }
 
-  ngOnInit() {
-    this.loadAgentColors();
-  }
-
-  private loadAgentColors() {
-    const currentScenario = this.scenarioService.loadedCurrentScenario();
-    if (!currentScenario) return;
-
-    const subscription = this.scenarioService.getAgentsByScenario(currentScenario.id).subscribe({
-      next: (agents) => {
-        const colorMap = new Map<string, string>();
-        const agentNameMap = new Map<string, Agent>();
-        agents.forEach((agent) => {
-          if (agent.display_text_color) {
-            colorMap.set(agent.name, agent.display_text_color);
-          }
-          agentNameMap.set(agent.name, agent);
-        });
-        this.agentColorMap.set(colorMap);
-        this.agentMap.set(agentNameMap);
-      },
-      error: (err) => {
-        console.error('Failed to load agent colors:', err);
-      },
-    });
-
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
-  }
-
   // Get avatar URL for a student by name
   getStudentAvatarUrl(studentName: string | undefined): string {
     if (!studentName) return '';
-    const agent = this.agentMap().get(studentName);
-    if (agent && agent.avatar_gcs_uri) {
-      // If it's a GCS URI (starts with gs://), convert it to HTTP URL
-      if (agent.avatar_gcs_uri.startsWith('gs://')) {
-        return gcsUriToHttpUrl(agent.avatar_gcs_uri);
-      }
-      // Otherwise, treat it as a public filename and prepend /
-      return `/${agent.avatar_gcs_uri}`;
-    }
-    return '';
+    return resolveAvatarUrl(this.agentMap().get(studentName)?.avatar_gcs_uri);
   }
 
   // Get color class for an agent by name
   getAgentColorClass(studentName: string | undefined): string {
-    if (!studentName) return 'agent-teal';
-
-    const color = this.agentColorMap().get(studentName);
-    if (!color) return 'agent-teal';
-
-    const colorMap: Record<string, string> = {
-      teal: 'agent-teal',
-      'light purple': 'agent-light-purple',
-      'dark purple': 'agent-dark-purple',
-      mustard: 'agent-mustard',
-      'light blue': 'agent-light-blue',
-      coral: 'agent-coral',
-    };
-
-    return colorMap[color.toLowerCase()] || 'agent-teal';
+    const color = studentName ? this.agentColorMap().get(studentName) : undefined;
+    return getAgentColorClass(color, 'agent');
   }
 
   private async getOrCreateAudioUrl(

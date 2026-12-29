@@ -1,6 +1,6 @@
 import {
   Component,
-  DestroyRef,
+  computed,
   inject,
   signal,
   OnInit,
@@ -11,12 +11,11 @@ import {
 } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
-import { GeminiLiveService } from '../../core/services/gemini-live.service';
-import { ScenarioService } from '../../core/services/scenario.service';
-import { SummaryFeedbackResponse } from '../../core/models/chat-graph.model';
-import { Agent } from '../../core/models/agent.model';
-import { Scenario } from '../../core/models/scenario.model';
-import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
+import { AgentResponse, ScenarioWithOwnerResponse, SummaryFeedbackResponse } from '@core/api';
+import { GeminiLiveService } from '@core/services/gemini-live.service';
+import { ScenarioService } from '@core/services/scenario.service';
+import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
+import { safeResourceValue } from '@core/utils/resource.util';
 import {
   SessionFeedbackDialog,
   SessionFeedbackDialogData,
@@ -51,7 +50,6 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private dialog = inject(MatDialog);
-  private destroyRef = inject(DestroyRef);
   private geminiLive = inject(GeminiLiveService);
   private scenarioService = inject(ScenarioService);
 
@@ -60,14 +58,24 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   protected isRecording = this.geminiLive.isRecording;
   protected error = this.geminiLive.error;
 
-  protected agent = signal<Agent | null>(null);
-  protected scenario = signal<Scenario | null>(null);
+  private readonly scenarioId = signal<number | null>(null);
+  private readonly agentId = signal<string | null>(null);
+  private readonly agentsResource = this.scenarioService.createAgentsByScenarioResource(
+    this.scenarioId,
+  );
+  protected readonly agent = computed<AgentResponse | null>(() => {
+    const targetId = this.agentId();
+    if (!targetId) return null;
+    return safeResourceValue(this.agentsResource, []).find((a) => a.id === targetId) ?? null;
+  });
+  protected readonly agentAvatarUrl = computed(() =>
+    resolveAvatarUrl(this.agent()?.avatar_gcs_uri),
+  );
+  protected scenario = signal<ScenarioWithOwnerResponse | null>(null);
   protected textInput = signal('');
   protected isConnecting = signal(false);
   protected isGeneratingFeedback = signal(false);
 
-  private scenarioId: number | null = null;
-  private agentId: string | null = null;
   private scrollTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
@@ -79,16 +87,17 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
 
   ngOnInit() {
     const params = this.route.snapshot.queryParams;
-    this.scenarioId = params['scenarioId'] ? Number(params['scenarioId']) : null;
-    this.agentId = params['agentId'] || null;
+    const scenarioId = params['scenarioId'] ? Number(params['scenarioId']) : null;
+    const agentId = params['agentId'] || null;
 
-    if (!this.scenarioId || !this.agentId) {
+    if (!scenarioId || !agentId) {
       this.router.navigate(['/app/one-on-one-setup']);
       return;
     }
 
+    this.scenarioId.set(scenarioId);
+    this.agentId.set(agentId);
     this.scenario.set(this.scenarioService.loadedCurrentScenario());
-    this.loadAgent();
     this.connectToGemini();
   }
 
@@ -100,34 +109,18 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     this.geminiLive.disconnect();
   }
 
-  private loadAgent() {
-    if (!this.scenarioId || !this.agentId) return;
-    const sub = this.scenarioService.getAgentsByScenario(this.scenarioId).subscribe({
-      next: (agents) => {
-        const found = agents.find((a) => a.id === this.agentId);
-        if (found) this.agent.set(found);
-      },
-    });
-    this.destroyRef.onDestroy(() => sub.unsubscribe());
-  }
-
   private async connectToGemini() {
-    if (!this.scenarioId || !this.agentId) return;
+    const scenarioId = this.scenarioId();
+    const agentId = this.agentId();
+    if (!scenarioId || !agentId) return;
     this.isConnecting.set(true);
     try {
-      await this.geminiLive.connect(this.scenarioId, this.agentId);
+      await this.geminiLive.connect(scenarioId, agentId);
     } catch {
       // errors are surfaced via geminiLive.error signal
     } finally {
       this.isConnecting.set(false);
     }
-  }
-
-  getAgentAvatarUrl(): string {
-    const a = this.agent();
-    if (!a?.avatar_gcs_uri) return '';
-    if (a.avatar_gcs_uri.startsWith('gs://')) return gcsUriToHttpUrl(a.avatar_gcs_uri);
-    return `/${a.avatar_gcs_uri}`;
   }
 
   toggleMic() {
@@ -155,14 +148,15 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   async endConversation() {
     this.geminiLive.disconnect();
 
-    if (!this.scenarioId || this.transcript().length === 0) {
+    const scenarioId = this.scenarioId();
+    if (!scenarioId || this.transcript().length === 0) {
       this.router.navigate(['/app/one-on-one-setup']);
       return;
     }
 
     this.isGeneratingFeedback.set(true);
     try {
-      const feedback = await this.geminiLive.generateSummaryFeedback(this.scenarioId);
+      const feedback = await this.geminiLive.generateSummaryFeedback(scenarioId);
       this.isGeneratingFeedback.set(false);
       this.openFeedbackDialog(feedback);
     } catch {

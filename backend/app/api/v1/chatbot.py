@@ -35,6 +35,7 @@ from app.schemas.chat import (
     StreamResponse,
 )
 from app.services.database.base import DatabaseService
+from app.services.database.scenario import ScenarioRepository
 from app.services.feedback_cache import feedback_cache
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
 from app.services.speech_to_text import SpeechToTextService
@@ -45,12 +46,18 @@ agent = LangGraphAgent()
 speech_to_text_service = SpeechToTextService()
 
 
-def _require_current_scenario(db: DatabaseService, user_id: int) -> Scenario:
-    """Return the active scenario after verifying it is set and accessible to *user_id*."""
-    current_scenario = db.current_scenario
-    if current_scenario is None:
+async def _require_session_scenario(
+    db: DatabaseService,
+    session: Session,
+    explicit_scenario_id: int | None = None,
+) -> Scenario:
+    """Load and authorize the active scenario for a session in a short-lived DB session."""
+    scenario_id = explicit_scenario_id if explicit_scenario_id is not None else session.scenario_id
+    if scenario_id is None:
         raise HTTPException(status_code=400, detail="No scenario is currently set. Please set a scenario first.")
-    return assert_scenario_access(current_scenario, user_id)
+    async with db.session() as db_session:
+        scenario = await ScenarioRepository(db_session).get_scenario(scenario_id)
+    return assert_scenario_access(scenario, session.user_id)
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -116,7 +123,7 @@ async def chat(
                 )
                 raise HTTPException(status_code=400, detail="Invalid audio data encoding")
 
-        current_scenario = _require_current_scenario(db, session.user_id)
+        current_scenario = await _require_session_scenario(db, session, chat_request.scenario_id)
 
         if chat_request.is_resumption:
             result: ChatResponse = await agent.get_resumption_response(
@@ -221,17 +228,10 @@ async def chat_stream(
             message_count=len(chat_request.messages),
         )
 
-        current_scenario = _require_current_scenario(db, session.user_id)
+        current_scenario = await _require_session_scenario(db, session, chat_request.scenario_id)
 
         async def event_generator():
-            """Generate streaming events.
-
-            Yields:
-                str: Server-sent events in JSON format.
-
-            Raises:
-                Exception: If there's an error during streaming.
-            """
+            """Generate streaming events."""
             try:
                 full_response = ""
                 with llm_stream_duration_seconds.labels(model=agent.llm.model_name).time():
@@ -297,7 +297,7 @@ async def get_session_messages(
         HTTPException: If there's an error retrieving the messages.
     """
     try:
-        current_scenario = _require_current_scenario(db, session.user_id)
+        current_scenario = await _require_session_scenario(db, session)
         scenario_id = current_scenario.id
         messages = await agent.get_chat_history(
             session.id, scenario_id=scenario_id, tts_service=text_to_speech_service

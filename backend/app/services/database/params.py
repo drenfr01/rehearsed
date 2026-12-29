@@ -1,6 +1,7 @@
 """Parameter bundle dataclasses for database repository operations."""
 
 from dataclasses import dataclass
+from typing import Any
 
 from app.models.feedback import FeedbackType
 
@@ -16,6 +17,10 @@ class ScenarioCreateData:
     initial_prompt: str
     teaching_objectives: str
     owner_id: int | None = None
+    whiteboard_enabled: bool = False
+    in_the_moment_feedback_enabled: bool = True
+    initial_whiteboard_state: dict[str, Any] | None = None
+    representation_rules: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +33,10 @@ class ScenarioUpdateData:
     system_instructions: str | None = None
     initial_prompt: str | None = None
     teaching_objectives: str | None = None
+    whiteboard_enabled: bool | None = None
+    in_the_moment_feedback_enabled: bool | None = None
+    initial_whiteboard_state: dict[str, Any] | None = None
+    representation_rules: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

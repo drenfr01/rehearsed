@@ -22,7 +22,7 @@ repos:
       # --- Backend fast static gates (pre-commit) ---
       - id: backend-static-checks
         name: Backend static checks (ruff, compileall, ty, complexipy, import-linter)
-        entry: bash -c 'cd backend && uv run ruff check app tests migrations/env.py && uv run ruff format --check app tests migrations/env.py && uv run python -m compileall -q app && uv run ty check --force-exclude app && uv run complexipy app && uv run lint-imports'
+        entry: bash -c 'cd backend && uv run ruff check app tests migrations/env.py && uv run ruff check --select S101 --ignore-noqa app && uv run ruff format --check app tests migrations/env.py && uv run python -m compileall -q app && uv run ty check --force-exclude app && uv run complexipy app && uv run lint-imports'
         language: system
         files: ^backend/
         pass_filenames: false

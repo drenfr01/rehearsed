@@ -24,6 +24,7 @@ from sqlalchemy.pool import NullPool
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.main import app
+from app.models import database as _models_registry  # noqa: F401
 from app.models.agent import Agent, AgentPersonality
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
@@ -122,6 +123,9 @@ def async_test_engine(test_engine: Engine, test_database_url: str) -> Generator[
         @event.listens_for(engine.sync_engine, "connect")
         def _set_sqlite_isolation(dbapi_connection, _connection_record):
             dbapi_connection.isolation_level = None
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
 
         @event.listens_for(engine.sync_engine, "begin")
         def _emit_sqlite_begin(conn):
@@ -135,13 +139,11 @@ def async_test_engine(test_engine: Engine, test_database_url: str) -> Generator[
 
 @pytest.fixture(autouse=True)
 def reset_transitional_state() -> Generator[None]:
-    """Clear transitional current_scenario, in-memory caches, and test-connection bindings around every test."""
+    """Clear in-memory caches and test-connection bindings around every test."""
     from app.services.feedback_cache import feedback_cache
     from app.services.tts_audio_cache import tts_audio_cache
 
-    database_service.current_scenario = None
     yield
-    database_service.current_scenario = None
     database_service.bind_test_connection(None)
     feedback_cache._entries.clear()
     tts_audio_cache._entries.clear()

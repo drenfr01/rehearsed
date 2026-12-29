@@ -1,10 +1,26 @@
 """Integration tests for chatbot API endpoints."""
 
 import base64
+import uuid
 from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.scenario import Scenario
+from app.models.session import Session as ChatSession
+from app.models.user import User
+from app.schemas.chat import ChatResponse, Message
+from app.services.database import database_service
+from app.utils.auth import create_access_token
+
+
+async def _bind_session_scenario(db_session: AsyncSession, chat_session: ChatSession, scenario: Scenario) -> None:
+    """Persist ``scenario`` on ``chat_session`` for per-session chatbot tests."""
+    chat_session.scenario_id = scenario.id
+    db_session.add(chat_session)
+    await db_session.commit()
 
 
 @pytest.mark.integration
@@ -16,15 +32,14 @@ class TestChat:
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
         test_scenario,
         mock_langgraph_agent,
         mock_text_to_speech_service,
     ):
         """Test successful chat request."""
-        # Set the current scenario
-        from app.services.database import database_service
-
-        database_service.current_scenario = test_scenario
+        await _bind_session_scenario(db_session, test_chat_session, test_scenario)
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -44,16 +59,15 @@ class TestChat:
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
         test_scenario,
         mock_langgraph_agent,
         mock_speech_to_text_service,
         mock_text_to_speech_service,
     ):
         """Test chat request with audio transcription."""
-        # Set the current scenario
-        from app.services.database import database_service
-
-        database_service.current_scenario = test_scenario
+        await _bind_session_scenario(db_session, test_chat_session, test_scenario)
 
         # Create fake audio bytes and encode to base64
         fake_audio = b"fake audio content"
@@ -80,15 +94,14 @@ class TestChat:
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
         test_scenario,
         mock_langgraph_agent,
         mock_text_to_speech_service,
     ):
         """Test chat resumption request."""
-        # Set the current scenario
-        from app.services.database import database_service
-
-        database_service.current_scenario = test_scenario
+        await _bind_session_scenario(db_session, test_chat_session, test_scenario)
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -109,15 +122,14 @@ class TestChat:
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
         test_scenario,
         mock_langgraph_agent,
         mock_text_to_speech_service,
     ):
         """Test chat request with invalid audio encoding."""
-        # Set the current scenario
-        from app.services.database import database_service
-
-        database_service.current_scenario = test_scenario
+        await _bind_session_scenario(db_session, test_chat_session, test_scenario)
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -135,16 +147,15 @@ class TestChat:
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
         test_scenario,
         mock_langgraph_agent,
         mock_speech_to_text_service,
         mock_text_to_speech_service,
     ):
         """Test chat request with audio that returns empty transcription."""
-        # Set the current scenario
-        from app.services.database import database_service
-
-        database_service.current_scenario = test_scenario
+        await _bind_session_scenario(db_session, test_chat_session, test_scenario)
 
         # Create fake audio bytes and encode to base64
         fake_audio = b"fake audio content"
@@ -173,19 +184,105 @@ class TestChat:
         mock_text_to_speech_service,
     ):
         """Test chat request without authentication."""
-        # Set the current scenario
-        from app.services.database import database_service
-
-        database_service.current_scenario = test_scenario
-
         response = await async_client.post(
             "/api/v1/chatbot/chat",
             json={
                 "messages": [{"role": "user", "content": "Test"}],
                 "is_resumption": False,
+                "scenario_id": test_scenario.id,
             },
         )
         assert response.status_code == 401
+
+    async def test_two_users_isolated_session_scenarios(
+        self,
+        async_client: AsyncClient,
+        db_session: AsyncSession,
+        mock_langgraph_agent,
+        mock_text_to_speech_service,
+    ):
+        """Interleaved set-current-by-id and chat stay isolated per session with no global RAM state."""
+        assert not hasattr(database_service, "current_scenario")
+
+        user_a = User(
+            email=f"user-a-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password=User.hash_password("ValidPassword123!"),
+            is_approved=True,
+        )
+        user_b = User(
+            email=f"user-b-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password=User.hash_password("ValidPassword123!"),
+            is_approved=True,
+        )
+        db_session.add_all([user_a, user_b])
+        await db_session.commit()
+        await db_session.refresh(user_a)
+        await db_session.refresh(user_b)
+
+        scenario_a = Scenario(
+            name="Scenario A",
+            description="A",
+            overview="A",
+            system_instructions="A",
+            initial_prompt="Hi A",
+            teaching_objectives="Obj A",
+            owner_id=user_a.id,
+        )
+        scenario_b = Scenario(
+            name="Scenario B",
+            description="B",
+            overview="B",
+            system_instructions="B",
+            initial_prompt="Hi B",
+            teaching_objectives="Obj B",
+            owner_id=user_b.id,
+        )
+        session_a = ChatSession(id=str(uuid.uuid4()), user_id=user_a.id, name="Session A")
+        session_b = ChatSession(id=str(uuid.uuid4()), user_id=user_b.id, name="Session B")
+        db_session.add_all([scenario_a, scenario_b, session_a, session_b])
+        await db_session.commit()
+        await db_session.refresh(scenario_a)
+        await db_session.refresh(scenario_b)
+
+        headers_a = {"Authorization": f"Bearer {create_access_token(session_a.id, token_type='session').access_token}"}
+        headers_b = {"Authorization": f"Bearer {create_access_token(session_b.id, token_type='session').access_token}"}
+
+        assert (
+            await async_client.post(
+                "/api/v1/scenario/set-current-by-id",
+                headers=headers_a,
+                json={"scenario_id": scenario_a.id},
+            )
+        ).status_code == 200
+        assert (
+            await async_client.post(
+                "/api/v1/scenario/set-current-by-id",
+                headers=headers_b,
+                json={"scenario_id": scenario_b.id},
+            )
+        ).status_code == 200
+
+        seen_scenarios: list[int] = []
+
+        async def _capture_response(*args, **kwargs):
+            seen_scenarios.append(kwargs["scenario_id"])
+            return ChatResponse(messages=[Message(role="assistant", content="Ok")])
+
+        mock_langgraph_agent.get_response = AsyncMock(side_effect=_capture_response)
+
+        resp_a = await async_client.post(
+            "/api/v1/chatbot/chat",
+            headers=headers_a,
+            json={"messages": [{"role": "user", "content": "Hello from A"}]},
+        )
+        resp_b = await async_client.post(
+            "/api/v1/chatbot/chat",
+            headers=headers_b,
+            json={"messages": [{"role": "user", "content": "Hello from B"}]},
+        )
+        assert resp_a.status_code == 200
+        assert resp_b.status_code == 200
+        assert seen_scenarios == [scenario_a.id, scenario_b.id]
 
 
 @pytest.mark.integration
@@ -197,15 +294,14 @@ class TestChatStream:
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
         test_scenario,
         mock_langgraph_agent,
         mock_text_to_speech_service,
     ):
         """Test successful streaming chat request."""
-        # Set the current scenario
-        from app.services.database import database_service
-
-        database_service.current_scenario = test_scenario
+        await _bind_session_scenario(db_session, test_chat_session, test_scenario)
 
         response = await async_client.post(
             "/api/v1/chatbot/chat/stream",
@@ -233,15 +329,11 @@ class TestChatStream:
         mock_text_to_speech_service,
     ):
         """Test streaming chat request without authentication."""
-        # Set the current scenario
-        from app.services.database import database_service
-
-        database_service.current_scenario = test_scenario
-
         response = await async_client.post(
             "/api/v1/chatbot/chat/stream",
             json={
                 "messages": [{"role": "user", "content": "Hello"}],
+                "scenario_id": test_scenario.id,
             },
         )
         assert response.status_code == 401
@@ -256,15 +348,13 @@ class TestGetMessages:
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
-        test_chat_session,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
         test_scenario,
         mock_langgraph_agent,
     ):
         """Test successful get messages request."""
-        # Set the current scenario
-        from app.services.database import database_service
-
-        database_service.current_scenario = test_scenario
+        await _bind_session_scenario(db_session, test_chat_session, test_scenario)
 
         response = await async_client.get(
             "/api/v1/chatbot/messages",
@@ -389,6 +479,8 @@ class TestChatbotErrorPaths:
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
         test_scenario,
         test_agent,
         test_agent_personality,
@@ -399,10 +491,9 @@ class TestChatbotErrorPaths:
         from app.models.agent import AgentVoice
         from app.schemas.chat import ChatResponse, Message
         from app.schemas.graph import StudentResponse
-        from app.services.database import database_service
         from app.services.tts_audio_cache import tts_audio_cache
 
-        database_service.current_scenario = test_scenario
+        await _bind_session_scenario(db_session, test_chat_session, test_scenario)
         test_agent.voice = AgentVoice(voice_name="Aoede")
 
         student_resp = StudentResponse(
@@ -435,12 +526,11 @@ class TestChatbotErrorPaths:
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
+        test_chat_session: ChatSession,
         mock_langgraph_agent,
     ):
-        """Missing current scenario returns 400 from GET /messages."""
-        from app.services.database import database_service
-
-        database_service.current_scenario = None
+        """Missing scenario on the caller's session returns 400 from GET /messages."""
+        assert test_chat_session.scenario_id is None
         resp = await async_client.get("/api/v1/chatbot/messages", headers=authenticated_headers)
         assert resp.status_code == 400
 
@@ -459,43 +549,40 @@ class TestChatbotErrorPaths:
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
         test_scenario,
         mock_langgraph_agent,
         mock_text_to_speech_service,
     ):
         """Exception inside stream generator emits done=True SSE event with error message."""
-        from app.services.database import database_service
-
-        database_service.current_scenario = test_scenario
+        await _bind_session_scenario(db_session, test_chat_session, test_scenario)
 
         async def failing_stream(*args, **kwargs):
             raise RuntimeError("stream boom")
             yield ""  # pragma: no cover
 
         mock_langgraph_agent.get_stream_response = failing_stream
-        try:
-            resp = await async_client.post(
-                "/api/v1/chatbot/chat/stream",
-                headers=authenticated_headers,
-                json={"messages": [{"role": "user", "content": "Hi"}]},
-            )
-            assert resp.status_code == 200
-            assert "stream boom" in resp.text
-        finally:
-            database_service.current_scenario = None
+        resp = await async_client.post(
+            "/api/v1/chatbot/chat/stream",
+            headers=authenticated_headers,
+            json={"messages": [{"role": "user", "content": "Hi"}]},
+        )
+        assert resp.status_code == 200
+        assert "stream boom" in resp.text
 
     async def test_chat_stream_passes_current_scenario_id(
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
         test_scenario,
         mock_langgraph_agent,
         mock_text_to_speech_service,
     ):
         """Authorized POST /chat/stream streams chunks and passes current_scenario.id."""
-        from app.services.database import database_service
-
-        database_service.current_scenario = test_scenario
+        await _bind_session_scenario(db_session, test_chat_session, test_scenario)
         captured_kwargs: dict = {}
 
         async def ok_stream(*args, **kwargs):
@@ -504,54 +591,49 @@ class TestChatbotErrorPaths:
             yield "teacher!"
 
         mock_langgraph_agent.get_stream_response = ok_stream
-        try:
-            resp = await async_client.post(
-                "/api/v1/chatbot/chat/stream",
-                headers=authenticated_headers,
-                json={"messages": [{"role": "user", "content": "Hi"}]},
-            )
-            assert resp.status_code == 200
-            assert "Hello " in resp.text
-            assert "teacher!" in resp.text
-            assert captured_kwargs["scenario_id"] == test_scenario.id
-        finally:
-            database_service.current_scenario = None
+        resp = await async_client.post(
+            "/api/v1/chatbot/chat/stream",
+            headers=authenticated_headers,
+            json={"messages": [{"role": "user", "content": "Hi"}]},
+        )
+        assert resp.status_code == 200
+        assert "Hello " in resp.text
+        assert "teacher!" in resp.text
+        assert captured_kwargs["scenario_id"] == test_scenario.id
 
     async def test_chatbot_endpoints_reject_other_users_private_scenario(
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
-        db_session,
+        db_session: AsyncSession,
+        test_chat_session: ChatSession,
         mock_langgraph_agent,
         mock_text_to_speech_service,
     ):
         """Chat, stream, and messages return 403 if current scenario belongs to another user."""
-        from app.services.database import database_service
         from tests.integration.test_api.helpers import create_scenario, create_user_with_headers
 
         other, _ = await create_user_with_headers(db_session, "other-chat")
         private_s = await create_scenario(db_session, "Other User Private", owner_id=other.id)
 
-        database_service.current_scenario = private_s
-        try:
-            chat_resp = await async_client.post(
-                "/api/v1/chatbot/chat",
-                headers=authenticated_headers,
-                json={"messages": [{"role": "user", "content": "Hello"}]},
-            )
-            assert chat_resp.status_code == 403
+        await _bind_session_scenario(db_session, test_chat_session, private_s)
 
-            stream_resp = await async_client.post(
-                "/api/v1/chatbot/chat/stream",
-                headers=authenticated_headers,
-                json={"messages": [{"role": "user", "content": "Hello"}]},
-            )
-            assert stream_resp.status_code == 403
+        chat_resp = await async_client.post(
+            "/api/v1/chatbot/chat",
+            headers=authenticated_headers,
+            json={"messages": [{"role": "user", "content": "Hello"}]},
+        )
+        assert chat_resp.status_code == 403
 
-            msg_resp = await async_client.get(
-                "/api/v1/chatbot/messages",
-                headers=authenticated_headers,
-            )
-            assert msg_resp.status_code == 403
-        finally:
-            database_service.current_scenario = None
+        stream_resp = await async_client.post(
+            "/api/v1/chatbot/chat/stream",
+            headers=authenticated_headers,
+            json={"messages": [{"role": "user", "content": "Hello"}]},
+        )
+        assert stream_resp.status_code == 403
+
+        msg_resp = await async_client.get(
+            "/api/v1/chatbot/messages",
+            headers=authenticated_headers,
+        )
+        assert msg_resp.status_code == 403

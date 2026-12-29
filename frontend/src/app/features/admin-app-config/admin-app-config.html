@@ -59,7 +59,7 @@
     </div>
   } @else {
     <div class="config-grid">
-      @for (row of agentRows(); track row.agent_type) {
+      @for (row of displayRows(); track row.agent_type) {
         <mat-card class="config-card">
           <div class="config-card-header">
             <div class="config-icon-wrapper">
@@ -87,6 +87,21 @@
                 }
               </mat-select>
             </mat-form-field>
+
+            <label class="field-label">Thinking Level</label>
+            <mat-form-field appearance="outline" class="full-width">
+              <mat-label>Select thinking level</mat-label>
+              <mat-select
+                [value]="row.selectedThinkingLevel"
+                (selectionChange)="onThinkingLevelChange(row, $event.value)"
+                [disabled]="savingAgentType() === row.agent_type || row.selectedModelId === null"
+              >
+                @for (level of row.allowedThinkingLevels; track level) {
+                  <mat-option [value]="level">{{ level }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
             @if (savingAgentType() === row.agent_type) {
               <p class="saving-indicator">
                 <mat-icon class="saving-icon">sync</mat-icon>

@@ -11,8 +11,9 @@ from fastapi import (
 )
 
 from app.api.v1.deps import (
+    AuthContext,
     assert_scenario_access,
-    get_current_user_from_any_token,
+    get_current_auth_context,
     get_optional_user,
     get_uow,
 )
@@ -67,18 +68,23 @@ async def get_scenario_by_id(
 async def set_current_scenario_by_id(
     request: Request,
     scenario_request: ScenarioRequest,
-    user: User = Depends(get_current_user_from_any_token),
+    auth: AuthContext = Depends(get_current_auth_context),
     uow: UnitOfWork = Depends(get_uow),
 ) -> ScenarioWithOwnerResponse:
-    """Set the transitional current scenario by ID after verifying access."""
+    """Validate scenario access and persist the selection on the active session when using a session token.
+
+    User-type tokens have no auth session row, so they validate access and return the scenario without persisting.
+    """
     logger.info(
         "set_current_scenario_by_id_request_received",
         scenario_id=scenario_request.scenario_id,
-        user_id=user.id,
+        user_id=auth.user.id,
+        has_session=auth.session_id is not None,
     )
     scenario = await uow.scenarios.get_scenario(scenario_request.scenario_id)
-    checked = assert_scenario_access(scenario, user.id)
-    uow.scenarios.set_current_scenario(checked)
+    checked = assert_scenario_access(scenario, auth.user.id)
+    if auth.session_id is not None and checked.id is not None:
+        await uow.sessions.set_session_scenario(auth.session_id, checked.id)
     return to_scenario_with_owner_response(checked)
 
 

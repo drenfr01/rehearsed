@@ -5,14 +5,14 @@ from sqlalchemy import asc
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from app.models.agent_llm_config import AgentLlmConfig, AgentType
+from app.models.agent_llm_config import AgentLlmConfig, AgentType, ThinkingLevel
 from app.models.llm_model import LlmModel
 
 
 @pytest.fixture
 async def seed_llm_models(db_session: AsyncSession):
-    """Seed LLM models for testing (idempotent)."""
-    for name in ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"]:
+    """Seed active Gemini Helium/Neon models for testing (idempotent)."""
+    for name in ["gemini-helium", "gemini-4-neon"]:
         result = await db_session.execute(select(LlmModel).where(col(LlmModel.name) == name))
         existing = result.scalars().first()
         if not existing:
@@ -25,19 +25,27 @@ async def seed_llm_models(db_session: AsyncSession):
 
 @pytest.fixture
 async def seed_llm_configs(db_session: AsyncSession, seed_llm_models):
-    """Seed default agent-LLM configs (idempotent)."""
+    """Seed default agent-LLM configs with latency-first thinking levels."""
     models_by_name = {m.name: m for m in seed_llm_models}
+    helium_id = models_by_name["gemini-helium"].id
     mappings = [
-        (AgentType.STUDENT_AGENT, models_by_name["gemini-4-hydrogen"].id),
-        (AgentType.STUDENT_CHOICE_AGENT, models_by_name["gemini-4-hydrogen"].id),
-        (AgentType.INLINE_FEEDBACK, models_by_name["gemini-4-hydrogen"].id),
-        (AgentType.SUMMARY_FEEDBACK, models_by_name["gemini-4-hydrogen"].id),
+        (AgentType.STUDENT_AGENT, helium_id, ThinkingLevel.LOW),
+        (AgentType.STUDENT_CHOICE_AGENT, helium_id, ThinkingLevel.MINIMAL),
+        (AgentType.VOICE_INGRESS, helium_id, ThinkingLevel.MINIMAL),
+        (AgentType.INLINE_FEEDBACK, helium_id, ThinkingLevel.LOW),
+        (AgentType.SUMMARY_FEEDBACK, helium_id, ThinkingLevel.MEDIUM),
     ]
-    for agent_type, model_id in mappings:
+    for agent_type, model_id, thinking_level in mappings:
         result = await db_session.execute(select(AgentLlmConfig).where(col(AgentLlmConfig.agent_type) == agent_type))
         existing = result.scalars().first()
         if not existing:
-            db_session.add(AgentLlmConfig(agent_type=agent_type, llm_model_id=model_id))
+            db_session.add(
+                AgentLlmConfig(
+                    agent_type=agent_type,
+                    llm_model_id=model_id,
+                    thinking_level=thinking_level,
+                )
+            )
     await db_session.commit()
     result = await db_session.execute(select(AgentLlmConfig))
     return list(result.scalars().all())
@@ -52,15 +60,14 @@ class TestGetLlmModels:
         response = await async_client.get("/api/v1/llm-models")
         assert response.status_code == 401
 
-    async def test_returns_models(self, async_client, admin_headers, seed_llm_models):
+    async def test_returns_models_with_allowed_thinking_levels(self, async_client, admin_headers, seed_llm_models):
         response = await async_client.get("/api/v1/llm-models", headers=admin_headers)
         assert response.status_code == 200
         data = response.json()
-        assert len(data) == 3
-        names = [m["name"] for m in data]
-        assert "gemini-4-carbon" in names
-        assert "gemini-4-neon" in names
-        assert "gemini-4-hydrogen" in names
+        assert len(data) == 2
+        by_name = {m["name"]: m for m in data}
+        assert by_name["gemini-helium"]["allowed_thinking_levels"] == ["minimal", "low", "medium", "high"]
+        assert by_name["gemini-4-neon"]["allowed_thinking_levels"] == ["low", "medium", "high", "xhigh"]
 
 
 @pytest.mark.integration
@@ -72,13 +79,21 @@ class TestGetAgentLlmConfigs:
         response = await async_client.get("/api/v1/llm-config")
         assert response.status_code == 401
 
-    async def test_returns_configs(self, async_client, admin_headers, seed_llm_configs):
+    async def test_returns_all_five_configs_with_thinking_levels(self, async_client, admin_headers, seed_llm_configs):
         response = await async_client.get("/api/v1/llm-config", headers=admin_headers)
         assert response.status_code == 200
         data = response.json()
-        assert len(data) == 4
-        agent_types = {c["agent_type"] for c in data}
-        assert agent_types == {"student_agent", "student_choice_agent", "inline_feedback", "summary_feedback"}
+        assert len(data) == 5
+        by_type = {c["agent_type"]: c for c in data}
+        assert set(by_type.keys()) == {
+            "student_agent",
+            "student_choice_agent",
+            "voice_ingress",
+            "inline_feedback",
+            "summary_feedback",
+        }
+        assert by_type["voice_ingress"]["thinking_level"] == "minimal"
+        assert by_type["summary_feedback"]["thinking_level"] == "medium"
 
 
 @pytest.mark.integration
@@ -92,30 +107,59 @@ class TestUpdateAgentLlmConfig:
             json={
                 "agent_type": "student_agent",
                 "llm_model_id": 1,
+                "thinking_level": "low",
             },
         )
         assert response.status_code == 401
 
-    async def test_update_config(
-        self, async_client, admin_headers, seed_llm_configs, seed_llm_models, mock_langgraph_agent
+    async def test_update_config_with_valid_thinking_level(
+        self, async_client, admin_headers, seed_llm_configs, seed_llm_models
     ):
-        carbon_model = next(m for m in seed_llm_models if m.name == "gemini-4-carbon")
+        neon_model = next(m for m in seed_llm_models if m.name == "gemini-4-neon")
         response = await async_client.post(
             "/api/v1/llm-config",
             headers=admin_headers,
             json={
-                "agent_type": "student_agent",
-                "llm_model_id": carbon_model.id,
+                "agent_type": "summary_feedback",
+                "llm_model_id": neon_model.id,
+                "thinking_level": "xhigh",
             },
         )
         assert response.status_code == 200
         data = response.json()
-        assert data["agent_type"] == "student_agent"
-        assert data["llm_model_name"] == "gemini-4-carbon"
+        assert data["agent_type"] == "summary_feedback"
+        assert data["llm_model_name"] == "gemini-4-neon"
+        assert data["thinking_level"] == "xhigh"
 
-    async def test_update_nonexistent_model_returns_404(
-        self, async_client, admin_headers, seed_llm_configs, mock_langgraph_agent
+    async def test_invalid_thinking_level_for_model_returns_422(
+        self, async_client, admin_headers, seed_llm_configs, seed_llm_models
     ):
+        """Disallowed (model, thinking_level) combinations must fail with HTTP 422."""
+        by_name = {m.name: m for m in seed_llm_models}
+
+        neon_minimal = await async_client.post(
+            "/api/v1/llm-config",
+            headers=admin_headers,
+            json={
+                "agent_type": "voice_ingress",
+                "llm_model_id": by_name["gemini-4-neon"].id,
+                "thinking_level": "minimal",
+            },
+        )
+        assert neon_minimal.status_code == 422
+
+        helium_xhigh = await async_client.post(
+            "/api/v1/llm-config",
+            headers=admin_headers,
+            json={
+                "agent_type": "student_agent",
+                "llm_model_id": by_name["gemini-helium"].id,
+                "thinking_level": "xhigh",
+            },
+        )
+        assert helium_xhigh.status_code == 422
+
+    async def test_update_nonexistent_model_returns_404(self, async_client, admin_headers, seed_llm_configs):
         response = await async_client.post(
             "/api/v1/llm-config",
             headers=admin_headers,

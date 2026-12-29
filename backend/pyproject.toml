@@ -11,6 +11,7 @@ dependencies = [
     "bcrypt>=4.3.0",
     "email-validator>=2.2.0",
     "fastapi[standard]>=0.115.12",
+    "google-adk>=1.0.0",
     "google-cloud-speech>=2.34.0",
     "google-cloud-texttospeech>=2.33.0",
     "google-genai>=1.56.0",
@@ -134,6 +135,7 @@ source_modules = [
     "app.api.v1.llm_config",
     "app.api.v1.llm_models",
     "app.api.v1.scenario",
+    "app.api.v1.sessions",
     "app.api.v1.tts",
     "app.api.v1.user_content",
 ]

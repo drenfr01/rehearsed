@@ -18,6 +18,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.api.v1.api import api_router
+from app.api.v1.deps import create_artifact_service
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
@@ -40,6 +41,7 @@ langfuse = Langfuse(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Handle application startup and shutdown events."""
+    app.state.artifact_service = create_artifact_service()
     logger.info(
         "application_startup",
         project_name=settings.PROJECT_NAME,

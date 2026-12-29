@@ -12,16 +12,49 @@ describe('AdminAppConfig', () => {
   let httpTesting: HttpTestingController;
 
   const mockModels = [
-    { id: 1, name: 'gemini-4-carbon' },
-    { id: 2, name: 'gemini-4-hydrogen' },
-    { id: 3, name: 'gemini-4-neon' },
+    {
+      id: 1,
+      name: 'gemini-helium',
+      allowed_thinking_levels: ['minimal', 'low', 'medium', 'high'],
+    },
+    {
+      id: 2,
+      name: 'gemini-4-neon',
+      allowed_thinking_levels: ['low', 'medium', 'high', 'xhigh'],
+    },
   ];
 
   const mockConfigs = [
-    { agent_type: 'student_agent', llm_model_id: 3, llm_model_name: 'gemini-4-neon' },
-    { agent_type: 'student_choice_agent', llm_model_id: 2, llm_model_name: 'gemini-4-hydrogen' },
-    { agent_type: 'inline_feedback', llm_model_id: 3, llm_model_name: 'gemini-4-neon' },
-    { agent_type: 'summary_feedback', llm_model_id: 1, llm_model_name: 'gemini-4-carbon' },
+    {
+      agent_type: 'student_agent',
+      llm_model_id: 1,
+      llm_model_name: 'gemini-helium',
+      thinking_level: 'low',
+    },
+    {
+      agent_type: 'student_choice_agent',
+      llm_model_id: 1,
+      llm_model_name: 'gemini-helium',
+      thinking_level: 'minimal',
+    },
+    {
+      agent_type: 'voice_ingress',
+      llm_model_id: 1,
+      llm_model_name: 'gemini-helium',
+      thinking_level: 'minimal',
+    },
+    {
+      agent_type: 'inline_feedback',
+      llm_model_id: 1,
+      llm_model_name: 'gemini-helium',
+      thinking_level: 'low',
+    },
+    {
+      agent_type: 'summary_feedback',
+      llm_model_id: 2,
+      llm_model_name: 'gemini-4-neon',
+      thinking_level: 'medium',
+    },
   ];
 
   beforeEach(async () => {
@@ -57,64 +90,106 @@ describe('AdminAppConfig', () => {
     expect(component).toBeTruthy();
   });
 
-  it('should load models and configs on init', () => {
+  it('should load models and all 5 agent configs including voice_ingress', () => {
     flushInit();
-    expect(component.llmModels().length).toBe(3);
-    expect(component.agentRows().length).toBe(4);
+    expect(component.llmModels().length).toBe(2);
+    expect(component.agentRows().length).toBe(5);
+    expect(component.agentRows().map((r) => r.agent_type)).toEqual([
+      'student_agent',
+      'student_choice_agent',
+      'voice_ingress',
+      'inline_feedback',
+      'summary_feedback',
+    ]);
     expect(component.isLoading()).toBeFalse();
   });
 
-  it('should populate agent rows with correct labels and icons', () => {
+  it('should clamp thinking level when switching to a model that disallows minimal', () => {
     flushInit();
-    const rows = component.agentRows();
-    expect(rows[0].label).toBe('Student Agent');
-    expect(rows[0].icon).toBe('school');
-    expect(rows[1].label).toBe('Student Choice Agent');
-    expect(rows[1].icon).toBe('how_to_reg');
-    expect(rows[2].label).toBe('Inline Feedback');
-    expect(rows[2].icon).toBe('rate_review');
-    expect(rows[3].label).toBe('Summary Feedback');
-    expect(rows[3].icon).toBe('summarize');
-  });
+    const voiceRow = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    expect(voiceRow.selectedThinkingLevel).toBe('minimal');
 
-  it('should populate agent rows with selected model ids', () => {
-    flushInit();
-    const rows = component.agentRows();
-    expect(rows[0].selectedModelId).toBe(3);
-    expect(rows[1].selectedModelId).toBe(2);
-    expect(rows[2].selectedModelId).toBe(3);
-    expect(rows[3].selectedModelId).toBe(1);
-  });
-
-  it('should call update API on model change', () => {
-    flushInit();
-    const row = component.agentRows()[0];
-    component.onModelChange(row, 1);
+    component.onModelChange(voiceRow, 2);
 
     const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-config`);
     expect(req.request.method).toBe('POST');
     expect(req.request.body).toEqual({
-      agent_type: 'student_agent',
-      llm_model_id: 1,
+      agent_type: 'voice_ingress',
+      llm_model_id: 2,
+      thinking_level: 'low',
     });
     req.flush({
-      agent_type: 'student_agent',
-      llm_model_id: 1,
-      llm_model_name: 'gemini-4-carbon',
+      agent_type: 'voice_ingress',
+      llm_model_id: 2,
+      llm_model_name: 'gemini-4-neon',
+      thinking_level: 'low',
     });
-    expect(row.selectedModelId).toBe(1);
+    const updatedRow = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    expect(updatedRow.selectedModelId).toBe(2);
+    expect(updatedRow.selectedThinkingLevel).toBe('low');
+  });
+
+  it('should persist thinking level change for the active model', () => {
+    flushInit();
+    const summaryRow = component.agentRows().find((r) => r.agent_type === 'summary_feedback')!;
+    component.onThinkingLevelChange(summaryRow, 'xhigh');
+
+    const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-config`);
+    expect(req.request.body).toEqual({
+      agent_type: 'summary_feedback',
+      llm_model_id: 2,
+      thinking_level: 'xhigh',
+    });
+    req.flush({
+      agent_type: 'summary_feedback',
+      llm_model_id: 2,
+      llm_model_name: 'gemini-4-neon',
+      thinking_level: 'xhigh',
+    });
+    const updatedRow = component.agentRows().find((r) => r.agent_type === 'summary_feedback')!;
+    expect(updatedRow.selectedThinkingLevel).toBe('xhigh');
+  });
+
+  it('should expose allowedThinkingLevels via displayRows computed signal', () => {
+    flushInit();
+    const summaryDisplay = component
+      .displayRows()
+      .find((r) => r.agent_type === 'summary_feedback')!;
+    expect(summaryDisplay.allowedThinkingLevels).toEqual(['low', 'medium', 'high', 'xhigh']);
+    const voiceDisplay = component.displayRows().find((r) => r.agent_type === 'voice_ingress')!;
+    expect(voiceDisplay.allowedThinkingLevels).toEqual(['minimal', 'low', 'medium', 'high']);
+  });
+
+  it('should roll back model and thinking level when update fails', () => {
+    flushInit();
+    const voiceRow = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    component.onModelChange(voiceRow, 2);
+
+    const optimistic = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    expect(optimistic.selectedModelId).toBe(2);
+    expect(optimistic.selectedThinkingLevel).toBe('low');
+
+    httpTesting
+      .expectOne(`${environment.baseUrl}/api/v1/llm-config`)
+      .flush({ detail: 'Server error' }, { status: 500, statusText: 'Internal Server Error' });
+
+    const rolledBack = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    expect(rolledBack.selectedModelId).toBe(1);
+    expect(rolledBack.selectedThinkingLevel).toBe('minimal');
+    expect(component.savingAgentType()).toBeNull();
   });
 
   it('should set savingAgentType during update', () => {
     flushInit();
     const row = component.agentRows()[0];
-    component.onModelChange(row, 1);
+    component.onModelChange(row, 2);
     expect(component.savingAgentType()).toBe('student_agent');
 
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-config`).flush({
       agent_type: 'student_agent',
-      llm_model_id: 1,
-      llm_model_name: 'gemini-4-carbon',
+      llm_model_id: 2,
+      llm_model_name: 'gemini-4-neon',
+      thinking_level: 'low',
     });
     expect(component.savingAgentType()).toBeNull();
   });
@@ -124,8 +199,6 @@ describe('AdminAppConfig', () => {
     httpTesting
       .expectOne(`${environment.baseUrl}/api/v1/llm-models`)
       .error(new ProgressEvent('error'));
-    // forkJoin cancels the second request when the first errors,
-    // so we match it without trying to respond
     httpTesting.match(`${environment.baseUrl}/api/v1/llm-config`);
     expect(component.isLoading()).toBeFalse();
   });

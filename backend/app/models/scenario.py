@@ -1,16 +1,12 @@
 """This file contains the scenario model for the application."""
 
-from typing import (
-    TYPE_CHECKING,
-    Optional,
-)
+from typing import TYPE_CHECKING, Any, Optional
 
-from sqlmodel import (
-    Field,
-    Relationship,
-)
+import sqlalchemy as sa
+from sqlalchemy import Boolean, Column, Text
+from sqlmodel import Field, Relationship
 
-from app.models.base import BaseModel
+from app.models.base import BaseModel, json_column
 
 if TYPE_CHECKING:
     from app.models.agent import Agent
@@ -28,6 +24,23 @@ class Scenario(BaseModel, table=True):
     system_instructions: str = Field(default=None)
     initial_prompt: str = Field(default=None)
     teaching_objectives: str = Field(default=None)
+
+    whiteboard_enabled: bool = Field(
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default=sa.false()),
+    )
+    in_the_moment_feedback_enabled: bool = Field(
+        default=True,
+        sa_column=Column(Boolean, nullable=False, server_default=sa.true()),
+    )
+    initial_whiteboard_state: dict[str, Any] | None = Field(
+        default=None,
+        sa_column=json_column(nullable=True),
+    )
+    representation_rules: str = Field(
+        default="",
+        sa_column=Column(Text, nullable=False, server_default=""),
+    )
 
     # Owner ID: NULL means global (admin-created), user_id means user-local
     owner_id: int | None = Field(default=None, foreign_key="user.id", index=True)

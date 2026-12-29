@@ -85,6 +85,10 @@ def to_scenario_response(scenario: Scenario) -> ScenarioAdminResponse:
         system_instructions=scenario.system_instructions,
         initial_prompt=scenario.initial_prompt,
         teaching_objectives=scenario.teaching_objectives or "",
+        whiteboard_enabled=scenario.whiteboard_enabled,
+        in_the_moment_feedback_enabled=scenario.in_the_moment_feedback_enabled,
+        initial_whiteboard_state=scenario.initial_whiteboard_state,
+        representation_rules=scenario.representation_rules,
         created_at=scenario.created_at,
         owner_id=scenario.owner_id,
         is_global=scenario.owner_id is None,
@@ -101,6 +105,10 @@ def to_scenario_with_owner_response(scenario: Scenario) -> ScenarioWithOwnerResp
         system_instructions=scenario.system_instructions,
         initial_prompt=scenario.initial_prompt,
         teaching_objectives=scenario.teaching_objectives or "",
+        whiteboard_enabled=scenario.whiteboard_enabled,
+        in_the_moment_feedback_enabled=scenario.in_the_moment_feedback_enabled,
+        initial_whiteboard_state=scenario.initial_whiteboard_state,
+        representation_rules=scenario.representation_rules,
         created_at=scenario.created_at,
         owner_id=scenario.owner_id,
         is_global=scenario.owner_id is None,
@@ -242,6 +250,12 @@ class ContentService:
                 system_instructions=data.system_instructions,
                 initial_prompt=data.initial_prompt,
                 teaching_objectives=data.teaching_objectives,
+                whiteboard_enabled=data.whiteboard_enabled,
+                in_the_moment_feedback_enabled=data.in_the_moment_feedback_enabled,
+                initial_whiteboard_state=(
+                    data.initial_whiteboard_state.model_dump() if data.initial_whiteboard_state is not None else None
+                ),
+                representation_rules=data.representation_rules,
                 owner_id=self._owner_for_create(actor),
             )
         )
@@ -269,6 +283,12 @@ class ContentService:
                 system_instructions=data.system_instructions,
                 initial_prompt=data.initial_prompt,
                 teaching_objectives=data.teaching_objectives,
+                whiteboard_enabled=data.whiteboard_enabled,
+                in_the_moment_feedback_enabled=data.in_the_moment_feedback_enabled,
+                initial_whiteboard_state=(
+                    data.initial_whiteboard_state.model_dump() if data.initial_whiteboard_state is not None else None
+                ),
+                representation_rules=data.representation_rules,
             ),
         )
         return to_scenario_response(scenario)

@@ -84,7 +84,6 @@ def _seed_pool_test_context(sync_db_session: Session) -> tuple[Scenario, dict[st
     sync_db_session.commit()
     sync_db_session.refresh(user)
 
-    chat_session = ChatSession(id=str(uuid.uuid4()), user_id=user.id, name="Pool Guard Session")
     scenario = Scenario(
         name="Pool Guard Scenario",
         description="Pool guard scenario description",
@@ -93,7 +92,15 @@ def _seed_pool_test_context(sync_db_session: Session) -> tuple[Scenario, dict[st
         initial_prompt="Hello class!",
         teaching_objectives="Verify connection release",
     )
-    sync_db_session.add_all([chat_session, scenario])
+    sync_db_session.add(scenario)
+    sync_db_session.flush()
+    chat_session = ChatSession(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        name="Pool Guard Session",
+        scenario_id=scenario.id,
+    )
+    sync_db_session.add(chat_session)
     sync_db_session.commit()
     sync_db_session.refresh(scenario)
 
@@ -253,7 +260,6 @@ class TestPoolReleaseAndConcurrency:
     ):
         """6 concurrent /chat calls (with nested UoW) + 2 /avatars succeed on a 2-connection pool."""
         scenario, headers = _seed_pool_test_context(sync_db_session)
-        database_service.current_scenario = scenario
         small_engine = _make_small_pool_engine(test_database_url)
         database_service.set_async_engine(small_engine)
 

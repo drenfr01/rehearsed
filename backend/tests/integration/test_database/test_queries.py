@@ -42,7 +42,7 @@ class TestDatabaseService:
 
     async def test_get_user_by_email(self, db_session: AsyncSession, test_user: User):
         """Fetching an existing user by email returns the matching record."""
-        uow = UnitOfWork(db_session, db_service=database_service)
+        uow = UnitOfWork(db_session)
         user = await uow.users.get_user_by_email(test_user.email)
 
         assert user is not None
@@ -51,7 +51,7 @@ class TestDatabaseService:
 
     async def test_get_user_by_email_nonexistent(self, db_session: AsyncSession):
         """Fetching a missing email returns None."""
-        uow = UnitOfWork(db_session, db_service=database_service)
+        uow = UnitOfWork(db_session)
         assert await uow.users.get_user_by_email("nonexistent@example.com") is None
 
     async def test_delete_user(self, db_session: AsyncSession, test_user: User):

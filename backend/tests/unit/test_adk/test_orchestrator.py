@@ -102,6 +102,20 @@ class TestADKClassroomOrchestrator:
         snapshot = await orchestrator.get_session_snapshot(run.id, test_user.id)
         assert len(snapshot["inline_feedback"]) == 1
         assert all("Great probing question!" not in msg["text"] for msg in snapshot["messages"])
+        student_msgs = [msg for msg in snapshot["messages"] if msg["author"] == student.id]
+        assert len(student_msgs) == 1
+        assert student_msgs[0]["metadata"] == {
+            "parent_turn_id": "turn-1",
+            "selected_student_id": student.id,
+            "turn_status": "completed",
+        }
+        stored_session = await session_service.get_session(
+            app_name=ADK_APP_NAME,
+            user_id=str(test_user.id),
+            session_id=run.id,
+        )
+        assert stored_session is not None
+        assert stored_session.state == {}
 
         await orchestrator.clear_session(run.id, test_user.id)
         cleared = await orchestrator.get_session_snapshot(run.id, test_user.id)

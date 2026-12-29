@@ -1,6 +1,15 @@
 """Google ADK classroom orchestration package."""
 
-from app.core.adk.classroom_agent import ClassroomTurnAgent, extract_non_thought_text, extract_recent_history
+from app.core.adk.classroom_agent import (
+    ROUTING_METADATA_KEY,
+    ClassroomTurnAgent,
+    TurnMetadataPlugin,
+    TurnStateKey,
+    build_classroom_turn_agent,
+    build_student_agent,
+    extract_non_thought_text,
+    extract_recent_history,
+)
 from app.core.adk.inline_feedback import (
     InlineFeedbackPayload,
     InlineFeedbackRequest,
@@ -49,6 +58,7 @@ __all__ = [
     "ADKClassroomOrchestrator",
     "ADKOrchestratorDeps",
     "DEFAULT_THINKING_LEVELS",
+    "ROUTING_METADATA_KEY",
     "AgentRuntimeConfig",
     "ClassroomTurnAgent",
     "ConfiguredGemini",
@@ -62,9 +72,13 @@ __all__ = [
     "SessionMessageEntry",
     "SessionSnapshot",
     "StudentProfile",
+    "TurnMetadataPlugin",
+    "TurnStateKey",
     "adk_trace_context",
+    "build_classroom_turn_agent",
     "build_inline_feedback_prompt",
     "build_router_prompt",
+    "build_student_agent",
     "build_student_system_instruction",
     "build_thinking_config",
     "build_vertex_client",

@@ -3,7 +3,12 @@
     <mat-card-content>
       <!-- Student Panel - Centered at top -->
       <div class="student-panel-container">
-        <app-classroom-status [messages]="messages()" />
+        <app-classroom-status
+          [messages]="messages()"
+          [agents]="agents()"
+          [isLoading]="isAgentsLoading()"
+          [error]="agentsError()"
+        />
       </div>
 
       <div class="two-column-layout">
@@ -16,14 +21,11 @@
                 {{ error() }}
               </div>
             }
-            @if (warnings().length > 0) {
-              <div class="warning-banner" role="status" aria-live="polite">
-                @for (warning of warnings(); track $index) {
-                  <div class="warning-item">
-                    <mat-icon>warning_amber</mat-icon>
-                    <span>{{ warning }}</span>
-                  </div>
-                }
+
+            @for (warning of warnings(); track $index) {
+              <div class="warning-message" role="status">
+                <mat-icon class="warning-icon">warning_amber</mat-icon>
+                <span>{{ warning }}</span>
               </div>
             }
 
@@ -33,8 +35,7 @@
                   <mat-label>Your message</mat-label>
                   <textarea
                     matInput
-                    [(ngModel)]="userInput"
-                    [value]="userInput()"
+                    [ngModel]="userInput()"
                     (ngModelChange)="userInput.set($event)"
                     placeholder="Type your response or question to the students..."
                     rows="2"
@@ -79,7 +80,7 @@
                   [disabled]="isLoading()"
                   class="end-scenario-button"
                 >
-                  End Session
+                  End
                 </button>
               </div>
 
@@ -116,53 +117,50 @@
           </div>
 
           <!-- Messages Container -->
-          <div class="messages-container">
-            @for (message of messages(); track $index) {
+          <div class="messages-container" aria-live="polite">
+            @for (vm of messageViewModels(); track vm.trackKey) {
               <div
                 class="message-wrapper"
-                [class.user-message]="message.role === 'user'"
-                [class.assistant-message]="message.role === 'assistant'"
+                [class.user-message]="vm.message.role === 'user'"
+                [class.assistant-message]="vm.message.role === 'assistant'"
               >
-                @if (message.role === 'user') {
+                @if (vm.message.role === 'user') {
                   <div class="message-content-wrapper">
                     <div class="teacher-avatar">
                       <mat-icon>school</mat-icon>
                     </div>
                     <div class="message-bubble user-bubble">
-                      {{ message.content }}
+                      {{ vm.message.content }}
                     </div>
                   </div>
                 } @else {
                   <div class="message-content-wrapper">
-                    @if (getStudentAvatarUrl(message.student_name)) {
+                    @if (vm.avatarUrl) {
                       <img
-                        [src]="getStudentAvatarUrl(message.student_name)"
-                        [alt]="message.student_name ?? 'Student'"
+                        [src]="vm.avatarUrl"
+                        [alt]="vm.speakerLabel"
                         class="student-avatar-img"
                       />
                     } @else {
-                      <div
-                        class="student-avatar-placeholder"
-                        [ngClass]="getAgentColorClass(message.student_name)"
-                      >
+                      <div class="student-avatar-placeholder" [class]="vm.colorClass">
                         <mat-icon class="message-icon assistant-icon">smart_toy</mat-icon>
                       </div>
                     }
                     <div class="assistant-content">
-                      <div class="student-name-label">{{ message.student_name ?? 'Unknown' }}</div>
+                      <div class="student-name-label">{{ vm.speakerLabel }}</div>
                       <div class="message-bubble assistant-bubble">
                         <div class="message-text-with-audio">
-                          <span class="message-text">{{ message.content }}</span>
-                          @if (hasAudioForMessage(message)) {
+                          <span class="message-text">{{ vm.message.content }}</span>
+                          @if (vm.hasAudio) {
                             <button
                               mat-icon-button
-                              (click)="togglePlayPauseForMessage($index, message.audio_base64)"
+                              (click)="togglePlayPauseForMessage(vm)"
                               class="inline-audio-button"
-                              [class.playing]="isMessagePlaying($index)"
-                              [matTooltip]="getAudioTooltip($index)"
+                              [class.playing]="vm.isPlaying"
+                              [matTooltip]="vm.audioTooltip"
                               aria-label="Play or pause audio"
                             >
-                              <mat-icon>{{ getAudioIcon($index) }}</mat-icon>
+                              <mat-icon>{{ vm.audioIcon }}</mat-icon>
                             </button>
                           }
                         </div>
@@ -194,7 +192,7 @@
                   <div class="feedback-text">{{ feedback }}</div>
                 </div>
               }
-            } @else if (feedbackStatus() === 'pending') {
+            } @else if (feedbackStatus() === 'pending' || isStreaming()) {
               <div class="no-feedback feedback-loading">
                 <mat-icon class="empty-feedback-icon hourglass-icon">hourglass_empty</mat-icon>
                 <p>Generating feedback...</p>

@@ -1,25 +1,35 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, effect, inject, signal } from '@angular/core';
-import { Observable, finalize, map, of, switchMap, tap, throwError } from 'rxjs';
-import { environment } from '../../../environments/environment';
 import {
   ChatRequest,
   ChatResponse,
   FeedbackStatus,
-  GuardrailBlockedPayload,
-  InlineFeedbackPayload,
   Message,
-  SessionRunResponse,
-  SessionSummaryFeedbackApiResponse,
-  StudentAudioPayload,
-  StudentResponsePayload,
-  StudentTextDeltaPayload,
+  SSE_EVENT_TYPES,
+  SessionSummaryFeedbackResponse,
+  SessionTurnRequest,
+  SimulationSessionCreateRequest,
+  SimulationSessionResponse,
+  SseTurnEvent,
   SummaryFeedbackResponse,
-  TurnDonePayload,
-  TurnErrorPayload,
-  TurnWarningPayload,
-} from '../models/chat-graph.model';
-import { SseClient, SseEvent } from './sse-client.service';
+} from '@core/models/chat-graph.model';
+import { ClassroomAudioService } from '@core/services/classroom-audio.service';
+import { SseClient, SseEvent } from '@core/services/sse-client.service';
+import {
+  applyStudentResponseToMessages,
+  applyTextDeltaToMessages,
+  generateTurnId,
+  markMessageHasAudio,
+  readStorageJson,
+  readStorageString,
+  removeTurnMessages,
+  stripAudioForStorage,
+  toSseTurnEvent,
+  writeStorageJson,
+  writeStorageString,
+} from '@core/utils/chat-graph.util';
+import { Observable, finalize, map, of, switchMap, tap, throwError } from 'rxjs';
+import { environment } from '../../../environments/environment';
 
 @Injectable({
   providedIn: 'root',
@@ -27,17 +37,21 @@ import { SseClient, SseEvent } from './sse-client.service';
 export class ChatGraphService {
   private readonly httpClient = inject(HttpClient);
   private readonly sseClient = inject(SseClient);
+  private readonly classroomAudio = inject(ClassroomAudioService);
 
   private readonly GRAPH_MESSAGES_KEY = 'chat_graph_messages';
   private readonly INLINE_FEEDBACK_KEY = 'chat_inline_feedback';
   private readonly ACTIVE_RUN_ID_KEY = 'chat_active_run_id';
-  private readonly MAX_AUDIO_CACHE_ENTRIES = 20;
 
-  private readonly audioCache = new Map<string, string>();
-  private readonly activeRunId = signal<string | null>(this.loadActiveRunId());
-  private readonly graphMessages = signal<Message[]>(this.loadGraphMessagesFromStorage());
+  private pendingInitialPrompt: string | null = null;
+  private readonly activeRunId = signal<string | null>(readStorageString(this.ACTIVE_RUN_ID_KEY));
+  private readonly graphMessages = signal<Message[]>(
+    readStorageJson<Message[]>(this.GRAPH_MESSAGES_KEY, []),
+  );
   private readonly summaryFeedback = signal<SummaryFeedbackResponse | string>('');
-  private readonly inlineFeedback = signal<string[]>(this.loadInlineFeedbackFromStorage());
+  private readonly inlineFeedback = signal<string[]>(
+    readStorageJson<string[]>(this.INLINE_FEEDBACK_KEY, []),
+  );
   private readonly feedbackStatus = signal<FeedbackStatus | null>(null);
   private readonly transcribedText = signal<string>('');
   private readonly warnings = signal<string[]>([]);
@@ -53,52 +67,24 @@ export class ChatGraphService {
   readonly loadedIsStreaming = this.isStreaming.asReadonly();
 
   constructor() {
-    effect(() => {
-      const messages = this.stripAudioForStorage(this.graphMessages());
-      try {
-        localStorage.setItem(this.GRAPH_MESSAGES_KEY, JSON.stringify(messages));
-      } catch (error) {
-        console.warn('Failed to persist graph messages to localStorage:', error);
-      }
-    });
-
-    effect(() => {
-      const feedback = this.inlineFeedback();
-      try {
-        localStorage.setItem(this.INLINE_FEEDBACK_KEY, JSON.stringify(feedback));
-      } catch (error) {
-        console.warn('Failed to persist inline feedback to localStorage:', error);
-      }
-    });
-
-    effect(() => {
-      const runId = this.activeRunId();
-      try {
-        if (runId) {
-          localStorage.setItem(this.ACTIVE_RUN_ID_KEY, runId);
-        } else {
-          localStorage.removeItem(this.ACTIVE_RUN_ID_KEY);
-        }
-      } catch (error) {
-        console.warn('Failed to persist active run id to localStorage:', error);
-      }
-    });
+    effect(() =>
+      writeStorageJson(this.GRAPH_MESSAGES_KEY, stripAudioForStorage(this.graphMessages())),
+    );
+    effect(() => writeStorageJson(this.INLINE_FEEDBACK_KEY, this.inlineFeedback()));
+    effect(() => writeStorageString(this.ACTIVE_RUN_ID_KEY, this.activeRunId()));
   }
 
   startClassroomRun(scenarioId: number, initialPrompt?: string): Observable<string> {
     this.resetGraphMessages();
-    return this.createSessionRun(scenarioId).pipe(
-      switchMap((runId) => {
-        const prompt = initialPrompt?.trim();
-        if (!prompt) {
-          return of(runId);
-        }
-        return this.sendTurn(prompt, null, scenarioId).pipe(
-          map(() => runId),
-          switchMap((id, index) => (index === 0 ? of(id) : [])),
-        );
-      }),
-    );
+    const prompt = initialPrompt?.trim();
+    this.pendingInitialPrompt = prompt ? prompt : null;
+    return this.createSessionRun(scenarioId);
+  }
+
+  consumePendingInitialPrompt(): string | null {
+    const prompt = this.pendingInitialPrompt;
+    this.pendingInitialPrompt = null;
+    return prompt;
   }
 
   sendTurn(
@@ -110,7 +96,6 @@ export class ChatGraphService {
     if (!trimmed) {
       return throwError(() => new Error('Message text cannot be empty.'));
     }
-
     return this.ensureActiveRunId(scenarioId).pipe(
       switchMap((runId) => this.executeTurnStream(runId, trimmed, targetAgentId)),
     );
@@ -121,9 +106,8 @@ export class ChatGraphService {
     if (!runId) {
       return throwError(() => new Error('No active classroom session to summarize.'));
     }
-
     return this.httpClient
-      .post<SessionSummaryFeedbackApiResponse>(
+      .post<SessionSummaryFeedbackResponse>(
         `${environment.baseUrl}/api/v1/sessions/${runId}/summary-feedback`,
         {},
       )
@@ -147,14 +131,14 @@ export class ChatGraphService {
       audio_base64: audioBase64,
       scenario_id: scenarioId,
     };
-
     return this.httpClient
       .post<ChatResponse>(`${environment.baseUrl}/api/v1/chatbot/chat`, chatRequest)
       .pipe(tap((response) => this.handleLegacyAudioResponse(response)));
   }
 
   resetGraphMessages(): void {
-    this.audioCache.clear();
+    this.pendingInitialPrompt = null;
+    this.classroomAudio.clearCache();
     this.activeRunId.set(null);
     this.graphMessages.set([]);
     this.inlineFeedback.set([]);
@@ -163,18 +147,19 @@ export class ChatGraphService {
     this.transcribedText.set('');
     this.warnings.set([]);
     this.isStreaming.set(false);
-    localStorage.removeItem(this.GRAPH_MESSAGES_KEY);
-    localStorage.removeItem(this.INLINE_FEEDBACK_KEY);
-    localStorage.removeItem(this.ACTIVE_RUN_ID_KEY);
+    writeStorageString(this.GRAPH_MESSAGES_KEY, null);
+    writeStorageString(this.INLINE_FEEDBACK_KEY, null);
+    writeStorageString(this.ACTIVE_RUN_ID_KEY, null);
   }
 
   private createSessionRun(scenarioId: number): Observable<string> {
+    const payload: SimulationSessionCreateRequest = {
+      scenario_id: scenarioId,
+      mode: 'classroom',
+      orchestrator_backend: 'adk',
+    };
     return this.httpClient
-      .post<SessionRunResponse>(`${environment.baseUrl}/api/v1/sessions`, {
-        scenario_id: scenarioId,
-        mode: 'classroom',
-        orchestrator_backend: 'adk',
-      })
+      .post<SimulationSessionResponse>(`${environment.baseUrl}/api/v1/sessions`, payload)
       .pipe(
         map((response) => response.id),
         tap((runId) => this.activeRunId.set(runId)),
@@ -197,7 +182,7 @@ export class ChatGraphService {
     teacherText: string,
     targetAgentId: string | null,
   ): Observable<SseEvent> {
-    const turnId = this.generateTurnId();
+    const turnId = generateTurnId();
     const userMessage: Message = { role: 'user', content: teacherText, turn_id: turnId };
     this.graphMessages.update((messages) => [...messages, userMessage]);
     this.inlineFeedback.set([]);
@@ -205,238 +190,110 @@ export class ChatGraphService {
     this.warnings.set([]);
     this.isStreaming.set(true);
 
+    const request: SessionTurnRequest = {
+      turn_id: turnId,
+      teacher_text: teacherText,
+      target_agent_id: targetAgentId,
+      include_audio: true,
+    };
     const url = `${environment.baseUrl}/api/v1/sessions/${runId}/turn`;
-    return this.sseClient
-      .postStream(url, {
-        turn_id: turnId,
-        teacher_text: teacherText,
-        target_agent_id: targetAgentId,
-        include_audio: true,
-      })
-      .pipe(
-        tap((event) => this.handleSseEvent(event)),
-        finalize(() => {
-          this.isStreaming.set(false);
-          if (this.feedbackStatus() === 'pending') {
-            this.feedbackStatus.set(null);
-          }
-        }),
-      );
+    return this.sseClient.postStream(url, request).pipe(
+      tap((event) => {
+        const typed = toSseTurnEvent(event.event, event.data);
+        if (typed) {
+          this.handleSseEvent(typed);
+        }
+      }),
+      finalize(() => {
+        this.isStreaming.set(false);
+        if (this.feedbackStatus() === 'pending') {
+          this.feedbackStatus.set(null);
+        }
+      }),
+    );
   }
 
-  private handleSseEvent(event: SseEvent): void {
+  private handleSseEvent(event: SseTurnEvent): void {
     switch (event.event) {
-      case 'student_text_delta':
-        this.applyTextDelta(event.data as unknown as StudentTextDeltaPayload);
+      case SSE_EVENT_TYPES.STUDENT_TEXT_DELTA:
+        this.graphMessages.update((messages) => applyTextDeltaToMessages(messages, event.data));
         break;
-      case 'student_response':
-        this.applyStudentResponse(event.data as unknown as StudentResponsePayload);
+      case SSE_EVENT_TYPES.STUDENT_RESPONSE:
+        this.graphMessages.update((messages) =>
+          applyStudentResponseToMessages(messages, event.data),
+        );
         break;
-      case 'student_audio':
-        this.applyStudentAudio(event.data as unknown as StudentAudioPayload);
+      case SSE_EVENT_TYPES.STUDENT_AUDIO:
+        if (event.data.audio_base64) {
+          this.classroomAudio.cacheAudio(
+            event.data.turn_id,
+            event.data.audio_base64,
+            event.data.mime_type ?? 'audio/mpeg',
+          );
+          this.graphMessages.update((messages) =>
+            markMessageHasAudio(messages, event.data.turn_id),
+          );
+        }
         break;
-      case 'inline_feedback':
-        this.applyInlineFeedbackEvent(event.data as unknown as InlineFeedbackPayload);
+      case SSE_EVENT_TYPES.INLINE_FEEDBACK:
+        this.inlineFeedback.set(event.data.items);
+        this.feedbackStatus.set('ready');
         break;
-      case 'guardrail_blocked':
-        this.applyGuardrailBlocked(event.data as unknown as GuardrailBlockedPayload);
+      case SSE_EVENT_TYPES.GUARDRAIL_BLOCKED:
+        this.graphMessages.update((messages) => removeTurnMessages(messages, event.data.turn_id));
+        this.feedbackStatus.set('failed');
+        this.warnings.update((items) => [...items, event.data.message]);
         break;
-      case 'warning':
-        this.applyWarningEvent(event.data as unknown as TurnWarningPayload);
+      case SSE_EVENT_TYPES.WARNING:
+        this.warnings.update((items) => [...items, event.data.message]);
         break;
-      case 'error':
-        this.applyErrorEvent(event.data as unknown as TurnErrorPayload);
+      case SSE_EVENT_TYPES.ERROR:
+        this.feedbackStatus.set('failed');
+        this.warnings.update((items) => [...items, event.data.message]);
         break;
-      case 'done': {
-        const donePayload = event.data as unknown as TurnDonePayload;
+      case SSE_EVENT_TYPES.DONE:
         this.isStreaming.set(false);
-        if (donePayload.status === 'failed') {
+        if (event.data.status === 'failed') {
           this.feedbackStatus.set('failed');
         }
         break;
-      }
-      default:
-        break;
     }
-  }
-
-  private applyTextDelta(payload: StudentTextDeltaPayload): void {
-    if (!payload.delta) return;
-    this.graphMessages.update((messages) => {
-      const idx = messages.findIndex(
-        (m) => m.role === 'assistant' && m.turn_id === payload.turn_id,
-      );
-      if (idx === -1) {
-        return [
-          ...messages,
-          { role: 'assistant', content: payload.delta, turn_id: payload.turn_id },
-        ];
-      }
-      const next = [...messages];
-      next[idx] = { ...next[idx], content: next[idx].content + payload.delta };
-      return next;
-    });
-  }
-
-  private applyStudentResponse(payload: StudentResponsePayload): void {
-    this.graphMessages.update((messages) => {
-      const idx = messages.findIndex(
-        (m) => m.role === 'assistant' && m.turn_id === payload.turn_id,
-      );
-      const finalized: Message = {
-        role: 'assistant',
-        content: payload.text,
-        student_name: payload.student_name,
-        student_id: payload.student_id,
-        turn_id: payload.turn_id,
-      };
-      if (idx === -1) {
-        return [...messages, finalized];
-      }
-      const next = [...messages];
-      next[idx] = { ...next[idx], ...finalized };
-      return next;
-    });
-  }
-
-  private applyStudentAudio(payload: StudentAudioPayload): void {
-    if (!payload.audio_base64 || !payload.turn_id) return;
-    this.cacheAudio(payload.turn_id, payload.audio_base64);
-    this.graphMessages.update((messages) =>
-      messages.map((m) =>
-        m.role === 'assistant' && m.turn_id === payload.turn_id
-          ? { ...m, audio_base64: payload.audio_base64, audio_id: payload.turn_id }
-          : m,
-      ),
-    );
-  }
-
-  private applyInlineFeedbackEvent(payload: InlineFeedbackPayload): void {
-    const items = Array.isArray(payload.items) ? payload.items : [];
-    this.inlineFeedback.set(items);
-    this.feedbackStatus.set('ready');
-  }
-
-  private applyGuardrailBlocked(payload: GuardrailBlockedPayload): void {
-    this.graphMessages.update((messages) =>
-      messages.filter((m) => !(m.role === 'assistant' && m.turn_id === payload.turn_id)),
-    );
-    this.warnings.update((items) => [...items, payload.message]);
-    this.feedbackStatus.set(null);
-  }
-
-  private applyWarningEvent(payload: TurnWarningPayload): void {
-    if (payload.message) {
-      this.warnings.update((items) => [...items, payload.message]);
-    }
-    if (payload.code === 'inline_feedback_unavailable') {
-      this.feedbackStatus.set('failed');
-    }
-  }
-
-  private applyErrorEvent(payload: TurnErrorPayload): void {
-    if (payload.message) {
-      this.warnings.update((items) => [...items, payload.message]);
-    }
-    this.feedbackStatus.set('failed');
   }
 
   private handleLegacyAudioResponse(response: ChatResponse): void {
-    if (response.inline_feedback?.length > 0) {
+    const transcribed = response.transcribed_text;
+    if (transcribed) {
+      this.transcribedText.set(transcribed);
+    }
+    this.graphMessages.update((messages) => {
+      const updated = [...messages];
+      const lastUserIdx = updated.length - 1;
+      if (lastUserIdx >= 0 && updated[lastUserIdx].content === 'Transcribing...' && transcribed) {
+        updated[lastUserIdx] = { ...updated[lastUserIdx], content: transcribed };
+      }
+      const lastStudent = response.student_responses?.at(-1);
+      if (lastStudent) {
+        const key = lastStudent.audio_id ?? generateTurnId();
+        if (lastStudent.audio_base64) {
+          this.classroomAudio.cacheAudio(key, lastStudent.audio_base64, 'audio/mpeg');
+        }
+        updated.push({
+          role: 'assistant',
+          content: lastStudent.student_response,
+          student_id: lastStudent.student_details.id,
+          student_name: lastStudent.student_details.name,
+          turn_id: key,
+          has_audio: !!lastStudent.audio_base64,
+        });
+      }
+      return updated;
+    });
+
+    if (response.inline_feedback?.length) {
       this.inlineFeedback.set(response.inline_feedback);
       this.feedbackStatus.set('ready');
     } else {
       this.feedbackStatus.set(null);
-    }
-    this.transcribedText.set(response.transcribed_text || '');
-    if (response.transcribed_text) {
-      this.replaceLastUserMessage(response.transcribed_text);
-    }
-    if (response.interrupt_task && response.student_responses?.length > 0) {
-      const student = response.student_responses[response.student_responses.length - 1];
-      const msg: Message = {
-        role: 'assistant',
-        content: response.interrupt_value,
-        student_name: student.student_details.name,
-        audio_base64: student.audio_base64 || undefined,
-        audio_id: student.audio_id || undefined,
-      };
-      this.graphMessages.update((messages) => [...messages, msg]);
-      if (msg.audio_id && msg.audio_base64) {
-        this.cacheAudio(msg.audio_id, msg.audio_base64);
-      }
-    }
-  }
-
-  private replaceLastUserMessage(transcribedText: string): void {
-    const messages = this.graphMessages();
-    const lastUserIndex = messages.map((m) => m.role).lastIndexOf('user');
-    if (lastUserIndex === -1) return;
-    const updated = [...messages];
-    updated[lastUserIndex] = { ...updated[lastUserIndex], content: transcribedText };
-    this.graphMessages.set(updated);
-  }
-
-  private stripAudioForStorage(messages: Message[]): Message[] {
-    return messages.map((msg) => {
-      const rest: Message = { ...msg };
-      delete rest.audio_base64;
-      return rest;
-    });
-  }
-
-  private cacheAudio(cacheKey: string, audioBase64: string): void {
-    if (this.audioCache.has(cacheKey)) {
-      this.audioCache.delete(cacheKey);
-    }
-    this.audioCache.set(cacheKey, audioBase64);
-
-    while (this.audioCache.size > this.MAX_AUDIO_CACHE_ENTRIES) {
-      const oldestKey = this.audioCache.keys().next().value;
-      if (oldestKey === undefined) break;
-      this.audioCache.delete(oldestKey);
-      this.graphMessages.update((messages) =>
-        messages.map((m) =>
-          m.audio_id === oldestKey || m.turn_id === oldestKey
-            ? { ...m, audio_base64: undefined }
-            : m,
-        ),
-      );
-    }
-  }
-
-  private generateTurnId(): string {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      return crypto.randomUUID();
-    }
-    return `turn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  }
-
-  private loadActiveRunId(): string | null {
-    try {
-      return localStorage.getItem(this.ACTIVE_RUN_ID_KEY);
-    } catch {
-      return null;
-    }
-  }
-
-  private loadGraphMessagesFromStorage(): Message[] {
-    try {
-      const stored = localStorage.getItem(this.GRAPH_MESSAGES_KEY);
-      return stored ? (JSON.parse(stored) as Message[]) : [];
-    } catch (error) {
-      console.error('Error loading graph messages from localStorage:', error);
-      return [];
-    }
-  }
-
-  private loadInlineFeedbackFromStorage(): string[] {
-    try {
-      const stored = localStorage.getItem(this.INLINE_FEEDBACK_KEY);
-      return stored ? (JSON.parse(stored) as string[]) : [];
-    } catch (error) {
-      console.error('Error loading inline feedback from localStorage:', error);
-      return [];
     }
   }
 }

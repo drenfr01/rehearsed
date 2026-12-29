@@ -1,6 +1,6 @@
 """Static cache-friendly prompt builders and multimodal history callbacks for ADK."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.models.llm_request import LlmRequest
@@ -10,6 +10,26 @@ from google.genai import types
 from app.core.adk.types import HistorySummary, InlineFeedbackConfig, StudentProfile
 from app.core.prompts.feedback import format_feedback_instructions
 from app.core.prompts.students import STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE
+
+
+def format_conversation_history(
+    history: Sequence[HistorySummary],
+    *,
+    student_names: Mapping[str, str] | None = None,
+    max_turns: int | None = None,
+    empty_label: str = "(no prior turns)",
+) -> str:
+    """Format conversation history entries using human-readable speaker names."""
+    items = list(history)[-max_turns:] if max_turns is not None else list(history)
+    if not items:
+        return empty_label
+    lines: list[str] = []
+    for item in items:
+        speaker = "Teacher" if item.speaker == "user" else item.speaker
+        if student_names and speaker in student_names:
+            speaker = student_names[speaker]
+        lines.append(f"{speaker}: {item.text}")
+    return "\n".join(lines)
 
 
 def build_student_system_instruction(
@@ -47,8 +67,7 @@ def build_inline_feedback_prompt(
         context=config.context,
         output_format=config.output_format,
     ).strip()
-    history_lines = [f"{item.speaker}: {item.text}" for item in list(recent_history)[-4:]]
-    history_block = "\n".join(history_lines) if history_lines else "(no prior turns)"
+    history_block = format_conversation_history(recent_history, max_turns=4)
     return (
         f"{instructions}\n\n"
         f"<RECENT_HISTORY>\n{history_block}\n</RECENT_HISTORY>\n\n"

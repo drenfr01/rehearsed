@@ -35,6 +35,10 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Generate Hey API types from OpenAPI schema
+        working-directory: frontend
+        run: npm run api:generate
+
       - name: Check formatting with prettier
         working-directory: frontend
         run: npm run format:check
@@ -42,14 +46,6 @@ jobs:
       - name: Lint (angular-eslint & sonarjs)
         working-directory: frontend
         run: npm run lint
-
-      - name: Check dead code and unused deps (knip)
-        working-directory: frontend
-        run: npm run knip
-
-      - name: Audit npm dependencies
-        working-directory: frontend
-        run: npm audit --audit-level=high
 
       - name: Generate environment file
         working-directory: frontend
@@ -69,6 +65,14 @@ jobs:
           };
           EOF
 
+      - name: Check dead code and unused deps (knip)
+        working-directory: frontend
+        run: npm run knip
+
+      - name: Audit npm dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
       - name: Build
         working-directory: frontend
         run: npm run build
@@ -76,3 +80,69 @@ jobs:
       - name: Run tests
         working-directory: frontend
         run: npm run test -- --watch=false --browsers=ChromeHeadless
+
+  e2e:
+    name: Playwright E2E (Mocked)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [24.x]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Generate Hey API types from OpenAPI schema
+        working-directory: frontend
+        run: npm run api:generate
+
+      - name: Type-check Playwright E2E tests
+        working-directory: frontend
+        run: npm run e2e:typecheck
+
+      - name: Generate environment files
+        working-directory: frontend
+        run: |
+          for env_file in src/environments/environment.ts src/environments/environment.development.ts; do
+            cat > "$env_file" << EOF
+          export const environment = {
+            baseUrl: 'http://localhost:8000',
+            firebaseConfig: {
+              apiKey: 'mock-api-key',
+              authDomain: 'mock.firebaseapp.com',
+              projectId: 'mock-project',
+              storageBucket: 'mock.firebasestorage.app',
+              messagingSenderId: '000000000000',
+              appId: '1:000000000000:web:mock',
+              measurementId: 'G-MOCK'
+            }
+          };
+          EOF
+          done
+
+      - name: Install Playwright Chromium browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests
+        working-directory: frontend
+        run: npm run e2e
+
+      - name: Upload Playwright test results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: frontend/test-results/
+          retention-days: 7

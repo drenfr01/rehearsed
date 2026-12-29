@@ -36,9 +36,7 @@ async def seed_llm_configs(db_session: AsyncSession, seed_llm_models):
         (AgentType.SUMMARY_FEEDBACK, helium_id, ThinkingLevel.MEDIUM),
     ]
     for agent_type, model_id, thinking_level in mappings:
-        result = await db_session.execute(
-            select(AgentLlmConfig).where(col(AgentLlmConfig.agent_type) == agent_type)
-        )
+        result = await db_session.execute(select(AgentLlmConfig).where(col(AgentLlmConfig.agent_type) == agent_type))
         existing = result.scalars().first()
         if not existing:
             db_session.add(

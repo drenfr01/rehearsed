@@ -40,14 +40,14 @@ pg_dump --format=custom --no-owner --no-privileges \
      "$TARGET_DB_URL" > target_schema.sql
    ```
 
-2. Spin up a throwaway local Postgres DB, run `uv run alembic upgrade head`, and
+2. Spin up a throwaway local Postgres DB, run `uv run alembic upgrade b2b6536faafe`, and
    dump its schema:
 
    ```bash
    createdb rehearsed_baseline_ref
    cd backend
    DATABASE_URL="postgresql://postgres:postgres@localhost:5432/rehearsed_baseline_ref" \
-     uv run alembic upgrade head
+     uv run alembic upgrade b2b6536faafe
    pg_dump --schema-only --no-owner --no-privileges \
      --exclude-table='alembic_version' \
      "postgresql://postgres:postgres@localhost:5432/rehearsed_baseline_ref" \

@@ -4,13 +4,15 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import httpx
 from google import genai
+from google.auth.exceptions import GoogleAuthError
 from google.genai import types
 from google.genai.errors import APIError
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.adk.models import build_thinking_config
+from app.core.adk.models import build_thinking_config, parse_structured_json
 from app.core.adk.prompts import build_inline_feedback_prompt
 from app.core.adk.types import HistorySummary, InlineFeedbackConfig
 from app.core.config import settings
@@ -18,6 +20,19 @@ from app.core.logging import logger
 from app.models.agent_llm_config import ThinkingLevel
 from app.models.simulation import InlineFeedbackStatus
 from app.services.database.base import DatabaseService
+
+_RECOVERABLE_ERRORS = (
+    APIError,
+    ValidationError,
+    json.JSONDecodeError,
+    ValueError,
+    RuntimeError,
+    SQLAlchemyError,
+    httpx.HTTPError,
+    TimeoutError,
+    OSError,
+    GoogleAuthError,
+)
 
 
 class InlineFeedbackPayload(BaseModel):
@@ -45,11 +60,7 @@ def _parse_feedback_items(raw_text: str | None) -> list[str]:
     """Parse structured JSON feedback items, tolerating markdown fences."""
     if not raw_text:
         return []
-    cleaned = raw_text.strip()
-    if cleaned.startswith("```"):
-        cleaned = cleaned.strip("`").removeprefix("json").strip()
-    data = json.loads(cleaned)
-    parsed = InlineFeedbackPayload.model_validate(data)
+    parsed = parse_structured_json(raw_text, InlineFeedbackPayload)
     return [item.strip() for item in parsed.feedback_items if item.strip()]
 
 
@@ -70,6 +81,17 @@ async def _persist_feedback(
         )
 
 
+def _build_gen_config(thinking_level: ThinkingLevel | str) -> types.GenerateContentConfig:
+    """Build Gemini structured-output generation config for inline coaching feedback."""
+    return types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=InlineFeedbackPayload,
+        max_output_tokens=settings.MAX_OUTPUT_TOKENS_INLINE_FEEDBACK,
+        temperature=settings.DEFAULT_LLM_TEMPERATURE,
+        thinking_config=build_thinking_config(thinking_level, include_thoughts=False),
+    )
+
+
 async def generate_and_persist_inline_feedback(
     request: InlineFeedbackRequest,
     *,
@@ -84,18 +106,11 @@ async def generate_and_persist_inline_feedback(
         student_reply=request.student_reply,
         recent_history=request.recent_history,
     )
-    gen_config = types.GenerateContentConfig(
-        response_mime_type="application/json",
-        response_schema=InlineFeedbackPayload,
-        max_output_tokens=settings.MAX_OUTPUT_TOKENS_INLINE_FEEDBACK,
-        temperature=settings.DEFAULT_LLM_TEMPERATURE,
-        thinking_config=build_thinking_config(request.thinking_level, include_thoughts=False),
-    )
     try:
         response = await client.aio.models.generate_content(
             model=request.model_name,
             contents=prompt,
-            config=gen_config,
+            config=_build_gen_config(request.thinking_level),
         )
         items = _parse_feedback_items(getattr(response, "text", None))
         await _persist_feedback(
@@ -106,7 +121,7 @@ async def generate_and_persist_inline_feedback(
             InlineFeedbackStatus.READY,
         )
         return items
-    except (APIError, ValidationError, json.JSONDecodeError, ValueError, RuntimeError, SQLAlchemyError) as exc:
+    except _RECOVERABLE_ERRORS as exc:
         logger.warning(
             "inline_feedback_generation_failed",
             session_id=request.session_id,

@@ -1,19 +1,13 @@
 """Feedback database repository (async)."""
 
-from fastapi import HTTPException
 from sqlalchemy import asc, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.core.logging import logger
 from app.models.feedback import Feedback, FeedbackType
+from app.services.database.exceptions import EntityNotFoundError
 from app.services.database.params import FeedbackCreateData, FeedbackUpdateData
-
-
-def _check_owner(owner_id: int | None, resource_owner_id: int | None, action: str) -> None:
-    """Raise 403 when an owner-scoped operation targets another user's feedback."""
-    if owner_id is not None and resource_owner_id != owner_id:
-        raise HTTPException(status_code=403, detail=f"You don't have permission to {action} this feedback")
 
 
 def _coerce_feedback_type(feedback_type: FeedbackType | str) -> FeedbackType:
@@ -72,18 +66,11 @@ class FeedbackRepository:
         )
         return feedback
 
-    async def update_feedback(
-        self,
-        feedback_id: int,
-        data: FeedbackUpdateData,
-        *,
-        owner_id: int | None = None,
-    ) -> Feedback:
-        """Update feedback configuration with optional ownership enforcement."""
+    async def update_feedback(self, feedback_id: int, data: FeedbackUpdateData) -> Feedback:
+        """Update an existing feedback configuration."""
         feedback = await self._session.get(Feedback, feedback_id)
         if not feedback:
-            raise HTTPException(status_code=404, detail="Feedback not found")
-        _check_owner(owner_id, feedback.owner_id, "edit")
+            raise EntityNotFoundError("Feedback not found")
 
         if data.feedback_type is not None:
             feedback.feedback_type = _coerce_feedback_type(data.feedback_type)
@@ -92,24 +79,19 @@ class FeedbackRepository:
             if value is not None:
                 setattr(feedback, field_name, value)
 
-        self._session.add(feedback)
         await self._session.flush()
-        await self._session.refresh(feedback)
-        logger.info("feedback_updated", feedback_id=feedback_id, owner_id=owner_id)
+        logger.info("feedback_updated", feedback_id=feedback_id)
         return feedback
 
-    async def delete_feedback(self, feedback_id: int, *, owner_id: int | None = None) -> bool:
-        """Delete feedback configuration with optional ownership enforcement."""
+    async def delete_feedback(self, feedback_id: int) -> bool:
+        """Delete feedback configuration by ID, returning False if missing."""
         feedback = await self._session.get(Feedback, feedback_id)
         if not feedback:
-            if owner_id is not None:
-                raise HTTPException(status_code=404, detail="Feedback not found")
             return False
-        _check_owner(owner_id, feedback.owner_id, "delete")
 
         await self._session.delete(feedback)
         await self._session.flush()
-        logger.info("feedback_deleted", feedback_id=feedback_id, owner_id=owner_id)
+        logger.info("feedback_deleted", feedback_id=feedback_id)
         return True
 
     async def get_feedback_for_user(self, user_id: int) -> list[Feedback]:
@@ -129,12 +111,10 @@ class FeedbackRepository:
         return list(result.scalars().all())
 
     async def copy_feedback_to_user(self, feedback_id: int, user_id: int) -> Feedback:
-        """Copy an accessible feedback configuration to a user's local feedback."""
+        """Copy a feedback configuration to a user's local feedback."""
         original = await self._session.get(Feedback, feedback_id)
         if not original:
-            raise HTTPException(status_code=404, detail="Feedback not found")
-        if original.owner_id is not None and original.owner_id != user_id:
-            raise HTTPException(status_code=403, detail="Access denied to this feedback")
+            raise EntityNotFoundError("Feedback not found")
 
         new_feedback = Feedback(
             feedback_type=original.feedback_type,

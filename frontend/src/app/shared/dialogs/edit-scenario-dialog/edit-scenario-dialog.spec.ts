@@ -1,5 +1,4 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import {
   EditScenarioDialog,
@@ -24,13 +23,29 @@ describe('EditScenarioDialog', () => {
     },
   };
 
+  const getNameInput = (): HTMLInputElement =>
+    fixture.nativeElement.querySelector('input') as HTMLInputElement;
+
+  const getTextareas = (): HTMLTextAreaElement[] =>
+    Array.from(
+      fixture.nativeElement.querySelectorAll('textarea') as NodeListOf<HTMLTextAreaElement>,
+    );
+
+  const getButtonByText = (text: string): HTMLButtonElement => {
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
+    );
+    const match = buttons.find((b) => b.textContent?.includes(text));
+    if (!match) throw new Error(`Button "${text}" not found`);
+    return match;
+  };
+
   beforeEach(async () => {
     dialogRefSpy = jasmine.createSpyObj('MatDialogRef', ['close']);
 
     await TestBed.configureTestingModule({
       imports: [EditScenarioDialog],
       providers: [
-        provideAnimations(),
         { provide: MatDialogRef, useValue: dialogRefSpy },
         { provide: MAT_DIALOG_DATA, useValue: mockData },
       ],
@@ -41,37 +56,47 @@ describe('EditScenarioDialog', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
+  it('should create and render semantic form with scenario data', () => {
     expect(component).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('form.dialog-form')).toBeTruthy();
+    expect(getNameInput().value).toBe('Test Scenario');
+    const textareas = getTextareas();
+    expect(textareas[0].value).toBe('A test scenario description');
+    expect(textareas[1].value).toBe('Scenario overview text');
+    expect(textareas[3].value).toBe('Hello class');
   });
 
-  it('should initialize form with scenario data', () => {
-    expect(component.editForm.name().value()).toBe('Test Scenario');
-    expect(component.editForm.description().value()).toBe('A test scenario description');
-    expect(component.editForm.overview().value()).toBe('Scenario overview text');
-    expect(component.editForm.initial_prompt().value()).toBe('Hello class');
+  it('should close dialog without result when Cancel is clicked', () => {
+    getButtonByText('Cancel').click();
+    expect(dialogRefSpy.close).toHaveBeenCalledWith();
   });
 
-  describe('onCancel', () => {
-    it('should close dialog without result', () => {
-      component.onCancel();
-      expect(dialogRefSpy.close).toHaveBeenCalledWith();
-    });
+  it('should close dialog with updated model value when valid', () => {
+    const nameInput = getNameInput();
+    nameInput.value = 'Updated Scenario';
+    nameInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    getButtonByText('Save Changes').click();
+    expect(dialogRefSpy.close).toHaveBeenCalledWith(
+      jasmine.objectContaining({ name: 'Updated Scenario' }),
+    );
   });
 
-  describe('onSave', () => {
-    it('should close dialog with model value when valid', () => {
-      component.onSave();
-      expect(dialogRefSpy.close).toHaveBeenCalledWith(
-        jasmine.objectContaining({ name: 'Test Scenario' }),
-      );
-    });
+  it('should show error and disable save when name is cleared', () => {
+    const nameInput = getNameInput();
+    nameInput.value = '';
+    nameInput.dispatchEvent(new Event('input'));
+    nameInput.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
 
-    it('should not close when form is invalid', () => {
-      component.editForm.name().value.set('');
-      expect(component.editForm().invalid()).toBeTrue();
-      component.onSave();
-      expect(dialogRefSpy.close).not.toHaveBeenCalled();
-    });
+    expect(fixture.nativeElement.querySelector('mat-error')?.textContent?.trim()).toBe(
+      'Name is required',
+    );
+    expect(getButtonByText('Save Changes').disabled).toBeTrue();
+
+    const formEl = fixture.nativeElement.querySelector('form') as HTMLFormElement;
+    formEl.dispatchEvent(new Event('submit'));
+    expect(dialogRefSpy.close).not.toHaveBeenCalled();
   });
 });

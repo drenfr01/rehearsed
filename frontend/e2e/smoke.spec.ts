@@ -1,171 +1,101 @@
-import { test, expect, Page } from '@playwright/test';
+import { expect, Page, test } from '@playwright/test';
+import type { SummaryFeedbackApiResponse } from '../src/app/core/api';
+import {
+  fulfillJson,
+  loginThroughUi,
+  makeAgent,
+  makeScenario,
+  mockAuthRoutes,
+} from './fixtures/api-mocks';
 
-const MOCK_SCENARIO = {
-  id: 1,
-  name: 'Fish Tank',
-  description: 'Equal groups division discussion.',
-  overview: 'Practice eliciting student thinking about equal groups.',
-  system_instructions: 'Simulate 3rd-grade math classroom.',
-  initial_prompt: 'How many fish go in each tank?',
-  teaching_objectives: 'Press students to explain their grouping.',
-  created_at: '2026-01-01T00:00:00Z',
-  owner_id: null,
-  is_global: true,
-};
+const MOCK_SCENARIO = makeScenario();
+const MOCK_AGENT = makeAgent();
 
-const MOCK_AGENT = {
-  id: 'agent-maya',
-  name: 'Maya',
-  scenario_id: 1,
-  agent_personality_id: 1,
-  agent_personality: {
-    id: 1,
-    name: 'Curious',
-    personality_description: 'Eager to share visual grouping ideas.',
-    created_at: '2026-01-01T00:00:00Z',
-    owner_id: null,
-    is_global: true,
-  },
-  voice: 'Aoede',
-  display_text_color: 'teal',
-  avatar_gcs_uri: '',
-  objective: 'Understand division as equal groups.',
-  instructions: 'Respond concisely.',
-  constraints: 'Stay in character.',
-  context: 'Grade 3 math.',
-  created_at: '2026-01-01T00:00:00Z',
-  owner_id: null,
-  is_global: true,
-};
-
-async function mockAuthAndScenarios(page: Page) {
-  await page.route('**/api/v1/auth/login', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        access_token: 'mock-user-token',
-        token_type: 'bearer',
-        expires_at: '2099-01-01T00:00:00Z',
-        is_admin: false,
-      }),
-    });
-  });
-
-  await page.route('**/api/v1/auth/session', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        session_id: 'mock-session-1',
-        name: 'Test Session',
-        token: {
-          access_token: 'mock-session-token',
-          token_type: 'bearer',
-          expires_at: '2099-01-01T00:00:00Z',
-        },
-      }),
-    });
-  });
-
-  await page.route('**/api/v1/scenario/get-all', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify([MOCK_SCENARIO]),
-    });
-  });
-
-  await page.route('**/api/v1/scenario/set-current-by-id', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(MOCK_SCENARIO),
-    });
-  });
-
-  await page.route('**/api/v1/scenario/1/agents', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify([MOCK_AGENT]),
-    });
-  });
+function ssePayload(events: Array<{ event: string; data: Record<string, unknown> }>): string {
+  return events
+    .map((item) => `event: ${item.event}\ndata: ${JSON.stringify(item.data)}\n\n`)
+    .join('');
 }
 
-async function loginThroughUi(page: Page) {
-  await page.goto('/');
-  await page.getByPlaceholder('teacher@example.com').fill('teacher@example.com');
-  await page.getByPlaceholder('••••••••').fill('ValidPassword123!');
-  await page.getByRole('button', { name: /sign in/i }).click();
-  await expect(page).toHaveURL(/\/app\/scenario-selection/);
-}
-
-test('Classroom smoke flow: login, select scenario, SSE chat turn, feedback, and end session', async ({
-  page,
-}) => {
-  await mockAuthAndScenarios(page);
-
+async function mockClassroomSse(page: Page): Promise<void> {
   await page.route('**/api/v1/sessions', async (route) => {
-    await route.fulfill({
-      status: 201,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        id: 'mock-run-1',
-        scenario_id: 1,
-        mode: 'classroom',
-        orchestrator_backend: 'adk',
-      }),
-    });
+    if (route.request().method() === 'POST') {
+      await fulfillJson(
+        route,
+        {
+          id: 'run-e2e-1',
+          user_id: 2,
+          scenario_id: MOCK_SCENARIO.id,
+          mode: 'classroom',
+          orchestrator_backend: 'adk',
+          research_subject_id: 'subj_e2e',
+          app_version: 'test',
+          prompt_template_version: 'v1',
+          scenario_snapshot: {},
+          resolved_llm_config: {},
+          created_at: '2026-01-01T00:00:00Z',
+        },
+        201,
+      );
+      return;
+    }
+    await route.continue();
   });
 
-  await page.route('**/api/v1/sessions/mock-run-1/turn', async (route) => {
+  await page.route('**/api/v1/sessions/run-e2e-1/turn', async (route) => {
     const body = route.request().postDataJSON() as { turn_id: string; teacher_text: string };
-    const isInitial = body.teacher_text === 'How many fish go in each tank?';
-    const text = isInitial
-      ? 'I put 3 fish in each tank!'
+    const isInitial = body.teacher_text === MOCK_SCENARIO.initial_prompt;
+    const reply = isInitial
+      ? 'I think 12 divided by 3 gives 4 tanks.'
       : 'Because 4 tanks times 3 fish equals 12 fish!';
-    const feedback = isInitial ? [] : ['Nice move asking Maya to justify her grouping.'];
-
-    const sseBody = [
-      ': keep-alive\n\n',
-      `event: student_text_delta\ndata: ${JSON.stringify({ turn_id: body.turn_id, delta: text })}\n\n`,
-      `event: student_response\ndata: ${JSON.stringify({ turn_id: body.turn_id, student_id: 'agent-maya', student_name: 'Maya', text })}\n\n`,
-      ...(feedback.length > 0
-        ? [
-            `event: inline_feedback\ndata: ${JSON.stringify({ turn_id: body.turn_id, items: feedback })}\n\n`,
-          ]
-        : []),
-      `event: done\ndata: ${JSON.stringify({ turn_id: body.turn_id, status: 'completed', board_version: 0 })}\n\n`,
-    ].join('');
+    const feedback = isInitial
+      ? 'Ask students to explain what each number represents.'
+      : 'Nice move asking Maya to justify her grouping.';
 
     await route.fulfill({
       status: 200,
       contentType: 'text/event-stream',
-      body: sseBody,
+      body: ssePayload([
+        { event: 'student_text_delta', data: { turn_id: body.turn_id, delta: reply } },
+        {
+          event: 'student_response',
+          data: {
+            turn_id: body.turn_id,
+            student_id: MOCK_AGENT.id,
+            student_name: MOCK_AGENT.name,
+            text: reply,
+          },
+        },
+        { event: 'inline_feedback', data: { turn_id: body.turn_id, items: [feedback] } },
+        { event: 'done', data: { turn_id: body.turn_id, status: 'completed', board_version: 0 } },
+      ]),
     });
   });
 
-  await page.route('**/api/v1/sessions/mock-run-1/summary-feedback', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        run_id: 'mock-run-1',
-        summary_feedback: {
-          lesson_summary: 'Great division discussion with equal groups.',
-          key_moments: 'Students justified their tank counts clearly.',
-          overall_feedback: 'Strong questioning moves throughout.',
-          your_strengths: 'Open-ended prompts',
-          areas_for_growth: 'Invite peer critique',
-          next_steps: 'Ask another student to compare strategies.',
-          celebration: 'Awesome rehearsal!',
-        },
-      }),
+  await page.route('**/api/v1/sessions/run-e2e-1/summary-feedback', async (route) => {
+    await fulfillJson(route, {
+      run_id: 'run-e2e-1',
+      summary_feedback: {
+        lesson_summary: 'Great division discussion with equal groups.',
+        key_moments: 'Students justified their tank counts clearly.',
+        overall_feedback: 'Strong questioning moves throughout.',
+        your_strengths: 'Open-ended prompts',
+        areas_for_growth: 'Invite peer critique',
+        next_steps: 'Ask another student to compare strategies.',
+        celebration: 'Awesome rehearsal!',
+      },
     });
   });
+}
+
+test('Classroom smoke flow: login, select scenario, SSE turn, feedback, and end scenario', async ({
+  page,
+}) => {
+  await mockAuthRoutes(page, { scenarios: [MOCK_SCENARIO], agents: [MOCK_AGENT] });
+  await mockClassroomSse(page);
 
   await loginThroughUi(page);
+  await expect(page).toHaveURL(/\/app\/scenario-selection/);
 
   await expect(page.getByText('Fish Tank')).toBeVisible();
   await page.getByRole('button', { name: /view details/i }).click();
@@ -173,6 +103,7 @@ test('Classroom smoke flow: login, select scenario, SSE chat turn, feedback, and
 
   await page.getByRole('button', { name: /begin simulation/i }).click();
   await expect(page).toHaveURL(/\/app\/classroom/);
+  await expect(page.getByText('I think 12 divided by 3 gives 4 tanks.')).toBeVisible();
 
   await page
     .getByPlaceholder('Type your response or question to the students...')
@@ -182,14 +113,14 @@ test('Classroom smoke flow: login, select scenario, SSE chat turn, feedback, and
   await expect(page.getByText('Because 4 tanks times 3 fish equals 12 fish!')).toBeVisible();
   await expect(page.getByText('Nice move asking Maya to justify her grouping.')).toBeVisible();
 
-  await page.getByRole('button', { name: /^end session$/i }).click();
+  await page.getByRole('button', { name: /^end$/i }).click();
   await expect(page.getByText('Great division discussion with equal groups.')).toBeVisible();
 });
 
 test('1-on-1 Live smoke flow: setup, WS connect, text turn, and summary feedback', async ({
   page,
 }) => {
-  await mockAuthAndScenarios(page);
+  await mockAuthRoutes(page, { scenarios: [MOCK_SCENARIO], agents: [MOCK_AGENT] });
 
   await page.routeWebSocket('**/api/v1/gemini-live/ws**', (ws) => {
     ws.onMessage((raw) => {
@@ -214,24 +145,22 @@ test('1-on-1 Live smoke flow: setup, WS connect, text turn, and summary feedback
   });
 
   await page.route('**/api/v1/gemini-live/summary-feedback', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        summary_feedback: {
-          lesson_summary: 'Focused 1-on-1 rehearsal with Maya.',
-          key_moments: 'Maya explained her dealing strategy.',
-          overall_feedback: 'Clear and supportive prompts.',
-          your_strengths: 'Warm tone',
-          areas_for_growth: 'Ask about remainders',
-          next_steps: 'Try a larger total.',
-          celebration: 'Well done!',
-        },
-      }),
-    });
+    const response: SummaryFeedbackApiResponse = {
+      summary_feedback: {
+        lesson_summary: 'Focused 1-on-1 rehearsal with Maya.',
+        key_moments: 'Maya explained her dealing strategy.',
+        overall_feedback: 'Clear and supportive prompts.',
+        your_strengths: 'Warm tone',
+        areas_for_growth: 'Ask about remainders',
+        next_steps: 'Try a larger total.',
+        celebration: 'Well done!',
+      },
+    };
+    await fulfillJson(route, response);
   });
 
   await loginThroughUi(page);
+  await expect(page).toHaveURL(/\/app\/scenario-selection/);
 
   await page.goto('/app/one-on-one-setup');
   await page.getByRole('combobox').click();

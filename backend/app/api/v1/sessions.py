@@ -1,24 +1,25 @@
 """Simulation practice run API endpoints decoupled from login auth sessions."""
 
-import uuid
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
-from app.api.v1.auth import get_current_user_from_any_token
 from app.api.v1.deps import (
     SummaryFeedbackGenerator,
+    TurnExecutionDeps,
     assert_scenario_access,
     get_classroom_orchestrator,
+    get_current_user_from_any_token,
     get_database_service,
+    get_simulation_session_service,
     get_summary_feedback_generator,
-    get_text_to_speech_service,
-    get_uow,
+    get_turn_execution_deps,
 )
 from app.core.adk.summary_feedback import SessionSummaryRequest
-from app.core.config import compute_research_subject_id, settings
-from app.core.protocols import ClassroomOrchestrator, TextToSpeech
-from app.models.scenario import Scenario
+from app.core.config import settings
+from app.core.limiter import limiter
+from app.core.protocols import ClassroomOrchestrator
 from app.models.simulation import OrchestratorBackend, SimulationSession
 from app.models.user import User
 from app.schemas.simulation import (
@@ -30,153 +31,107 @@ from app.schemas.simulation import (
     SessionTurnRequest,
     SimulationSessionCreateRequest,
     SimulationSessionResponse,
+    SimulationSessionSummaryResponse,
 )
 from app.services.database.base import DatabaseService
 from app.services.database.simulation_session import TurnLeaseResult, TurnLeaseState
 from app.services.database.uow import UnitOfWork
 from app.services.session_turn import SessionTurnParams, execute_session_turn_events, stream_with_heartbeats
+from app.services.simulation_session_service import SimulationSessionService
 
 router = APIRouter()
 
 
-def _to_response(run: SimulationSession) -> SimulationSessionResponse:
-    """Map a SimulationSession ORM instance to its response DTO."""
-    return SimulationSessionResponse(
-        id=run.id,
-        user_id=run.user_id,
-        scenario_id=run.scenario_id,
-        mode=run.mode,
-        orchestrator_backend=run.orchestrator_backend,
-        research_subject_id=run.research_subject_id,
-        app_version=run.app_version,
-        prompt_template_version=run.prompt_template_version,
-        scenario_snapshot=run.scenario_snapshot,
-        resolved_llm_config=run.resolved_llm_config,
-        created_at=run.created_at,
-    )
+def _require_user_id(user: User) -> int:
+    """Return authenticated user ID or raise 401 when unexpectedly missing."""
+    if user.id is None:
+        raise HTTPException(status_code=401, detail="Invalid authentication credentials")
+    return user.id
 
 
-async def _build_scenario_snapshot(uow: UnitOfWork, scenario: Scenario) -> dict[str, object]:
-    """Capture an immutable snapshot of a scenario, its agents, and its feedback configs."""
-    assert scenario.id is not None  # noqa: S101
-    agents = await uow.agents.get_agents_by_scenario(scenario.id)
-    inline_fb = await uow.feedback.get_feedback_by_type("inline", scenario.id)
-    summary_fb = await uow.feedback.get_feedback_by_type("summary", scenario.id)
+def _snapshot_scenario_id(run: SimulationSession) -> int:
+    """Resolve scenario ID from the live FK or frozen ``scenario_snapshot``."""
+    if run.scenario_id is not None:
+        return run.scenario_id
+    snap_scenario = (run.scenario_snapshot or {}).get("scenario")
+    if isinstance(snap_scenario, dict) and snap_scenario.get("id") is not None:
+        return int(snap_scenario["id"])
+    return 0
 
+
+def _snapshot_student_names(run: SimulationSession) -> dict[str, str]:
+    """Build ``agent_id -> display_name`` mapping from a run's frozen snapshot."""
+    agents = (run.scenario_snapshot or {}).get("agents")
+    if not isinstance(agents, list):
+        return {}
     return {
-        "scenario": {
-            "id": scenario.id,
-            "name": scenario.name,
-            "description": scenario.description,
-            "overview": scenario.overview,
-            "system_instructions": scenario.system_instructions,
-            "initial_prompt": scenario.initial_prompt,
-            "teaching_objectives": scenario.teaching_objectives or "",
-            "whiteboard_enabled": scenario.whiteboard_enabled,
-            "in_the_moment_feedback_enabled": scenario.in_the_moment_feedback_enabled,
-            "initial_whiteboard_state": scenario.initial_whiteboard_state,
-            "representation_rules": scenario.representation_rules,
-        },
-        "agents": [
-            {
-                "id": a.id,
-                "name": a.name,
-                "personality": a.agent_personality.personality_description if a.agent_personality else "",
-                "voice": a.voice.voice_name if a.voice else "",
-                "display_text_color": a.display_text_color,
-                "objective": a.objective,
-                "instructions": a.instructions,
-                "constraints": a.constraints,
-                "context": a.context,
-            }
-            for a in agents
-        ],
-        "feedback": {
-            "inline": inline_fb.model_dump(mode="json") if inline_fb is not None else None,
-            "summary": summary_fb.model_dump(mode="json") if summary_fb is not None else None,
-        },
+        str(agent["id"]): str(agent["name"])
+        for agent in agents
+        if isinstance(agent, dict) and agent.get("id") and agent.get("name")
     }
 
 
-async def _get_owned_run(uow: UnitOfWork, run_id: str, user_id: int) -> SimulationSession:
-    """Load a run and enforce ownership (404 if missing, 403 if owned by another user)."""
+async def _get_owned_run_with_access(uow: UnitOfWork, run_id: str, user_id: int) -> SimulationSession:
+    """Load run, verify ownership, and verify live scenario access when still linked."""
     run = await uow.simulation_sessions.get_run(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Simulation session not found")
     if run.user_id != user_id:
         raise HTTPException(status_code=403, detail="Access denied to this simulation session")
+    if run.scenario_id is not None:
+        scenario = await uow.scenarios.get_scenario(run.scenario_id)
+        if scenario is not None:
+            assert_scenario_access(scenario, user_id)
     return run
 
 
 @router.post("", response_model=SimulationSessionResponse, status_code=status.HTTP_201_CREATED)
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["create_simulation_session"][0])
 async def create_simulation_session(
+    request: Request,
     body: SimulationSessionCreateRequest,
     user: User = Depends(get_current_user_from_any_token),
-    uow: UnitOfWork = Depends(get_uow),
+    service: SimulationSessionService = Depends(get_simulation_session_service),
 ) -> SimulationSessionResponse:
     """Create a new simulation run with frozen scenario and LLM configuration snapshots."""
-    assert user.id is not None  # noqa: S101
-    scenario = assert_scenario_access(await uow.scenarios.get_scenario(body.scenario_id), user.id)
-    assert scenario.id is not None  # noqa: S101
-
-    snapshot = await _build_scenario_snapshot(uow, scenario)
-    llm_snapshot = await uow.agent_llm_config.get_all_configs_with_models()
-    backend = body.orchestrator_backend or OrchestratorBackend(settings.ORCHESTRATOR_BACKEND)
-
-    run = SimulationSession(
-        id=str(uuid.uuid4()),
-        user_id=user.id,
-        scenario_id=scenario.id,
-        mode=body.mode,
-        scenario_snapshot=snapshot,
-        orchestrator_backend=backend,
-        research_subject_id=compute_research_subject_id(user.id),
-        app_version=settings.APP_VERSION,
-        prompt_template_version=settings.PROMPT_TEMPLATE_VERSION,
-        resolved_llm_config=llm_snapshot,
-    )
-    created = await uow.simulation_sessions.create_run(run)
-
-    if scenario.whiteboard_enabled:
-        await uow.simulation_sessions.init_whiteboard_state(created.id, scenario.initial_whiteboard_state)
-
-    return _to_response(created)
+    return await service.create_run(body, user)
 
 
-@router.get("", response_model=list[SimulationSessionResponse])
+@router.get("", response_model=list[SimulationSessionSummaryResponse])
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["list_simulation_sessions"][0])
 async def list_simulation_sessions(
+    request: Request,
+    limit: int = Query(default=50, ge=1, le=200, description="Maximum number of runs to return"),
+    offset: int = Query(default=0, ge=0, description="Number of runs to skip"),
     user: User = Depends(get_current_user_from_any_token),
-    uow: UnitOfWork = Depends(get_uow),
-) -> list[SimulationSessionResponse]:
-    """List simulation runs owned by the authenticated user."""
-    assert user.id is not None  # noqa: S101
-    runs = await uow.simulation_sessions.list_runs_for_user(user.id)
-    return [_to_response(r) for r in runs]
+    service: SimulationSessionService = Depends(get_simulation_session_service),
+) -> list[SimulationSessionSummaryResponse]:
+    """List paginated summaries of simulation runs owned by the authenticated user."""
+    return await service.list_runs(user, limit=limit, offset=offset)
 
 
 @router.get("/{run_id}", response_model=SimulationSessionResponse)
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["get_simulation_session"][0])
 async def get_simulation_session(
+    request: Request,
     run_id: str,
     user: User = Depends(get_current_user_from_any_token),
-    uow: UnitOfWork = Depends(get_uow),
+    service: SimulationSessionService = Depends(get_simulation_session_service),
 ) -> SimulationSessionResponse:
     """Fetch a single simulation run owned by the authenticated user."""
-    assert user.id is not None  # noqa: S101
-    run = await _get_owned_run(uow, run_id, user.id)
-    return _to_response(run)
+    return await service.get_run(run_id, user)
 
 
 @router.delete("/{run_id}", response_model=DeleteSimulationSessionResponse)
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["delete_simulation_session"][0])
 async def delete_simulation_session(
+    request: Request,
     run_id: str,
     user: User = Depends(get_current_user_from_any_token),
-    uow: UnitOfWork = Depends(get_uow),
+    service: SimulationSessionService = Depends(get_simulation_session_service),
 ) -> DeleteSimulationSessionResponse:
     """Delete a simulation run owned by the authenticated user (cascades child records)."""
-    assert user.id is not None  # noqa: S101
-    run = await _get_owned_run(uow, run_id, user.id)
-    await uow.simulation_sessions.delete_run(run)
-    return DeleteSimulationSessionResponse(message="Simulation session deleted successfully")
+    return await service.delete_run(run_id, user)
 
 
 async def _prepare_turn_lease(
@@ -186,12 +141,8 @@ async def _prepare_turn_lease(
     body: SessionTurnRequest,
 ) -> tuple[SimulationSession, int, TurnLeaseResult]:
     """Run short Tx 1 validating ownership, backend pinning, and turn idempotency lease."""
-    if not body.teacher_text.strip():
-        raise HTTPException(status_code=422, detail="teacher_text must not be empty")
-
     async with database_service.unit_of_work() as uow:
-        run = await _get_owned_run(uow, run_id, user_id)
-        assert_scenario_access(await uow.scenarios.get_scenario(run.scenario_id), user_id)
+        run = await _get_owned_run_with_access(uow, run_id, user_id)
         if str(run.orchestrator_backend) != OrchestratorBackend.ADK.value:
             raise HTTPException(
                 status_code=409,
@@ -218,30 +169,30 @@ async def _prepare_turn_lease(
         }
     },
 )
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["stream_session_turn"][0])
 async def stream_session_turn(
+    request: Request,
     run_id: str,
     body: SessionTurnRequest,
     user: User = Depends(get_current_user_from_any_token),
-    database_service: DatabaseService = Depends(get_database_service),
-    orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
-    tts_service: TextToSpeech = Depends(get_text_to_speech_service),
+    deps: TurnExecutionDeps = Depends(get_turn_execution_deps),
 ) -> StreamingResponse:
     """Execute or replay an ADK classroom turn over Server-Sent Events."""
-    assert user.id is not None  # noqa: S101
-    run, board_version, lease = await _prepare_turn_lease(database_service, run_id, user.id, body)
+    user_id = _require_user_id(user)
+    run, board_version, lease = await _prepare_turn_lease(deps.database_service, run_id, user_id, body)
     params = SessionTurnParams(
         run_id=run_id,
-        user_id=user.id,
-        scenario_id=run.scenario_id,
+        user_id=user_id,
+        scenario_id=_snapshot_scenario_id(run),
         body=body,
         board_version=board_version,
         lease=lease,
     )
     event_source = execute_session_turn_events(
         params,
-        orchestrator=orchestrator,
-        tts_service=tts_service,
-        database_service=database_service,
+        orchestrator=deps.orchestrator,
+        tts_service=deps.tts_service,
+        database_service=deps.database_service,
     )
     return StreamingResponse(
         stream_with_heartbeats(event_source, heartbeat_interval=settings.SSE_HEARTBEAT_INTERVAL_SECONDS),
@@ -255,18 +206,22 @@ async def stream_session_turn(
 
 
 @router.get("/{run_id}/messages", response_model=SessionMessagesResponse)
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["get_session_messages"][0])
 async def get_session_messages(
+    request: Request,
     run_id: str,
     user: User = Depends(get_current_user_from_any_token),
-    uow: UnitOfWork = Depends(get_uow),
+    database_service: DatabaseService = Depends(get_database_service),
     orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
 ) -> SessionMessagesResponse:
     """Return ADK conversation messages, inline coaching notes, and board version."""
-    assert user.id is not None  # noqa: S101
-    run = await _get_owned_run(uow, run_id, user.id)
-    assert_scenario_access(await uow.scenarios.get_scenario(run.scenario_id), user.id)
-    board_version = await uow.simulation_sessions.get_whiteboard_version(run_id)
-    snapshot = await orchestrator.get_session_snapshot(run_id, user.id)
+    user_id = _require_user_id(user)
+    # Close Tx 1 before calling orchestrator so we never hold two pool connections simultaneously.
+    async with database_service.unit_of_work() as uow:
+        await _get_owned_run_with_access(uow, run_id, user_id)
+        board_version = await uow.simulation_sessions.get_whiteboard_version(run_id)
+
+    snapshot: dict[str, Any] = await orchestrator.get_session_snapshot(run_id, user_id)
     return SessionMessagesResponse(
         run_id=run_id,
         board_version=board_version,
@@ -276,7 +231,9 @@ async def get_session_messages(
 
 
 @router.post("/{run_id}/summary-feedback", response_model=SessionSummaryFeedbackResponse)
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["create_session_summary_feedback"][0])
 async def create_session_summary_feedback(
+    request: Request,
     run_id: str,
     user: User = Depends(get_current_user_from_any_token),
     database_service: DatabaseService = Depends(get_database_service),
@@ -284,18 +241,27 @@ async def create_session_summary_feedback(
     summary_generator: SummaryFeedbackGenerator = Depends(get_summary_feedback_generator),
 ) -> SessionSummaryFeedbackResponse:
     """Generate unified summary feedback reading directly from server-side ADK events."""
-    assert user.id is not None  # noqa: S101
+    user_id = _require_user_id(user)
     async with database_service.unit_of_work() as uow:
-        run = await _get_owned_run(uow, run_id, user.id)
-        assert_scenario_access(await uow.scenarios.get_scenario(run.scenario_id), user.id)
+        run = await _get_owned_run_with_access(uow, run_id, user_id)
         scenario_id = run.scenario_id
+        scenario_snapshot = dict(run.scenario_snapshot or {})
+        research_subject_id = run.research_subject_id
+        student_names = _snapshot_student_names(run)
 
-    snapshot = await orchestrator.get_session_snapshot(run_id, user.id)
+    snapshot = await orchestrator.get_session_snapshot(run_id, user_id)
     summary_request = SessionSummaryRequest(
         run_id=run_id,
         scenario_id=scenario_id,
         messages=list(snapshot.get("messages", [])),
         inline_feedback=list(snapshot.get("inline_feedback", [])),
+        scenario_snapshot=scenario_snapshot,
+        research_subject_id=research_subject_id,
+        student_names=student_names,
     )
-    summary = await summary_generator(summary_request, database_service=database_service)
+    summary = await summary_generator(
+        summary_request,
+        database_service=database_service,
+        client=getattr(request.app.state, "genai_client", None),
+    )
     return SessionSummaryFeedbackResponse(run_id=run_id, summary_feedback=summary)

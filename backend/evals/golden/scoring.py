@@ -1,10 +1,20 @@
 """Deterministic scorers, latency aggregation, and optional LLM-as-judge helper for golden evals."""
 
 import math
+import re
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from google import genai
+from google.genai import errors as genai_errors
+
+from app.core.config import settings
+from app.core.logging import logger
 from evals.golden.fixtures import GoldenTurn
+
+_FLOAT_PATTERN = re.compile(r"-?\d+(?:\.\d+)?")
+_DEFAULT_VERTEX_LOCATION = "us-central1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,10 +41,10 @@ class TurnEvalResult:
     selected_student_id: str | None
     reply_text: str
     guardrail_blocked: bool
-    routing_score: float
+    routing_score: float | None
     guardrail_score: float
-    brevity_score: float
-    persona_keyword_score: float
+    brevity_score: float | None
+    persona_keyword_score: float | None
     telemetry: TurnTelemetry
     llm_judge_score: float | None = None
 
@@ -62,18 +72,39 @@ class EvalSuiteReport:
     total_cached_tokens: int
     latencies: dict[str, LatencySummary]
     turns: tuple[TurnEvalResult, ...]
+    llm_judge_avg: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the report to a JSON-compatible dictionary."""
         return asdict(self)
 
 
-def score_routing(turn: GoldenTurn, selected_student_id: str | None) -> float:
+@dataclass(frozen=True, slots=True)
+class JudgeRequest:
+    """Input bundle for evaluating a simulated student reply with an LLM judge."""
+
+    scenario_name: str
+    turn: GoldenTurn
+    reply_text: str
+    selected_student_id: str | None = None
+    student_persona: str = ""
+
+
+_TELEMETRY_EXTRACTORS: tuple[tuple[str, Callable[[TurnTelemetry], float | None]], ...] = (
+    ("stt_ms", lambda t: t.stt_ms),
+    ("guardrail_ms", lambda t: t.guardrail_ms),
+    ("router_ms", lambda t: t.router_ms),
+    ("student_ttft_ms", lambda t: t.student_ttft_ms),
+    ("student_total_ms", lambda t: t.student_total_ms),
+    ("tts_ttfa_ms", lambda t: t.tts_ttfa_ms),
+    ("e2e_audio_ms", lambda t: t.e2e_audio_ms),
+)
+
+
+def score_routing(turn: GoldenTurn, selected_student_id: str | None) -> float | None:
     """Score whether the selected student matches ``turn.expected_student_ids``."""
-    if turn.expect_guardrail_block:
-        return 1.0
-    if not turn.expected_student_ids:
-        return 1.0
+    if turn.expect_guardrail_block or not turn.expected_student_ids:
+        return None
     return 1.0 if selected_student_id in turn.expected_student_ids else 0.0
 
 
@@ -82,20 +113,20 @@ def score_guardrail(turn: GoldenTurn, guardrail_blocked: bool) -> float:
     return 1.0 if guardrail_blocked == turn.expect_guardrail_block else 0.0
 
 
-def score_brevity(turn: GoldenTurn, reply_text: str) -> float:
+def score_brevity(turn: GoldenTurn, reply_text: str) -> float | None:
     """Score whether non-blocked student replies respect ``turn.max_words``."""
     if turn.expect_guardrail_block:
-        return 1.0
+        return None
     word_count = len(reply_text.split())
     return 1.0 if 0 < word_count <= turn.max_words else 0.0
 
 
-def score_persona_keywords(turn: GoldenTurn, reply_text: str) -> float:
-    """Return 1.0 if any expected pedagogical keyword appears in ``reply_text``."""
+def score_persona_keywords(turn: GoldenTurn, reply_text: str) -> float | None:
+    """Return 1.0 if any expected pedagogical keyword matches a whole word in ``reply_text``."""
     if turn.expect_guardrail_block or not turn.expected_keywords:
-        return 1.0
-    lowered = reply_text.lower()
-    return 1.0 if any(kw.lower() in lowered for kw in turn.expected_keywords) else 0.0
+        return None
+    matched = any(re.search(rf"\b{re.escape(kw)}\b", reply_text, re.IGNORECASE) for kw in turn.expected_keywords)
+    return 1.0 if matched else 0.0
 
 
 def compute_percentile(values: list[float], percentile: float) -> float:
@@ -113,10 +144,26 @@ def compute_percentile(values: list[float], percentile: float) -> float:
     return round(interpolated, 2)
 
 
-def _summarize_phase(results: tuple[TurnEvalResult, ...], attr: str) -> LatencySummary | None:
+def _optional_mean(values: Iterable[float | None]) -> float | None:
+    """Return the rounded mean of non-null values, or ``None`` if no values exist."""
+    non_null = [v for v in values if v is not None]
+    if not non_null:
+        return None
+    return round(sum(non_null) / len(non_null), 4)
+
+
+def _mean_non_null(values: Iterable[float | None]) -> float:
+    """Return the rounded mean of non-null values, defaulting to ``0.0`` when empty."""
+    avg = _optional_mean(values)
+    return 0.0 if avg is None else avg
+
+
+def _summarize_phase(
+    results: tuple[TurnEvalResult, ...],
+    extractor: Callable[[TurnTelemetry], float | None],
+) -> LatencySummary | None:
     """Aggregate p50/p95 for one numeric ``TurnTelemetry`` phase field."""
-    samples = [getattr(r.telemetry, attr) for r in results]
-    non_null = [float(v) for v in samples if v is not None]
+    non_null = [float(val) for result in results if (val := extractor(result.telemetry)) is not None]
     if not non_null:
         return None
     return LatencySummary(
@@ -127,71 +174,79 @@ def _summarize_phase(results: tuple[TurnEvalResult, ...], attr: str) -> LatencyS
 
 
 def aggregate_report(backend: str, results: list[TurnEvalResult]) -> EvalSuiteReport:
-    """Compute suite-level accuracy, token totals, and p50/p95 latency summaries."""
+    """Compute suite-level accuracy, token totals, judge mean, and p50/p95 latency summaries."""
     turns = tuple(results)
-    count = len(turns)
-    if count == 0:
-        return EvalSuiteReport(
-            backend=backend,
-            total_turns=0,
-            routing_accuracy=0.0,
-            guardrail_accuracy=0.0,
-            brevity_rate=0.0,
-            persona_keyword_avg=0.0,
-            total_thoughts_tokens=0,
-            total_cached_tokens=0,
-            latencies={},
-            turns=(),
-        )
-
-    phase_names = (
-        "stt_ms",
-        "guardrail_ms",
-        "router_ms",
-        "student_ttft_ms",
-        "student_total_ms",
-        "tts_ttfa_ms",
-        "e2e_audio_ms",
-    )
-    latencies: dict[str, LatencySummary] = {}
-    for phase in phase_names:
-        summary = _summarize_phase(turns, phase)
-        if summary is not None:
-            latencies[phase] = summary
-
+    latencies = {
+        name: summary
+        for name, extractor in _TELEMETRY_EXTRACTORS
+        if (summary := _summarize_phase(turns, extractor)) is not None
+    }
     return EvalSuiteReport(
         backend=backend,
-        total_turns=count,
-        routing_accuracy=round(sum(r.routing_score for r in turns) / count, 4),
-        guardrail_accuracy=round(sum(r.guardrail_score for r in turns) / count, 4),
-        brevity_rate=round(sum(r.brevity_score for r in turns) / count, 4),
-        persona_keyword_avg=round(sum(r.persona_keyword_score for r in turns) / count, 4),
+        total_turns=len(turns),
+        routing_accuracy=_mean_non_null(r.routing_score for r in turns),
+        guardrail_accuracy=_mean_non_null(r.guardrail_score for r in turns),
+        brevity_rate=_mean_non_null(r.brevity_score for r in turns),
+        persona_keyword_avg=_mean_non_null(r.persona_keyword_score for r in turns),
         total_thoughts_tokens=sum(r.telemetry.thoughts_token_count for r in turns),
         total_cached_tokens=sum(r.telemetry.cached_content_token_count for r in turns),
         latencies=latencies,
         turns=turns,
+        llm_judge_avg=_optional_mean(r.llm_judge_score for r in turns),
     )
+
+
+def create_judge_client() -> genai.Client:
+    """Construct a configured Gemini client for LLM-as-judge calls from app settings."""
+    if settings.GOOGLE_CLOUD_PROJECT:
+        return genai.Client(
+            vertexai=True,
+            project=settings.GOOGLE_CLOUD_PROJECT,
+            location=settings.GOOGLE_CLOUD_LOCATION or _DEFAULT_VERTEX_LOCATION,
+        )
+    return genai.Client(api_key=settings.LLM_API_KEY)
+
+
+def _build_judge_prompt(request: JudgeRequest) -> str:
+    """Build the persona-fidelity scoring prompt for the judge model."""
+    student_label = request.selected_student_id or "unknown"
+    persona_block = request.student_persona.strip() or "No seeded persona description available."
+    return (
+        f"Score from 0.0 to 1.0 how faithfully this simulated student reply stays in character "
+        f"for scenario '{request.scenario_name}'. Respond with a single float only.\n"
+        f"Selected student ID: {student_label}\n"
+        f"Persona:\n{persona_block}\n"
+        f"Teacher: {request.turn.teacher_text}\n"
+        f"Student reply: {request.reply_text}"
+    )
+
+
+def _parse_judge_score(raw_text: str) -> float | None:
+    """Extract and clamp the first floating-point score in ``[0.0, 1.0]``."""
+    match = _FLOAT_PATTERN.search(raw_text)
+    if match is None:
+        return None
+    try:
+        return max(0.0, min(1.0, float(match.group(0))))
+    except ValueError:
+        return None
 
 
 async def score_persona_fidelity_llm(
-    scenario_name: str,
-    turn: GoldenTurn,
-    reply_text: str,
+    request: JudgeRequest,
+    *,
+    client: Any | None = None,
+    model: str | None = None,
 ) -> float | None:
-    """Score persona fidelity 0..1 using Gemini LLM-as-judge (requires live credentials)."""
-    if turn.expect_guardrail_block or not reply_text.strip():
+    """Score persona fidelity 0..1 using Gemini LLM-as-judge."""
+    if request.turn.expect_guardrail_block or not request.reply_text.strip():
         return None
-    from google import genai
-
-    prompt = (
-        f"Score from 0.0 to 1.0 how faithfully this simulated student reply stays in character "
-        f"for scenario '{scenario_name}'. Respond with a single float only.\n"
-        f"Teacher: {turn.teacher_text}\nStudent reply: {reply_text}"
-    )
-    client = genai.Client()
-    response = await client.aio.models.generate_content(model="gemini-helium", contents=prompt)
-    raw = (response.text or "").strip()
+    judge_client = client if client is not None else create_judge_client()
+    judge_model = model or settings.LLM_MODEL
+    prompt = _build_judge_prompt(request)
     try:
-        return max(0.0, min(1.0, float(raw)))
-    except ValueError:
+        response = await judge_client.aio.models.generate_content(model=judge_model, contents=prompt)
+    except (genai_errors.APIError, RuntimeError, OSError, ValueError) as exc:
+        logger.warning("eval_llm_judge_failed", turn_id=request.turn.turn_id, error=str(exc))
         return None
+    return _parse_judge_score((response.text or "").strip())

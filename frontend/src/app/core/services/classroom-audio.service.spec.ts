@@ -27,4 +27,13 @@ describe('ClassroomAudioService', () => {
     expect(service.playingKey()).toBeNull();
     expect(service.isPlaying()).toBeFalse();
   });
+
+  it('caches recorded audio blobs keyed by message audio key and clears them on clearCache', () => {
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/webm' });
+    service.cacheBlob('user-t1', blob);
+    expect(service.hasAudio('user-t1')).toBeTrue();
+
+    service.clearCache();
+    expect(service.hasAudio('user-t1')).toBeFalse();
+  });
 });

@@ -499,3 +499,82 @@ class TestTelemetryAndTaskRegistry:
                 mock_inst.instrument.assert_called_once()
         finally:
             telemetry_mod._state.instrumented = original_state
+
+    async def test_observed_adk_functions_do_not_serialize_genai_client_inputs(self):
+        """Regression: Langfuse @observe must not deepcopy genai.Client / AsyncHttpx2Client."""
+        import asyncio
+        import gc
+        import json
+        from contextlib import nullcontext
+
+        from langfuse._utils.serializer import EventSerializer
+
+        from app.core.adk.inline_feedback import InlineFeedbackRequest, generate_and_persist_inline_feedback
+        from app.core.adk.models import build_vertex_client
+
+        client = build_vertex_client(project="test-proj", location="global")
+        _ = client.aio.decisions
+        _ = client._api_client._async_httpx_client._client_for_running_loop()
+
+        captured_inputs: list[object] = []
+
+        class _FakeLangfuseClient:
+            def start_as_current_observation(self, *, input=None, **_kwargs):
+                captured_inputs.append(input)
+                json.dumps(input, cls=EventSerializer)
+                span = MagicMock()
+                return nullcontext(span)
+
+        loop = asyncio.get_running_loop()
+        loop_exceptions: list[dict[str, object]] = []
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, context: loop_exceptions.append(context))
+
+        fake_db = MagicMock()
+        fake_uow = MagicMock()
+        fake_uow.simulation_sessions.upsert_inline_feedback = AsyncMock()
+        fake_db.unit_of_work.return_value.__aenter__ = AsyncMock(return_value=fake_uow)
+        fake_db.unit_of_work.return_value.__aexit__ = AsyncMock(return_value=False)
+
+        inline_request = InlineFeedbackRequest(
+            session_id="run-1",
+            turn_id="turn-1",
+            model_name="gemini-helium",
+            thinking_level=ThinkingLevel.LOW,
+            config=load_seed_inline_feedback_config("Systems of Linear Equations"),
+            teacher_text="Why do the slopes differ?",
+            student_name="Ash",
+            student_reply="Because one is negative.",
+        )
+
+        try:
+            with (
+                patch("langfuse._client.observe.get_client", return_value=_FakeLangfuseClient()),
+                patch.object(
+                    client.aio.models,
+                    "generate_content",
+                    new=AsyncMock(return_value=SimpleNamespace(text='{"feedback_items": ["Nice probe."]}')),
+                ),
+            ):
+                await route_student_with_llm(
+                    client=client,
+                    model_name=GEMINI_DECISION_2_MODEL,
+                    teacher_text="Explain?",
+                    students=(_SLE_STUDENTS[0],),
+                )
+                items = await generate_and_persist_inline_feedback(
+                    inline_request,
+                    client=client,
+                    database_service=fake_db,
+                )
+
+            assert items == ["Nice probe."]
+            gc.collect()
+            await asyncio.sleep(0)
+            await client.aio.aclose()
+            client.close()
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+        assert captured_inputs == [None, None]
+        assert loop_exceptions == []

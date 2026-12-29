@@ -4,6 +4,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { AgentResponse, ScenarioWithOwnerResponse } from '@core/api';
 import { FeedbackStatus, Message } from '@core/models/chat-graph.model';
 import { ChatGraphService } from '@core/services/chat-graph.service';
+import { ClassroomAudioService } from '@core/services/classroom-audio.service';
 import { ScenarioService } from '@core/services/scenario.service';
 import { of } from 'rxjs';
 import { Classroom } from './classroom';
@@ -134,5 +135,81 @@ describe('Classroom', () => {
     (fixture.componentInstance as unknown as { onEndScenario: () => void }).onEndScenario();
     expect(chatGraphSpy.endSessionAndFetchSummary).toHaveBeenCalledTimes(1);
     expect(dialogSpy.open).toHaveBeenCalledTimes(1);
+  });
+
+  it('auto-scrolls classroom chat to bottom when a new student response appears', () => {
+    const messagesEl = (fixture.nativeElement as HTMLElement).querySelector(
+      '.messages-container',
+    ) as HTMLElement;
+    messagesEl.style.height = '80px';
+    messagesEl.style.overflowY = 'auto';
+    messagesEl.scrollTop = 0;
+
+    messagesSignal.set([
+      { role: 'user', content: 'Why 4 tanks?', turn_id: 't1' },
+      { role: 'assistant', student_name: 'Maya', content: 'Because 12 / 3 = 4.', turn_id: 't1' },
+      { role: 'user', content: 'Can you explain what the 3 means?', turn_id: 't2' },
+      {
+        role: 'assistant',
+        student_name: 'Maya',
+        content: 'There are 3 fish in each of the 4 tanks.',
+        turn_id: 't2',
+      },
+    ]);
+    fixture.detectChanges();
+
+    expect(messagesEl.scrollHeight).toBeGreaterThan(messagesEl.clientHeight);
+    expect(messagesEl.scrollTop).toBeGreaterThan(0);
+    expect(messagesEl.scrollTop + messagesEl.clientHeight).toBeGreaterThanOrEqual(
+      messagesEl.scrollHeight - 2,
+    );
+  });
+
+  it('keeps prior immediate feedback visible while pending and auto-scrolls feedback downward', () => {
+    const feedbackEl = (fixture.nativeElement as HTMLElement).querySelector(
+      '.feedback-content',
+    ) as HTMLElement;
+    feedbackEl.style.height = '80px';
+    feedbackEl.style.overflowY = 'auto';
+    feedbackEl.scrollTop = 0;
+
+    inlineFeedbackSignal.set([
+      'Turn 1 feedback: Great open-ended question to launch the discussion.',
+      'Turn 2 feedback: Nice follow-up asking Maya to connect 3 to fish per tank.',
+    ]);
+    feedbackStatusSignal.set('pending');
+    fixture.detectChanges();
+
+    const text = feedbackEl.textContent ?? '';
+    expect(text).toContain('Turn 1 feedback');
+    expect(text).toContain('Turn 2 feedback');
+    expect(text).toContain('Generating feedback...');
+    expect(feedbackEl.scrollHeight).toBeGreaterThan(feedbackEl.clientHeight);
+    expect(feedbackEl.scrollTop).toBeGreaterThan(0);
+    expect(feedbackEl.scrollTop + feedbackEl.clientHeight).toBeGreaterThanOrEqual(
+      feedbackEl.scrollHeight - 2,
+    );
+  });
+
+  it('renders recorded voice playback inline inside the teacher bubble instead of a separate Recorded Text box', () => {
+    const audioService = TestBed.inject(ClassroomAudioService);
+    audioService.cacheBlob(
+      'user-t1',
+      new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/webm' }),
+    );
+    const toggleSpy = spyOn(audioService, 'togglePlay');
+
+    messagesSignal.set([{ role: 'user', content: 'How did you know?', turn_id: 't1' }]);
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('.recorded-audio-container')).toBeNull();
+    const userPlayBtn = root.querySelector(
+      '.user-bubble .inline-audio-button',
+    ) as HTMLButtonElement;
+    expect(userPlayBtn).not.toBeNull();
+
+    userPlayBtn.click();
+    expect(toggleSpy).toHaveBeenCalledWith('user-t1', undefined);
   });
 });

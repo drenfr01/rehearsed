@@ -94,7 +94,7 @@ def _build_gen_config(thinking_level: ThinkingLevel | str) -> types.GenerateCont
     )
 
 
-@observe(name="adk_inline_feedback", as_type="generation")
+@observe(name="adk_inline_feedback", as_type="generation", capture_input=False)
 async def generate_and_persist_inline_feedback(
     request: InlineFeedbackRequest,
     *,

@@ -31,7 +31,7 @@ from app.services.database.base import DatabaseService
 
 NO_SUMMARY_CONFIG_MESSAGE = "No summary feedback configured for this scenario."
 SUMMARY_GENERATION_FAILED_MESSAGE = "Could not generate summary feedback"
-_TRUNCATION_RETRY_MIN_TOKENS = 8192
+_TRUNCATION_RETRY_MIN_TOKENS = 16384
 _STEP_DOWN_THINKING_LEVELS = frozenset({ThinkingLevel.MEDIUM, ThinkingLevel.HIGH, ThinkingLevel.XHIGH})
 
 

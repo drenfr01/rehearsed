@@ -136,7 +136,7 @@ class TestGenerateAdkSummaryFeedback:
         monkeypatch.delenv("MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK", raising=False)
         monkeypatch.setenv("APP_ENV", "test")
         fresh_settings = Settings()
-        assert fresh_settings.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK >= 8192
+        assert fresh_settings.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK >= 16384
 
     async def test_retries_once_when_truncated_by_max_tokens(self):
         truncated_response = SimpleNamespace(

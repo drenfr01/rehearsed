@@ -25,6 +25,7 @@ import {
   removeTurnMessages,
   stripAudioForStorage,
   toSseTurnEvent,
+  userAudioKey,
   writeStorageJson,
   writeStorageString,
 } from '@core/utils/chat-graph.util';
@@ -123,12 +124,17 @@ export class ChatGraphService {
       switchMap((audioBase64) =>
         this.ensureActiveRunId(scenarioId).pipe(
           switchMap((runId) =>
-            this.streamTurn(runId, TRANSCRIBING_PLACEHOLDER, {
-              audio_base64: audioBase64,
-              audio_mime_type: normalizedMime,
-              target_agent_id: targetAgentId,
-              include_audio: true,
-            }),
+            this.streamTurn(
+              runId,
+              TRANSCRIBING_PLACEHOLDER,
+              {
+                audio_base64: audioBase64,
+                audio_mime_type: normalizedMime,
+                target_agent_id: targetAgentId,
+                include_audio: true,
+              },
+              audioBlob,
+            ),
           ),
         ),
       ),
@@ -196,12 +202,20 @@ export class ChatGraphService {
     runId: string,
     placeholderText: string,
     payload: Omit<SessionTurnRequest, 'turn_id'>,
+    recordedAudio?: Blob,
   ): Observable<SseEvent> {
     this.classroomAudio.stopPlayback();
     const turnId = generateTurnId();
-    const userMessage: Message = { role: 'user', content: placeholderText, turn_id: turnId };
+    if (recordedAudio) {
+      this.classroomAudio.cacheBlob(userAudioKey(turnId), recordedAudio);
+    }
+    const userMessage: Message = {
+      role: 'user',
+      content: placeholderText,
+      turn_id: turnId,
+      ...(recordedAudio ? { has_audio: true } : {}),
+    };
     this.graphMessages.update((messages) => [...messages, userMessage]);
-    this.inlineFeedback.set([]);
     this.feedbackStatus.set('pending');
     this.warnings.set([]);
     this.isStreaming.set(true);
@@ -267,7 +281,9 @@ export class ChatGraphService {
         }
         break;
       case SSE_EVENT_TYPES.INLINE_FEEDBACK:
-        this.inlineFeedback.set(event.data.items);
+        if (event.data.items.length > 0) {
+          this.inlineFeedback.update((existing) => [...existing, ...event.data.items]);
+        }
         this.feedbackStatus.set('ready');
         break;
       case SSE_EVENT_TYPES.GUARDRAIL_BLOCKED:

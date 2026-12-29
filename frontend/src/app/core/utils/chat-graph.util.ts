@@ -60,6 +60,10 @@ export function generateTurnId(): string {
   return `turn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+export function userAudioKey(turnId: string): string {
+  return `user-${turnId}`;
+}
+
 export function applyTextDeltaToMessages(
   messages: Message[],
   payload: StudentTextDeltaPayload,

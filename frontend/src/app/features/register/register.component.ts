@@ -2,6 +2,7 @@ import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { email, form, FormField, minLength, required, validate } from '@angular/forms/signals';
 import { AuthService } from '../../core/services/auth.service';
+import { extractHttpErrorMessage } from '../../core/utils/http-error.util';
 import { RouterLink } from '@angular/router';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -111,8 +112,8 @@ export class Register {
           this.success.set(true);
           this.isLoading.set(false);
         },
-        error: (err: Error) => {
-          this.error.set(err.message || 'Registration failed. Please try again.');
+        error: (err: unknown) => {
+          this.error.set(extractHttpErrorMessage(err, 'Registration failed. Please try again.'));
           this.isLoading.set(false);
         },
       });

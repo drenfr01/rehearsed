@@ -219,6 +219,7 @@
                   color="primary"
                   (click)="openEditDialog(agent)"
                   matTooltip="Edit agent"
+                  aria-label="Edit agent"
                 >
                   <mat-icon>edit</mat-icon>
                 </button>
@@ -227,6 +228,7 @@
                   color="warn"
                   (click)="deleteAgent(agent.id, agent.name)"
                   matTooltip="Delete agent"
+                  aria-label="Delete agent"
                 >
                   <mat-icon>delete</mat-icon>
                 </button>

@@ -1,8 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter, Router } from '@angular/router';
-import { of, throwError } from 'rxjs';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { of, Subject, throwError } from 'rxjs';
 import { ScenarioSelection } from './scenario-selection';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { UserContentService } from '../../core/services/user-content.service';
@@ -112,5 +113,87 @@ describe('ScenarioSelection', () => {
 
     expect(userContentSpy.copyGlobalScenario).toHaveBeenCalledWith(1);
     expect(scenarioSpy.getScenarios).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders Copy to My Scenarios button only on global cards and triggers copy on click', () => {
+    const cards = Array.from(
+      fixture.nativeElement.querySelectorAll('.scenario-card'),
+    ) as HTMLElement[];
+    const globalCopyBtn = cards[0].querySelector(
+      '.copy-scenario-button',
+    ) as HTMLButtonElement | null;
+    const localCopyBtn = cards[1].querySelector(
+      '.copy-scenario-button',
+    ) as HTMLButtonElement | null;
+
+    expect(globalCopyBtn).not.toBeNull();
+    expect(globalCopyBtn?.textContent).toContain('Copy to My Scenarios');
+    expect(localCopyBtn).toBeNull();
+
+    globalCopyBtn?.click();
+    fixture.detectChanges();
+
+    expect(userContentSpy.copyGlobalScenario).toHaveBeenCalledWith(1);
+    expect(scenarioSpy.getScenarios).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows Copying... only on the clicked global card while copy is in flight and disables all copy buttons', () => {
+    const pendingCopy = new Subject<Scenario>();
+    scenarioSpy.getScenarios.and.returnValue(
+      of([
+        makeScenario({ id: 1, name: 'Global One', owner_id: null, is_global: true }),
+        makeScenario({ id: 2, name: 'Global Two', owner_id: null, is_global: true }),
+      ]),
+    );
+    userContentSpy.copyGlobalScenario.and.returnValue(pendingCopy.asObservable());
+
+    component.loadScenarios();
+    fixture.detectChanges();
+
+    const getButtons = () =>
+      Array.from(
+        fixture.nativeElement.querySelectorAll('.copy-scenario-button'),
+      ) as HTMLButtonElement[];
+
+    let [firstBtn] = getButtons();
+    firstBtn.click();
+    fixture.detectChanges();
+
+    let secondBtn: HTMLButtonElement;
+    [firstBtn, secondBtn] = getButtons();
+    expect(firstBtn.textContent).toContain('Copying...');
+    expect(secondBtn.textContent).toContain('Copy to My Scenarios');
+    expect(firstBtn.disabled).toBeTrue();
+    expect(secondBtn.disabled).toBeTrue();
+
+    pendingCopy.next(makeScenario({ id: 3, name: 'Copied', owner_id: 5, is_global: false }));
+    pendingCopy.complete();
+    fixture.detectChanges();
+
+    [firstBtn, secondBtn] = getButtons();
+    expect(firstBtn.textContent).toContain('Copy to My Scenarios');
+    expect(secondBtn.textContent).toContain('Copy to My Scenarios');
+    expect(firstBtn.disabled).toBeFalse();
+    expect(secondBtn.disabled).toBeFalse();
+  });
+
+  it('displays error toast and resets copy state when copying a global scenario fails', () => {
+    const snackBar = fixture.debugElement.injector.get(MatSnackBar);
+    const snackBarSpy = spyOn(snackBar, 'open');
+    userContentSpy.copyGlobalScenario.and.returnValue(
+      throwError(
+        () => new HttpErrorResponse({ status: 400, error: { detail: 'Copy limit reached' } }),
+      ),
+    );
+
+    const copyBtn = fixture.nativeElement.querySelector(
+      '.copy-scenario-button',
+    ) as HTMLButtonElement;
+    copyBtn.click();
+    fixture.detectChanges();
+
+    expect(snackBarSpy).toHaveBeenCalledWith('Copy limit reached', 'Close', { duration: 5000 });
+    expect(copyBtn.textContent).toContain('Copy to My Scenarios');
+    expect(copyBtn.disabled).toBeFalse();
   });
 });

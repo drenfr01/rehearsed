@@ -33,7 +33,7 @@ import { Router } from '@angular/router';
 })
 export class ScenarioSelection implements OnInit {
   protected isLoading = signal(false);
-  protected isCopying = signal(false);
+  protected copyingScenarioId = signal<number | null>(null);
   protected error = signal<string>('');
   private scenarioService = inject(ScenarioService);
   private userContentService = inject(UserContentService);
@@ -81,7 +81,7 @@ export class ScenarioSelection implements OnInit {
   }
 
   copyToMyScenarios(scenario: Scenario) {
-    this.isCopying.set(true);
+    this.copyingScenarioId.set(scenario.id);
     const subscription = this.userContentService.copyGlobalScenario(scenario.id).subscribe({
       next: () => {
         this.snackBar.open(`Copied "${scenario.name}" to My Scenarios`, 'Close', {
@@ -89,13 +89,13 @@ export class ScenarioSelection implements OnInit {
         });
         // Reload scenarios to include the new copy
         this.loadScenarios();
-        this.isCopying.set(false);
+        this.copyingScenarioId.set(null);
       },
       error: (error) => {
         console.error('Failed to copy scenario', error);
         const errorMessage = error.error?.detail || 'Failed to copy scenario';
         this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-        this.isCopying.set(false);
+        this.copyingScenarioId.set(null);
       },
     });
 

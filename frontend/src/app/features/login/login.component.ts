@@ -2,6 +2,7 @@ import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { email, form, FormField, minLength, required } from '@angular/forms/signals';
 import { AuthService } from '../../core/services/auth.service';
+import { extractHttpErrorMessage } from '../../core/utils/http-error.util';
 import { Router, RouterLink } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -61,8 +62,8 @@ export class Login {
         next: () => {
           this.router.navigate(['/app/scenario-selection'], { replaceUrl: true });
         },
-        error: (err: Error) => {
-          this.error.set(err.message);
+        error: (err: unknown) => {
+          this.error.set(extractHttpErrorMessage(err, 'Login failed. Please try again.'));
           this.isLoading.set(false);
         },
         complete: () => {

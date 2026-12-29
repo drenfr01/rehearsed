@@ -227,6 +227,7 @@
                   color="primary"
                   (click)="openEditDialog(feedback)"
                   matTooltip="Edit feedback"
+                  aria-label="Edit feedback"
                 >
                   <mat-icon>edit</mat-icon>
                 </button>
@@ -235,6 +236,7 @@
                   color="warn"
                   (click)="deleteFeedback(feedback.id, feedback.feedback_type)"
                   matTooltip="Delete feedback"
+                  aria-label="Delete feedback"
                 >
                   <mat-icon>delete</mat-icon>
                 </button>

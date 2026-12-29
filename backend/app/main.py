@@ -20,11 +20,15 @@ from slowapi.errors import RateLimitExceeded
 
 from app.api.v1.api import api_router
 from app.api.v1.deps import create_artifact_service
-from app.core.config import settings
+from app.core.adk.models import build_vertex_client
+from app.core.adk.session_service import create_adk_session_service
+from app.core.adk.telemetry import setup_adk_telemetry
+from app.core.config import Environment, settings
 from app.core.limiter import limiter
 from app.core.logging import logger
 from app.core.metrics import setup_metrics
 from app.core.middleware import MetricsMiddleware
+from app.core.tasks import background_task_registry
 from app.services.database import database_service
 
 # Load environment variables
@@ -39,6 +43,38 @@ langfuse = Langfuse(
 )
 
 
+async def _init_lifespan_clients(app: FastAPI):
+    """Initialize ADK session service and shared GenAI client once."""
+    app.state.adk_session_service = None
+    app.state.adk_engine = None
+    app.state.genai_client = None
+    if settings.ENVIRONMENT == Environment.TEST:
+        return None
+    adk_engine = None
+    if settings.ALLOW_ADK_ORCHESTRATOR:
+        from google.adk.sessions import DatabaseSessionService
+
+        adk_session_service, adk_engine = create_adk_session_service()
+        if isinstance(adk_session_service, DatabaseSessionService):
+            await adk_session_service.prepare_tables()
+        app.state.adk_session_service = adk_session_service
+        app.state.adk_engine = adk_engine
+    if settings.GOOGLE_CLOUD_PROJECT:
+        app.state.genai_client = build_vertex_client()
+    return adk_engine
+
+
+async def _close_genai_client(client) -> None:
+    """Close shared ``google.genai.Client`` HTTP transports cleanly on shutdown."""
+    if client is None:
+        return
+    aio_client = getattr(client, "aio", None)
+    if aio_client is not None and hasattr(aio_client, "aclose"):
+        await aio_client.aclose()
+    if hasattr(client, "close"):
+        client.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Handle application startup and shutdown events."""
@@ -48,9 +84,19 @@ async def lifespan(app: FastAPI):
         project_name=settings.PROJECT_NAME,
         version=settings.VERSION,
         api_prefix=settings.API_V1_STR,
+        orchestrator_backend=settings.ORCHESTRATOR_BACKEND.value,
     )
+    setup_adk_telemetry()
+    adk_engine = await _init_lifespan_clients(app)
     yield
+    await background_task_registry.drain()
+    await _close_genai_client(app.state.genai_client)
+    if adk_engine is not None:
+        await adk_engine.dispose()
     await database_service.dispose_async()
+    if settings.LANGFUSE_PUBLIC_KEY and settings.LANGFUSE_SECRET_KEY:
+        langfuse.flush()
+        langfuse.shutdown()
     logger.info("application_shutdown")
 
 

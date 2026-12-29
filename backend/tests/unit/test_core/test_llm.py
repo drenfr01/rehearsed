@@ -22,11 +22,7 @@ class TestGetModelKwargs:
         with patch("app.core.llm.settings") as mock_settings:
             mock_settings.ENVIRONMENT = Environment.PRODUCTION
             result = _get_model_kwargs()
-            assert result == {
-                "top_p": 0.95,
-                "presence_penalty": 0.1,
-                "frequency_penalty": 0.1,
-            }
+            assert result == {"top_p": 0.95}
 
     def test_test_env_returns_empty(self):
         with patch("app.core.llm.settings") as mock_settings:

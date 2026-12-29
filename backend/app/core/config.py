@@ -14,6 +14,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from app.models.simulation import OrchestratorBackend
+
 _config_logger = logging.getLogger(__name__)
 _DEV_RESEARCH_SUBJECT_SALT = "dev-only-research-subject-salt"
 
@@ -149,13 +151,29 @@ class Settings:
         self.GOOGLE_CLOUD_LOCATION = os.getenv("GOOGLE_CLOUD_LOCATION", "")
         self.LLM_API_KEY = os.getenv("LLM_API_KEY", "")
         self.LLM_MODEL = os.getenv("LLM_MODEL", "gemini-helium")
-        self.LLM_ANSWERING_STUDENT_MODEL = os.getenv("LLM_ANSWERING_STUDENT_MODEL", "gemini-helium")
+        self.LLM_ANSWERING_STUDENT_MODEL = os.getenv("LLM_ANSWERING_STUDENT_MODEL", "gemini-decision-2")
         self.DEFAULT_LLM_TEMPERATURE = float(os.getenv("DEFAULT_LLM_TEMPERATURE", "0.2"))
-        self.MAX_TOKENS = int(os.getenv("MAX_TOKENS", "200000"))
+        self.MAX_TOKENS = int(os.getenv("MAX_TOKENS", "2048"))
+        self.MAX_OUTPUT_TOKENS_VOICE_INGRESS = int(os.getenv("MAX_OUTPUT_TOKENS_VOICE_INGRESS", "256"))
+        self.MAX_OUTPUT_TOKENS_ROUTER = int(os.getenv("MAX_OUTPUT_TOKENS_ROUTER", "64"))
+        self.MAX_OUTPUT_TOKENS_STUDENT = int(os.getenv("MAX_OUTPUT_TOKENS_STUDENT", "1024"))
+        self.MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD = int(os.getenv("MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD", "1536"))
+        self.MAX_OUTPUT_TOKENS_INLINE_FEEDBACK = int(os.getenv("MAX_OUTPUT_TOKENS_INLINE_FEEDBACK", "1024"))
+        self.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK = int(os.getenv("MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK", "2048"))
+        self.LLM_HTTP_TIMEOUT_MS = int(os.getenv("LLM_HTTP_TIMEOUT_MS", "30000"))
+        self.LLM_HTTP_RETRY_ATTEMPTS = int(os.getenv("LLM_HTTP_RETRY_ATTEMPTS", "2"))
         self.MAX_LLM_CALL_RETRIES = int(os.getenv("MAX_LLM_CALL_RETRIES", "3"))
         self.LLM_FALLBACK_MODEL = os.getenv("LLM_FALLBACK_MODEL", "gemini-helium")
         self.GEMINI_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live")
         self.TTS_MODEL = os.getenv("TTS_MODEL", "gemini-3.1-flash-tts-preview")
+
+        # ADK Orchestrator Configuration
+        self.ORCHESTRATOR_BACKEND: OrchestratorBackend = OrchestratorBackend(
+            os.getenv("ORCHESTRATOR_BACKEND", OrchestratorBackend.LANGGRAPH.value).lower()
+        )
+        self.ADK_MAX_HISTORY_EVENTS = int(os.getenv("ADK_MAX_HISTORY_EVENTS", "80"))
+        self.ADK_POSTGRES_POOL_SIZE = int(os.getenv("ADK_POSTGRES_POOL_SIZE", "5"))
+        self.ADK_POSTGRES_MAX_OVERFLOW = int(os.getenv("ADK_POSTGRES_MAX_OVERFLOW", "5"))
 
         # Research, Versioning & Artifact Storage
         self.APP_VERSION = os.getenv("APP_VERSION", "dev")
@@ -163,6 +181,8 @@ class Settings:
         self.GCS_ARTIFACTS_BUCKET = os.getenv("GCS_ARTIFACTS_BUCKET", "")
         self.RESEARCH_SUBJECT_SALT = os.getenv("RESEARCH_SUBJECT_SALT", "")
         self.ALLOW_ADK_ORCHESTRATOR = os.getenv("ALLOW_ADK_ORCHESTRATOR", "false").lower() in ("true", "1", "t", "yes")
+        if self.ORCHESTRATOR_BACKEND == OrchestratorBackend.ADK:
+            self.ALLOW_ADK_ORCHESTRATOR = True
 
         # JWT Configuration
         self.JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")

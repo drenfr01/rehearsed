@@ -1,4 +1,4 @@
-"""Async runner executing golden pedagogical evaluations against dry-run or LangGraph backends."""
+"""Async runner executing golden pedagogical evaluations against dry-run, LangGraph, or ADK backends."""
 
 import time
 import uuid
@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
 
+from app.core.domain import TurnRequest, TurnStreamEventType
+from app.core.protocols import ClassroomOrchestrator
 from app.schemas.chat import ChatResponse, Message
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
 from evals.golden.fixtures import GOLDEN_SCENARIOS, GoldenScenarioFixture, GoldenTurn, load_seed_personas
@@ -31,6 +33,7 @@ class EvalBackend(StrEnum):
 
     DRY_RUN = "dry-run"
     LANGGRAPH = "langgraph"
+    ADK = "adk"
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +145,32 @@ def _extract_langgraph_output(
     )
 
 
+async def _load_global_scenario_ids() -> dict[str, int]:
+    """Load seeded global scenario name -> ID mapping from the database."""
+    from app.services.database import database_service
+
+    async with database_service.unit_of_work() as uow:
+        scenarios = await uow.scenarios.get_global_scenarios()
+    return {s.name: s.id for s in scenarios if s.id is not None}
+
+
+def _telemetry_from_payload(
+    raw_tel: dict[str, Any], *, elapsed_ms: float, guardrail_ms: float | None
+) -> TurnTelemetry:
+    """Convert ADK ``student_response`` telemetry dict into ``TurnTelemetry``."""
+    student_total = float(raw_tel.get("student_total_ms") or elapsed_ms)
+    raw_guardrail = raw_tel.get("guardrail_ms")
+    resolved_guardrail = float(raw_guardrail) if raw_guardrail is not None else guardrail_ms
+    return TurnTelemetry(
+        guardrail_ms=resolved_guardrail,
+        router_ms=float(raw_tel["router_ms"]) if raw_tel.get("router_ms") is not None else None,
+        student_ttft_ms=float(raw_tel["student_ttft_ms"]) if raw_tel.get("student_ttft_ms") is not None else None,
+        student_total_ms=student_total,
+        thoughts_token_count=int(raw_tel.get("thoughts_tokens", 0)),
+        cached_content_token_count=int(raw_tel.get("cached_tokens", 0)),
+    )
+
+
 class DryRunAdapter:
     """Deterministic offline adapter for CI and local harness checks."""
 
@@ -193,11 +222,7 @@ class LangGraphAdapter:
     async def _resolve_scenario_id(self, scenario_name: str) -> int:
         """Look up the DB ID for a seeded global scenario name."""
         if self._scenario_ids is None:
-            from app.services.database import database_service
-
-            async with database_service.unit_of_work() as uow:
-                scenarios = await uow.scenarios.get_global_scenarios()
-            self._scenario_ids = {s.name: s.id for s in scenarios if s.id is not None}
+            self._scenario_ids = await _load_global_scenario_ids()
         scenario_id = self._scenario_ids.get(scenario_name)
         if scenario_id is None:
             raise ValueError(f"Seeded global scenario '{scenario_name}' not found")
@@ -238,13 +263,7 @@ class LangGraphAdapter:
         outputs: list[BackendTurnOutput] = []
         for idx, turn in enumerate(fixture.turns):
             start = time.perf_counter()
-            response = await self._execute_turn(
-                agent,
-                session_id,
-                scenario_id,
-                turn,
-                is_first_turn=(idx == 0),
-            )
+            response = await self._execute_turn(agent, session_id, scenario_id, turn, is_first_turn=(idx == 0))
             elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
             output = _extract_langgraph_output(response, prev_student_count, elapsed_ms)
             prev_student_count = len(response.student_responses)
@@ -252,10 +271,114 @@ class LangGraphAdapter:
         return outputs
 
 
+class ADKAdapter:
+    """Adapter running golden scenarios against ``ADKClassroomOrchestrator``."""
+
+    def __init__(
+        self,
+        *,
+        orchestrator: ClassroomOrchestrator | None = None,
+        scenario_ids: dict[str, int] | None = None,
+    ) -> None:
+        """Initialize the adapter with optional injected orchestrator and scenario map."""
+        self._orchestrator = orchestrator
+        self._scenario_ids = dict(scenario_ids) if scenario_ids is not None else None
+
+    async def _resolve_scenario_id(self, scenario_name: str) -> int:
+        """Look up the DB ID for a seeded global scenario name."""
+        if self._scenario_ids is None:
+            self._scenario_ids = await _load_global_scenario_ids()
+        scenario_id = self._scenario_ids.get(scenario_name)
+        if scenario_id is None:
+            raise ValueError(f"Seeded global scenario '{scenario_name}' not found")
+        return scenario_id
+
+    async def _run_turn(
+        self,
+        orchestrator: ClassroomOrchestrator,
+        session_id: str,
+        scenario_id: int,
+        turn: GoldenTurn,
+    ) -> BackendTurnOutput:
+        """Execute one scripted turn and capture student reply plus telemetry."""
+        request = TurnRequest(
+            run_id=session_id,
+            user_id=0,
+            scenario_id=scenario_id,
+            turn_id=turn.turn_id,
+            teacher_text=turn.teacher_text,
+            target_agent_id=turn.target_agent_id,
+        )
+        student_id: str | None = None
+        reply_text = ""
+        blocked = False
+        guardrail_ms: float | None = None
+        raw_tel: dict[str, Any] = {}
+        start = time.perf_counter()
+        async for event in orchestrator.stream_turn(request):
+            if event.type == TurnStreamEventType.GUARDRAIL_BLOCKED:
+                blocked = True
+                raw_g = event.payload.get("guardrail_ms")
+                guardrail_ms = float(raw_g) if raw_g is not None else None
+            elif event.type == TurnStreamEventType.STUDENT_RESPONSE:
+                student_id = event.payload.get("student_id")
+                reply_text = str(event.payload.get("text", ""))
+                raw_tel = dict(event.payload.get("telemetry", {}))
+        elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
+        telemetry = _telemetry_from_payload(raw_tel, elapsed_ms=elapsed_ms, guardrail_ms=guardrail_ms)
+        return BackendTurnOutput(
+            selected_student_id=student_id,
+            reply_text=reply_text,
+            guardrail_blocked=blocked,
+            telemetry=telemetry,
+        )
+
+    async def _execute_with_orchestrator(
+        self,
+        orchestrator: ClassroomOrchestrator,
+        fixture: GoldenScenarioFixture,
+    ) -> list[BackendTurnOutput]:
+        """Run every turn in ``fixture`` within one fresh ADK session."""
+        scenario_id = await self._resolve_scenario_id(fixture.scenario_name)
+        session_id = f"eval-{uuid.uuid4()}"
+        outputs: list[BackendTurnOutput] = []
+        for turn in fixture.turns:
+            outputs.append(await self._run_turn(orchestrator, session_id, scenario_id, turn))
+        return outputs
+
+    async def run_scenario(self, fixture: GoldenScenarioFixture) -> list[BackendTurnOutput]:
+        """Run all scripted turns in ``fixture``, managing the ADK engine lifecycle if needed."""
+        if self._orchestrator is not None:
+            return await self._execute_with_orchestrator(self._orchestrator, fixture)
+        from app.core.adk.models import build_vertex_client
+        from app.core.adk.orchestrator import ADKClassroomOrchestrator, ADKOrchestratorDeps
+        from app.core.adk.session_service import create_adk_session_service
+        from app.services.database import database_service
+
+        session_service, adk_engine = create_adk_session_service()
+        genai_client = build_vertex_client()
+        orchestrator = ADKClassroomOrchestrator(
+            ADKOrchestratorDeps(
+                database_service=database_service,
+                session_service=session_service,
+                genai_client=genai_client,
+            )
+        )
+        try:
+            return await self._execute_with_orchestrator(orchestrator, fixture)
+        finally:
+            await genai_client.aio.aclose()
+            genai_client.close()
+            if adk_engine is not None:
+                await adk_engine.dispose()
+
+
 def _build_default_adapter(backend: EvalBackend) -> EvalBackendAdapter:
     """Instantiate the default adapter for ``backend``."""
     if backend is EvalBackend.DRY_RUN:
         return DryRunAdapter()
+    if backend is EvalBackend.ADK:
+        return ADKAdapter()
     return LangGraphAdapter()
 
 

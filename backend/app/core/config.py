@@ -7,16 +7,10 @@ configuration value parsing.
 
 import hashlib
 import hmac
-import json
 import logging
 import os
 from enum import StrEnum
 from pathlib import Path
-from typing import (
-    Any,
-    Optional,
-    Union,
-)
 
 from dotenv import load_dotenv
 
@@ -91,13 +85,10 @@ def parse_list_from_env(env_key, default=None):
     if not value:
         return default or []
 
-    # Remove quotes if they exist
-    value = value.strip("\"'")
-    # Handle single value case
-    if "," not in value:
-        return [value]
-    # Split comma-separated values
-    return [item.strip() for item in value.split(",") if item.strip()]
+    # Remove surrounding whitespace and quotes if they exist
+    value = value.strip().strip("\"'")
+    items = [item.strip() for item in value.split(",") if item.strip()]
+    return items if items else (default or [])
 
 
 # Parse dict of lists from environment variables with prefix
@@ -190,6 +181,8 @@ class Settings:
         self.POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "postgres")
         self.POSTGRES_POOL_SIZE = int(os.getenv("POSTGRES_POOL_SIZE", "5"))
         self.POSTGRES_MAX_OVERFLOW = int(os.getenv("POSTGRES_MAX_OVERFLOW", "5"))
+        self.POSTGRES_POOL_TIMEOUT = int(os.getenv("POSTGRES_POOL_TIMEOUT", "30"))
+        self.POSTGRES_POOL_RECYCLE = int(os.getenv("POSTGRES_POOL_RECYCLE", "1800"))
         self.CHECKPOINT_TABLES = ["checkpoint_blobs", "checkpoint_writes", "checkpoints"]
 
         # Rate Limiting Configuration

@@ -9,6 +9,7 @@ import { HttpClient } from '@angular/common/http';
 import {
   EMPTY,
   Observable,
+  Subject,
   catchError,
   filter,
   finalize,
@@ -16,6 +17,7 @@ import {
   of,
   switchMap,
   take,
+  takeUntil,
   tap,
   timer,
 } from 'rxjs';
@@ -37,6 +39,7 @@ export class ChatGraphService {
   private readonly INLINE_FEEDBACK_KEY = 'chat_inline_feedback';
   private readonly MAX_AUDIO_CACHE_ENTRIES = 20;
 
+  private readonly reset$ = new Subject<void>();
   private audioCache = new Map<string, string>();
   private graphMessages = signal<Message[]>(this.loadGraphMessagesFromStorage());
   private ttsStatusById = signal<Map<string, TtsStatus>>(new Map());
@@ -92,9 +95,6 @@ export class ChatGraphService {
       const oldestKey = this.audioCache.keys().next().value;
       if (oldestKey === undefined) break;
       this.audioCache.delete(oldestKey);
-      this.graphMessages.update((messages) =>
-        messages.map((m) => (m.audio_id === oldestKey ? { ...m, audio_base64: undefined } : m)),
-      );
     }
   }
 
@@ -127,14 +127,6 @@ export class ChatGraphService {
     return this.httpClient.get<TtsAudioResponse>(`${environment.baseUrl}/api/v1/tts/${audioId}`);
   }
 
-  private patchMessageAudioBase64(audioId: string, audioBase64: string) {
-    const messages = this.graphMessages();
-    const updated = messages.map((m) =>
-      m.audio_id === audioId ? { ...m, audio_base64: audioBase64 } : m,
-    );
-    this.graphMessages.set(updated);
-  }
-
   getTtsStatus(audioId: string | undefined): TtsStatus | undefined {
     if (!audioId) return undefined;
     return this.ttsStatusById().get(audioId);
@@ -146,44 +138,52 @@ export class ChatGraphService {
     this.ttsStatusById.set(next);
   }
 
-  /** Ensure audio is fetched and attached to the matching message(s). */
+  /** Ensure audio is fetched and stored in the bounded in-memory LRU cache. */
   ensureTtsAudio(audioId: string): Observable<string> {
     if (!audioId) return EMPTY;
 
     const cached = this.audioCache.get(audioId);
-    if (cached) return of(cached);
+    if (cached) {
+      this.audioCache.delete(audioId);
+      this.audioCache.set(audioId, cached);
+      return of(cached);
+    }
 
     // Poll until ready (short, bounded) so audio becomes available quickly without blocking chat.
     // While polling, mark status pending. If we time out or error, mark failed (enables retry UX).
     this.setTtsStatus(audioId, 'pending');
     let hasAudio = false;
+    let cancelled = false;
 
-    // Poll every 750ms for up to 20 attempts (1.5s total timeout)
+    const resetSignal$ = this.reset$.pipe(tap(() => (cancelled = true)));
+
+    // Poll every 750ms for up to 20 attempts (15s total timeout)
     // Note: we filter the objects to only get the ones that are ready and have audio base64
     // !!r.audio_base64 is a trick to convert the string to a boolean (first ! converts to boolean, second ! negates it)
     // so it's true if the string is not empty, false if it is empty
-    return timer(0, 750).pipe(
-      take(20),
-      switchMap(() => this.getTtsAudio(audioId)),
-      filter((r) => r.status === 'ready' && !!r.audio_base64),
-      map((r) => r.audio_base64!),
-      take(1),
-      tap((audioBase64) => {
-        hasAudio = true;
-        this.cacheAudio(audioId, audioBase64);
-        this.setTtsStatus(audioId, 'ready');
-        this.patchMessageAudioBase64(audioId, audioBase64);
-      }),
-      catchError((err) => {
-        console.warn('Failed to fetch TTS audio:', err);
-        return EMPTY;
-      }),
-      finalize(() => {
-        if (!hasAudio) {
-          this.setTtsStatus(audioId, 'failed');
-        }
-      }),
-    );
+    return timer(0, 750)
+      .pipe(
+        take(20),
+        switchMap(() => this.getTtsAudio(audioId)),
+        filter((r) => r.status === 'ready' && !!r.audio_base64),
+        map((r) => r.audio_base64!),
+        take(1),
+        tap((audioBase64) => {
+          hasAudio = true;
+          this.cacheAudio(audioId, audioBase64);
+          this.setTtsStatus(audioId, 'ready');
+        }),
+        catchError((err) => {
+          console.warn('Failed to fetch TTS audio:', err);
+          return EMPTY;
+        }),
+        finalize(() => {
+          if (!hasAudio && !cancelled) {
+            this.setTtsStatus(audioId, 'failed');
+          }
+        }),
+      )
+      .pipe(takeUntil(resetSignal$));
   }
 
   private getFeedback(feedbackId: string): Observable<FeedbackResponse> {
@@ -201,41 +201,49 @@ export class ChatGraphService {
     // Poll until ready
     this.feedbackStatus.set('pending');
     let hasFeedback = false;
+    let cancelled = false;
     let pollCount = 0;
 
+    const resetSignal$ = this.reset$.pipe(tap(() => (cancelled = true)));
+
     // Poll every 1s for up to 30 attempts (30s total timeout for feedback generation)
-    return timer(0, 1000).pipe(
-      take(30),
-      switchMap(() => {
-        pollCount++;
-        console.log(`Feedback poll #${pollCount} for ${feedbackId}`);
-        return this.getFeedback(feedbackId);
-      }),
-      tap((r) => console.log('Feedback poll response:', r)),
-      filter((r) => r.status === 'ready' && r.feedback.length > 0),
-      map((r) => r.feedback),
-      take(1),
-      tap((feedback) => {
-        console.log('Feedback ready, setting:', feedback);
-        hasFeedback = true;
-        this.feedbackStatus.set('ready');
-        this.inlineFeedback.set(feedback);
-      }),
-      catchError((err) => {
-        console.warn('Failed to fetch inline feedback:', err);
-        return EMPTY;
-      }),
-      finalize(() => {
-        console.log('Feedback polling finalized, hasFeedback:', hasFeedback);
-        if (!hasFeedback) {
-          this.feedbackStatus.set('failed');
-        }
-      }),
-    );
+    return timer(0, 1000)
+      .pipe(
+        take(30),
+        switchMap(() => {
+          pollCount++;
+          console.log(`Feedback poll #${pollCount} for ${feedbackId}`);
+          return this.getFeedback(feedbackId);
+        }),
+        tap((r) => console.log('Feedback poll response:', r)),
+        filter((r) => r.status === 'ready' && r.feedback.length > 0),
+        map((r) => r.feedback),
+        take(1),
+        tap((feedback) => {
+          console.log('Feedback ready, setting:', feedback);
+          hasFeedback = true;
+          this.feedbackStatus.set('ready');
+          this.inlineFeedback.set(feedback);
+        }),
+        catchError((err) => {
+          console.warn('Failed to fetch inline feedback:', err);
+          return EMPTY;
+        }),
+        finalize(() => {
+          console.log('Feedback polling finalized, hasFeedback:', hasFeedback);
+          if (!hasFeedback && !cancelled) {
+            this.feedbackStatus.set('failed');
+          }
+        }),
+      )
+      .pipe(takeUntil(resetSignal$));
   }
 
   resetGraphMessages() {
+    this.reset$.next();
     this.audioCache.clear();
+    this.ttsStatusById.set(new Map());
+    this.studentResponses.set([]);
     this.graphMessages.set([]);
     this.inlineFeedback.set([]);
     localStorage.removeItem(this.GRAPH_MESSAGES_KEY);
@@ -296,7 +304,9 @@ export class ChatGraphService {
             );
           }
           this.summaryFeedback.set(response.summary_feedback);
-          this.studentResponses.set(response.student_responses);
+          this.studentResponses.set(
+            (response.student_responses || []).map((r) => ({ ...r, audio_base64: '' })),
+          );
           this.transcribedText.set(response.transcribed_text || '');
 
           // If this was an audio message, update the user message with the transcribed text
@@ -322,18 +332,21 @@ export class ChatGraphService {
               role: 'assistant',
               content: response.interrupt_value,
               student_name: studentResponse.student_details.name,
-              audio_base64: studentResponse.audio_base64 || undefined,
               audio_id: studentResponse.audio_id || undefined,
+              ...(studentResponse.audio_id
+                ? {}
+                : { audio_base64: studentResponse.audio_base64 || undefined }),
             };
             this.interruptionContent.set(response.interrupt_value);
             this.interruptionType.set(response.interrupt_value_type);
             this.graphMessages.set([...this.graphMessages(), responseMessage]);
 
-            // Cache inline audio in bounded memory cache; otherwise start background prefetch.
-            if (responseMessage.audio_id && responseMessage.audio_base64) {
-              this.cacheAudio(responseMessage.audio_id, responseMessage.audio_base64);
-            } else if (responseMessage.audio_id && !responseMessage.audio_base64) {
-              this.ensureTtsAudio(responseMessage.audio_id).subscribe();
+            // Store audio keyed by audio_id solely in the bounded in-memory LRU cache.
+            if (studentResponse.audio_id && studentResponse.audio_base64) {
+              this.cacheAudio(studentResponse.audio_id, studentResponse.audio_base64);
+              this.setTtsStatus(studentResponse.audio_id, 'ready');
+            } else if (studentResponse.audio_id) {
+              this.ensureTtsAudio(studentResponse.audio_id).subscribe();
             }
           } else if (response.interrupt_task) {
             // Handle case where there's an interrupt but no student responses

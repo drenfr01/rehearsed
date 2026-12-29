@@ -54,13 +54,19 @@ async def test_gemini_tts_satisfies_text_to_speech_protocol():
         yield "Hello "
         yield "class"
 
-    streamed = [chunk async for chunk in tts.synthesize_stream(prompt="cheerful", text_stream=_text_chunks(), voice_name="Aoede")]
+    streamed = [
+        chunk
+        async for chunk in tts.synthesize_stream(prompt="cheerful", text_stream=_text_chunks(), voice_name="Aoede")
+    ]
     assert streamed == [b"mp3-bytes"]
 
     async def _empty_chunks() -> AsyncIterator[str]:
         yield "   "
 
-    empty = [chunk async for chunk in tts.synthesize_stream(prompt="cheerful", text_stream=_empty_chunks(), voice_name="Aoede")]
+    empty = [
+        chunk
+        async for chunk in tts.synthesize_stream(prompt="cheerful", text_stream=_empty_chunks(), voice_name="Aoede")
+    ]
     assert empty == []
 
 

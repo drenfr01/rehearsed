@@ -33,6 +33,54 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
   };
 }
 
+interface RecordingStub {
+  mockTrack: { stop: jasmine.Spy };
+  waitForStop: () => Promise<void>;
+  restore: () => void;
+}
+
+function stubRecordingBrowserApis(getUserMedia: jasmine.Spy): RecordingStub {
+  const originalMediaDevices = navigator.mediaDevices;
+  const originalMediaRecorder = window.MediaRecorder;
+  const mockTrack = { stop: jasmine.createSpy('stop') };
+  let stopPromise: Promise<void> = Promise.resolve();
+
+  class MockMediaRecorder {
+    static isTypeSupported = () => true;
+    state = 'inactive';
+    ondataavailable: ((e: { data: Blob }) => void) | null = null;
+    onstop: (() => Promise<void>) | null = null;
+
+    start() {
+      this.state = 'recording';
+    }
+
+    stop() {
+      this.state = 'inactive';
+      this.ondataavailable?.({ data: new Blob(['abc'], { type: 'audio/webm' }) });
+      stopPromise = this.onstop?.() ?? Promise.resolve();
+    }
+  }
+
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: { getUserMedia },
+  });
+  (window as unknown as { MediaRecorder: unknown }).MediaRecorder = MockMediaRecorder;
+
+  return {
+    mockTrack,
+    waitForStop: () => stopPromise,
+    restore: () => {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: originalMediaDevices,
+      });
+      (window as unknown as { MediaRecorder: unknown }).MediaRecorder = originalMediaRecorder;
+    },
+  };
+}
+
 describe('Classroom', () => {
   let component: Classroom;
   let fixture: ComponentFixture<Classroom>;
@@ -41,9 +89,18 @@ describe('Classroom', () => {
   let dialogSpy: jasmine.SpyObj<MatDialog>;
   let summaryFeedbackSig: ReturnType<typeof signal<string>>;
   let currentScenarioSig: ReturnType<typeof signal<Scenario | null>>;
+  let cleanups: Array<() => void>;
+
+  function setTextareaValue(value: string) {
+    const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+    textarea.value = value;
+    textarea.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+  }
 
   beforeEach(async () => {
     localStorage.clear();
+    cleanups = [];
     summaryFeedbackSig = signal<string>('');
     currentScenarioSig = signal<Scenario | null>({
       id: 1,
@@ -112,7 +169,10 @@ describe('Classroom', () => {
     fixture.detectChanges();
   });
 
-  afterEach(() => localStorage.clear());
+  afterEach(() => {
+    cleanups.forEach((fn) => fn());
+    localStorage.clear();
+  });
 
   it('loads agent colors and avatars on init', () => {
     expect(scenarioServiceSpy.getAgentsByScenario).toHaveBeenCalledWith(1);
@@ -120,6 +180,28 @@ describe('Classroom', () => {
     expect(component.getAgentColorClass('Leo')).toBe('agent-coral');
     expect(component.getAgentColorClass('Unknown')).toBe('agent-teal');
     expect(component.getAgentColorClass(undefined)).toBe('agent-teal');
+  });
+
+  it('maps remaining agent palette colors and falls back to agent-teal', () => {
+    scenarioServiceSpy.getAgentsByScenario.and.returnValue(
+      of([
+        makeAgent({ id: 'a1', name: 'A', display_text_color: 'teal' }),
+        makeAgent({ id: 'a2', name: 'B', display_text_color: 'dark purple' }),
+        makeAgent({ id: 'a3', name: 'C', display_text_color: 'mustard' }),
+        makeAgent({ id: 'a4', name: 'D', display_text_color: 'light blue' }),
+        makeAgent({ id: 'a5', name: 'E', display_text_color: 'rainbow' }),
+      ]),
+    );
+
+    const paletteFixture = TestBed.createComponent(Classroom);
+    const paletteComponent = paletteFixture.componentInstance;
+    paletteFixture.detectChanges();
+
+    expect(paletteComponent.getAgentColorClass('A')).toBe('agent-teal');
+    expect(paletteComponent.getAgentColorClass('B')).toBe('agent-dark-purple');
+    expect(paletteComponent.getAgentColorClass('C')).toBe('agent-mustard');
+    expect(paletteComponent.getAgentColorClass('D')).toBe('agent-light-blue');
+    expect(paletteComponent.getAgentColorClass('E')).toBe('agent-teal');
   });
 
   it('resolves student avatar URLs for public paths and GCS URIs', () => {
@@ -154,9 +236,11 @@ describe('Classroom', () => {
 
   it('submits teacher text turn and clears input on completion', () => {
     chatGraphSpy.sendGraphRequest.and.returnValue(of({} as ChatResponse));
-    component['userInput'].set('How many fish?');
+    setTextareaValue('How many fish?');
 
-    component.onSubmit();
+    const submitButton = fixture.nativeElement.querySelector('.submit-button') as HTMLButtonElement;
+    submitButton.click();
+    fixture.detectChanges();
 
     expect(chatGraphSpy.sendGraphRequest).toHaveBeenCalledWith(
       {
@@ -167,18 +251,21 @@ describe('Classroom', () => {
       },
       false,
     );
-    expect(component['isLoading']()).toBeFalse();
-    expect(component['userInput']()).toBe('');
+    const textarea = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+    expect(textarea.value).toBe('');
+    expect(submitButton.disabled).toBeTrue();
   });
 
-  it('surfaces error message when onSubmit fails', () => {
+  it('surfaces error message in DOM when onSubmit fails', () => {
     chatGraphSpy.sendGraphRequest.and.returnValue(throwError(() => new Error('Network down')));
-    component['userInput'].set('Hello');
+    setTextareaValue('Hello');
 
-    component.onSubmit();
+    const submitButton = fixture.nativeElement.querySelector('.submit-button') as HTMLButtonElement;
+    submitButton.click();
+    fixture.detectChanges();
 
-    expect(component['error']()).toBe('Network down');
-    expect(component['isLoading']()).toBeFalse();
+    const errorEl = fixture.nativeElement.querySelector('.error-message') as HTMLElement;
+    expect(errorEl?.textContent?.trim()).toBe('Network down');
   });
 
   it('ends scenario and opens feedback dialog when summary feedback arrives', () => {
@@ -215,125 +302,77 @@ describe('Classroom', () => {
     expect(component.isMessagePlaying(0)).toBeFalse();
   });
 
-  it('handles recorded audio playback, pause, and clear lifecycle', () => {
+  it('records audio, plays and clears it, and sends base64 audio message', async () => {
     const playSpy = spyOn(HTMLMediaElement.prototype, 'play').and.resolveTo();
     const pauseSpy = spyOn(HTMLMediaElement.prototype, 'pause');
-    spyOn(URL, 'revokeObjectURL');
+    const revokeSpy = spyOn(URL, 'revokeObjectURL');
+    const createUrlSpy = spyOn(URL, 'createObjectURL').and.returnValue('blob:http://localhost/rec');
 
-    // No-op when no recorded audio exists
+    let stub!: RecordingStub;
+    const getUserMedia = jasmine
+      .createSpy('getUserMedia')
+      .and.callFake(() => Promise.resolve({ getTracks: () => [stub.mockTrack] }));
+    stub = stubRecordingBrowserApis(getUserMedia);
+    cleanups.push(stub.restore);
+    chatGraphSpy.sendGraphRequest.and.returnValue(of({} as ChatResponse));
+
+    // No-op when no recorded audio exists yet
     component.togglePlayRecordedAudio();
     expect(playSpy).not.toHaveBeenCalled();
 
-    component['recordedAudioUrl'].set('blob:http://localhost/rec-1');
+    await component.toggleRecording();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.mic-button mat-icon')?.textContent?.trim()).toBe(
+      'stop',
+    );
+
+    await component.toggleRecording();
+    await stub.waitForStop();
+    fixture.detectChanges();
+
+    expect(stub.mockTrack.stop).toHaveBeenCalled();
+    expect(createUrlSpy).toHaveBeenCalled();
+    expect(chatGraphSpy.sendGraphRequest).toHaveBeenCalledWith(
+      {
+        is_resumption: true,
+        resumption_text: '',
+        resumption_approved: false,
+        messages: [],
+        audio_base64: btoa('abc'),
+      },
+      false,
+    );
+
     component.togglePlayRecordedAudio();
     expect(playSpy).toHaveBeenCalledTimes(1);
-    expect(component['isPlayingRecordedAudio']()).toBeTrue();
 
     component.togglePlayRecordedAudio();
     expect(pauseSpy).toHaveBeenCalledTimes(1);
-    expect(component['isPlayingRecordedAudio']()).toBeFalse();
 
     component.clearRecordedAudio();
-    expect(component['recordedAudioUrl']()).toBeNull();
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:http://localhost/rec-1');
+    expect(revokeSpy).toHaveBeenCalledWith('blob:http://localhost/rec');
   });
 
   it('handles microphone permission errors cleanly during toggleRecording', async () => {
-    const origMediaDevices = navigator.mediaDevices;
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: {
-        getUserMedia: jasmine.createSpy('getUserMedia').and.rejectWith(new Error('denied')),
-      },
-    });
-    try {
-      await component.toggleRecording();
-      expect(component['error']()).toContain('Could not access microphone');
-      expect(component['isRecording']()).toBeFalse();
-    } finally {
-      Object.defineProperty(navigator, 'mediaDevices', {
-        configurable: true,
-        value: origMediaDevices,
-      });
-    }
+    const stub = stubRecordingBrowserApis(
+      jasmine.createSpy('getUserMedia').and.rejectWith(new Error('denied')),
+    );
+    cleanups.push(stub.restore);
+
+    await component.toggleRecording();
+    fixture.detectChanges();
+
+    const errorEl = fixture.nativeElement.querySelector('.error-message') as HTMLElement;
+    expect(errorEl?.textContent).toContain('Could not access microphone');
   });
 
-  it('handles onEndScenario error path', () => {
+  it('surfaces error message in DOM on onEndScenario failure', () => {
     chatGraphSpy.sendGraphRequest.and.returnValue(throwError(() => new Error('end failed')));
+
     component.onEndScenario();
-    expect(component['error']()).toBe('end failed');
-    expect(component['isLoading']()).toBeFalse();
-  });
+    fixture.detectChanges();
 
-  it('falls back to agent-teal for unmapped colors and handles remaining palette entries', () => {
-    const map = component['agentColorMap']();
-    map.set('A', 'teal');
-    map.set('B', 'dark purple');
-    map.set('C', 'mustard');
-    map.set('D', 'light blue');
-    map.set('E', 'rainbow');
-    expect(component.getAgentColorClass('A')).toBe('agent-teal');
-    expect(component.getAgentColorClass('B')).toBe('agent-dark-purple');
-    expect(component.getAgentColorClass('C')).toBe('agent-mustard');
-    expect(component.getAgentColorClass('D')).toBe('agent-light-blue');
-    expect(component.getAgentColorClass('E')).toBe('agent-teal');
-  });
-
-  it('records audio, stops recording, and sends base64 audio message', async () => {
-    const mockTrack = { stop: jasmine.createSpy('stop') };
-    let capturedRecorder: {
-      state: string;
-      ondataavailable: ((e: { data: Blob }) => void) | null;
-      onstop: (() => Promise<void>) | null;
-      start: () => void;
-      stop: () => void;
-    } | null = null;
-    const origMediaDevices = navigator.mediaDevices;
-    const origMediaRecorder = window.MediaRecorder;
-
-    class MockMediaRecorder {
-      static isTypeSupported = () => true;
-      state = 'inactive';
-      ondataavailable: ((e: { data: Blob }) => void) | null = null;
-      onstop: (() => Promise<void>) | null = null;
-      constructor() {
-        capturedRecorder = this;
-      }
-      start() {
-        this.state = 'recording';
-      }
-      stop() {
-        this.state = 'inactive';
-        this.ondataavailable?.({ data: new Blob(['abc'], { type: 'audio/webm' }) });
-        void this.onstop?.();
-      }
-    }
-
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: {
-        getUserMedia: jasmine.createSpy('getUserMedia').and.resolveTo({
-          getTracks: () => [mockTrack],
-        }),
-      },
-    });
-    (window as unknown as { MediaRecorder: unknown }).MediaRecorder = MockMediaRecorder;
-    chatGraphSpy.sendGraphRequest.and.returnValue(of({} as ChatResponse));
-
-    try {
-      await component.toggleRecording();
-      expect(component['isRecording']()).toBeTrue();
-      expect(capturedRecorder).not.toBeNull();
-
-      await component.toggleRecording();
-      expect(component['isRecording']()).toBeFalse();
-      expect(mockTrack.stop).toHaveBeenCalled();
-    } finally {
-      Object.defineProperty(navigator, 'mediaDevices', {
-        configurable: true,
-        value: origMediaDevices,
-      });
-      (window as unknown as { MediaRecorder: unknown }).MediaRecorder = origMediaRecorder;
-    }
+    const errorEl = fixture.nativeElement.querySelector('.error-message') as HTMLElement;
+    expect(errorEl?.textContent?.trim()).toBe('end failed');
   });
 });

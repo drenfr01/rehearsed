@@ -16,20 +16,26 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 
-from app.api.v1.auth import get_current_session
-from app.api.v1.deps import assert_scenario_access, get_text_to_speech_service, get_uow
+from app.api.v1.deps import (
+    assert_scenario_access,
+    get_current_session,
+    get_database_service,
+    get_text_to_speech_service,
+)
 from app.core.config import settings
 from app.core.langgraph.graph_entry import LangGraphAgent
 from app.core.limiter import limiter
 from app.core.logging import logger
 from app.core.metrics import llm_stream_duration_seconds
+from app.models.scenario import Scenario
 from app.models.session import Session
 from app.schemas.chat import (
     ChatRequest,
     ChatResponse,
     StreamResponse,
 )
-from app.services.database.uow import UnitOfWork
+from app.services.database.base import DatabaseService
+from app.services.database.scenario import ScenarioRepository
 from app.services.feedback_cache import feedback_cache
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
 from app.services.speech_to_text import SpeechToTextService
@@ -40,6 +46,20 @@ agent = LangGraphAgent()
 speech_to_text_service = SpeechToTextService()
 
 
+async def _require_session_scenario(
+    db: DatabaseService,
+    session: Session,
+    explicit_scenario_id: int | None = None,
+) -> Scenario:
+    """Load and authorize the active scenario for a session in a short-lived DB session."""
+    scenario_id = explicit_scenario_id if explicit_scenario_id is not None else session.scenario_id
+    if scenario_id is None:
+        raise HTTPException(status_code=400, detail="No scenario is currently set. Please set a scenario first.")
+    async with db.session() as db_session:
+        scenario = await ScenarioRepository(db_session).get_scenario(scenario_id)
+    return assert_scenario_access(scenario, session.user_id)
+
+
 @router.post("/chat", response_model=ChatResponse)
 @limiter.limit(settings.RATE_LIMIT_ENDPOINTS["chat"][0])
 async def chat(
@@ -47,7 +67,7 @@ async def chat(
     chat_request: ChatRequest,
     background_tasks: BackgroundTasks,
     session: Session = Depends(get_current_session),
-    uow: UnitOfWork = Depends(get_uow),
+    db: DatabaseService = Depends(get_database_service),
     text_to_speech_service: GeminiTextToSpeech = Depends(get_text_to_speech_service),
 ):
     """Process a chat request using LangGraph.
@@ -57,7 +77,7 @@ async def chat(
         chat_request: The chat request containing messages.
         background_tasks: The background tasks to run.
         session: The current session from the auth token.
-        uow: The request-scoped Unit of Work.
+        db: The database service instance (no connection held across LLM/STT calls).
         text_to_speech_service: The text-to-speech service instance.
 
     Returns:
@@ -103,10 +123,7 @@ async def chat(
                 )
                 raise HTTPException(status_code=400, detail="Invalid audio data encoding")
 
-        scenario_id = chat_request.scenario_id or session.scenario_id
-        if scenario_id is None:
-            raise HTTPException(status_code=400, detail="No scenario is currently set. Please set a scenario first.")
-        current_scenario = assert_scenario_access(await uow.scenarios.get_scenario(scenario_id), session.user_id)
+        current_scenario = await _require_session_scenario(db, session, chat_request.scenario_id)
 
         if chat_request.is_resumption:
             result: ChatResponse = await agent.get_resumption_response(
@@ -177,7 +194,7 @@ async def chat(
         raise
     except Exception as e:
         logger.error("chat_request_failed", session_id=session.id, error=str(e), exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.post("/chat/stream")
@@ -186,7 +203,7 @@ async def chat_stream(
     request: Request,
     chat_request: ChatRequest,
     session: Session = Depends(get_current_session),
-    uow: UnitOfWork = Depends(get_uow),
+    db: DatabaseService = Depends(get_database_service),
     text_to_speech_service: GeminiTextToSpeech = Depends(get_text_to_speech_service),
 ):
     """Process a chat request using LangGraph with streaming response.
@@ -195,7 +212,7 @@ async def chat_stream(
         request: The FastAPI request object for rate limiting.
         chat_request: The chat request containing messages.
         session: The current session from the auth token.
-        uow: The request-scoped Unit of Work.
+        db: The database service instance (no connection held across streaming).
         text_to_speech_service: The text-to-speech service instance.
 
     Returns:
@@ -211,10 +228,7 @@ async def chat_stream(
             message_count=len(chat_request.messages),
         )
 
-        scenario_id = chat_request.scenario_id or session.scenario_id
-        if scenario_id is None:
-            raise HTTPException(status_code=400, detail="No scenario is currently set. Please set a scenario first.")
-        current_scenario = assert_scenario_access(await uow.scenarios.get_scenario(scenario_id), session.user_id)
+        current_scenario = await _require_session_scenario(db, session, chat_request.scenario_id)
 
         async def event_generator():
             """Generate streaming events."""
@@ -257,7 +271,7 @@ async def chat_stream(
             error=str(e),
             exc_info=True,
         )
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/messages", response_model=ChatResponse)
@@ -265,7 +279,7 @@ async def chat_stream(
 async def get_session_messages(
     request: Request,
     session: Session = Depends(get_current_session),
-    uow: UnitOfWork = Depends(get_uow),
+    db: DatabaseService = Depends(get_database_service),
     text_to_speech_service: GeminiTextToSpeech = Depends(get_text_to_speech_service),
 ):
     """Get all messages for a session.
@@ -273,7 +287,7 @@ async def get_session_messages(
     Args:
         request: The FastAPI request object for rate limiting.
         session: The current session from the auth token.
-        uow: The request-scoped Unit of Work.
+        db: The database service instance.
         text_to_speech_service: The text-to-speech service instance.
 
     Returns:
@@ -283,12 +297,7 @@ async def get_session_messages(
         HTTPException: If there's an error retrieving the messages.
     """
     try:
-        # Get scenario_id from the caller's session and verify access
-        if session.scenario_id is None:
-            raise ValueError("No scenario is currently set. Please set a scenario before retrieving messages.")
-        current_scenario = assert_scenario_access(
-            await uow.scenarios.get_scenario(session.scenario_id), session.user_id
-        )
+        current_scenario = await _require_session_scenario(db, session)
         scenario_id = current_scenario.id
         messages = await agent.get_chat_history(
             session.id, scenario_id=scenario_id, tts_service=text_to_speech_service
@@ -301,7 +310,7 @@ async def get_session_messages(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error("get_messages_failed", session_id=session.id, error=str(e), exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.delete("/messages")
@@ -324,7 +333,7 @@ async def clear_chat_history(
         return {"message": "Chat history cleared successfully"}
     except Exception as e:
         logger.error("clear_chat_history_failed", session_id=session.id, error=str(e), exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 @router.get("/feedback/{feedback_id}")

@@ -4,8 +4,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.api.v1.auth import get_current_user_from_any_token
-from app.api.v1.deps import assert_scenario_access, get_uow
+from app.api.v1.deps import assert_scenario_access, get_current_user_from_any_token, get_uow
 from app.core.config import compute_research_subject_id, settings
 from app.models.scenario import Scenario
 from app.models.simulation import SimulationSession
@@ -101,7 +100,7 @@ async def create_simulation_session(
     assert scenario.id is not None  # noqa: S101
 
     snapshot = await _build_scenario_snapshot(uow, scenario)
-    llm_snapshot = await uow.agent_llm_config.get_all_configs_with_models()
+    llm_snapshot = await uow.agent_llm_config.get_config_snapshot()
 
     run = SimulationSession(
         id=str(uuid.uuid4()),

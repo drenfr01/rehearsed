@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime
 
-from fastapi import HTTPException
 from sqlalchemy import asc
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -15,6 +14,7 @@ from app.models.agent_llm_config import (
     get_allowed_thinking_levels,
 )
 from app.models.llm_model import LlmModel
+from app.services.database.exceptions import EntityNotFoundError
 
 
 class AgentLlmConfigRepository:
@@ -57,17 +57,27 @@ class AgentLlmConfigRepository:
         result = await self._session.execute(statement)
         return {row[0].value if isinstance(row[0], AgentType) else str(row[0]): row[1] for row in result.all()}
 
-    async def get_all_configs_with_models(self) -> dict[str, dict[str, str]]:
-        """Get ``agent_type -> {model_name, thinking_level}`` for snapshotting and runtime reads."""
-        statement = select(AgentLlmConfig.agent_type, LlmModel.name, AgentLlmConfig.thinking_level).join(
-            LlmModel,
-            col(AgentLlmConfig.llm_model_id) == col(LlmModel.id),
+    async def get_all_configs_with_models(self) -> list[tuple[AgentLlmConfig, str]]:
+        """Get all agent-to-LLM configurations paired with model names in a single JOIN query."""
+        statement = (
+            select(AgentLlmConfig, LlmModel.name)
+            .join(LlmModel, col(AgentLlmConfig.llm_model_id) == col(LlmModel.id))
+            .order_by(asc(col(AgentLlmConfig.agent_type)))
         )
         result = await self._session.execute(statement)
+        return [(row[0], row[1]) for row in result.all()]
+
+    async def get_config_snapshot(self) -> dict[str, dict[str, str]]:
+        """Get ``agent_type -> {model_name, thinking_level}`` for run snapshotting."""
+        rows = await self.get_all_configs_with_models()
         snapshot: dict[str, dict[str, str]] = {}
-        for agent_type, model_name, thinking_level in result.all():
-            key = agent_type.value if isinstance(agent_type, AgentType) else str(agent_type)
-            level = thinking_level.value if isinstance(thinking_level, ThinkingLevel) else str(thinking_level)
+        for config, model_name in rows:
+            key = config.agent_type.value if isinstance(config.agent_type, AgentType) else str(config.agent_type)
+            level = (
+                config.thinking_level.value
+                if isinstance(config.thinking_level, ThinkingLevel)
+                else str(config.thinking_level)
+            )
             snapshot[key] = {"model_name": model_name, "thinking_level": level}
         return snapshot
 
@@ -81,19 +91,16 @@ class AgentLlmConfigRepository:
         resolved_type = AgentType(agent_type) if isinstance(agent_type, str) else agent_type
         llm_model = await self._session.get(LlmModel, llm_model_id)
         if not llm_model:
-            raise HTTPException(status_code=404, detail="LLM model not found")
+            raise EntityNotFoundError("LLM model not found")
 
         allowed = get_allowed_thinking_levels(llm_model.name)
         config = await self.get_config(resolved_type)
 
         if thinking_level is not None:
             if thinking_level not in allowed:
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        f"Thinking level '{thinking_level.value}' is not supported for model '{llm_model.name}'. "
-                        f"Allowed: {[lvl.value for lvl in allowed]}"
-                    ),
+                raise ValueError(
+                    f"Thinking level '{thinking_level.value}' is not supported for model '{llm_model.name}'. "
+                    f"Allowed: {[lvl.value for lvl in allowed]}"
                 )
             resolved_level = thinking_level
         elif config is not None and config.thinking_level in allowed:
@@ -105,16 +112,17 @@ class AgentLlmConfigRepository:
             config.llm_model_id = llm_model_id
             config.thinking_level = resolved_level
             config.updated_at = datetime.now(UTC)
+            await self._session.flush()
         else:
             config = AgentLlmConfig(
                 agent_type=resolved_type,
                 llm_model_id=llm_model_id,
                 thinking_level=resolved_level,
             )
+            self._session.add(config)
+            await self._session.flush()
+            await self._session.refresh(config)
 
-        self._session.add(config)
-        await self._session.flush()
-        await self._session.refresh(config)
         logger.info(
             "agent_llm_config_updated",
             agent_type=resolved_type.value,

@@ -78,9 +78,7 @@ class TestSimulationSessionsApi:
 
     async def test_unauthenticated_requests_return_401(self, async_client: AsyncClient, test_scenario: Scenario):
         """All /sessions endpoints require valid authentication."""
-        assert (
-            await async_client.post("/api/v1/sessions", json={"scenario_id": test_scenario.id})
-        ).status_code == 401
+        assert (await async_client.post("/api/v1/sessions", json={"scenario_id": test_scenario.id})).status_code == 401
         assert (await async_client.get("/api/v1/sessions")).status_code == 401
         assert (await async_client.get("/api/v1/sessions/missing-id")).status_code == 401
         assert (await async_client.delete("/api/v1/sessions/missing-id")).status_code == 401
@@ -175,9 +173,7 @@ class TestSimulationSessionsApi:
         assert resp.status_code == 201
         run_id = resp.json()["id"]
 
-        wb_result = await db_session.execute(
-            select(WhiteboardState).where(col(WhiteboardState.session_id) == run_id)
-        )
+        wb_result = await db_session.execute(select(WhiteboardState).where(col(WhiteboardState.session_id) == run_id))
         assert wb_result.scalars().first() is None
 
     async def test_list_get_and_delete_session_cascades_children(

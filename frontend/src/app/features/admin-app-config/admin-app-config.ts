@@ -1,12 +1,13 @@
 import {
+  ChangeDetectionStrategy,
   Component,
+  computed,
   DestroyRef,
   inject,
   OnInit,
   signal,
-  ChangeDetectionStrategy,
 } from '@angular/core';
-
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterModule } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { MatCardModule } from '@angular/material/card';
@@ -34,6 +35,12 @@ interface AgentConfigRow {
   selectedModelId: number | null;
   selectedThinkingLevel: ThinkingLevel;
 }
+
+interface AgentConfigDisplayRow extends AgentConfigRow {
+  allowedThinkingLevels: readonly ThinkingLevel[];
+}
+
+const DEFAULT_THINKING_LEVELS: readonly ThinkingLevel[] = ['low'];
 
 const AGENT_LABELS: Record<AgentType, { label: string; description: string; icon: string }> = {
   student_agent: {
@@ -91,33 +98,44 @@ export class AdminAppConfig implements OnInit {
   isLoading = signal(false);
   savingAgentType = signal<AgentType | null>(null);
 
+  readonly allowedThinkingLevelsByModel = computed<ReadonlyMap<number, readonly ThinkingLevel[]>>(
+    () => new Map(this.llmModels().map((m) => [m.id, m.allowed_thinking_levels])),
+  );
+
+  readonly displayRows = computed<AgentConfigDisplayRow[]>(() => {
+    const levelsByModel = this.allowedThinkingLevelsByModel();
+    return this.agentRows().map((row) => ({
+      ...row,
+      allowedThinkingLevels:
+        row.selectedModelId === null
+          ? DEFAULT_THINKING_LEVELS
+          : (levelsByModel.get(row.selectedModelId) ?? DEFAULT_THINKING_LEVELS),
+    }));
+  });
+
   ngOnInit() {
     this.loadData();
   }
 
   loadData() {
     this.isLoading.set(true);
-    const subscription = forkJoin({
+    forkJoin({
       models: this.llmConfigService.getLlmModels(),
       configs: this.llmConfigService.getAgentLlmConfigs(),
-    }).subscribe({
-      next: ({ models, configs }) => {
-        this.llmModels.set(models);
-        this.buildRows(configs);
-        this.isLoading.set(false);
-      },
-      error: (error) => {
-        console.error('Failed to load LLM config', error);
-        this.snackBar.open('Failed to load LLM configuration', 'Close', { duration: 3000 });
-        this.isLoading.set(false);
-      },
-    });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
-  }
-
-  getAllowedThinkingLevels(modelId: number | null): ThinkingLevel[] {
-    if (modelId === null) return ['low'];
-    return this.llmModels().find((m) => m.id === modelId)?.allowed_thinking_levels ?? ['low'];
+    })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ models, configs }) => {
+          this.llmModels.set(models);
+          this.buildRows(configs);
+          this.isLoading.set(false);
+        },
+        error: (error) => {
+          console.error('Failed to load LLM config', error);
+          this.snackBar.open('Failed to load LLM configuration', 'Close', { duration: 3000 });
+          this.isLoading.set(false);
+        },
+      });
   }
 
   private buildRows(configs: AgentLlmConfig[]) {
@@ -141,18 +159,33 @@ export class AdminAppConfig implements OnInit {
     );
   }
 
+  private updateRow(agentType: AgentType, modelId: number | null, thinkingLevel: ThinkingLevel) {
+    this.agentRows.update((rows) =>
+      rows.map((r) =>
+        r.agent_type === agentType
+          ? { ...r, selectedModelId: modelId, selectedThinkingLevel: thinkingLevel }
+          : r,
+      ),
+    );
+  }
+
   private persistConfig(row: AgentConfigRow, modelId: number, thinkingLevel: ThinkingLevel) {
+    const previousModelId = row.selectedModelId;
+    const previousThinkingLevel = row.selectedThinkingLevel;
+
     this.savingAgentType.set(row.agent_type);
-    const subscription = this.llmConfigService
+    this.updateRow(row.agent_type, modelId, thinkingLevel);
+
+    this.llmConfigService
       .updateAgentLlmConfig({
         agent_type: row.agent_type,
         llm_model_id: modelId,
         thinking_level: thinkingLevel,
       })
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (updated) => {
-          row.selectedModelId = updated.llm_model_id;
-          row.selectedThinkingLevel = updated.thinking_level;
+          this.updateRow(row.agent_type, updated.llm_model_id, updated.thinking_level);
           this.snackBar.open(
             `${row.label} updated to ${updated.llm_model_name} (${updated.thinking_level})`,
             'Close',
@@ -162,16 +195,16 @@ export class AdminAppConfig implements OnInit {
         },
         error: (error) => {
           console.error('Failed to update LLM config', error);
+          this.updateRow(row.agent_type, previousModelId, previousThinkingLevel);
           const errorMessage = error.error?.detail || 'Failed to update LLM configuration';
           this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
           this.savingAgentType.set(null);
         },
       });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
   }
 
   onModelChange(row: AgentConfigRow, newModelId: number) {
-    const allowed = this.getAllowedThinkingLevels(newModelId);
+    const allowed = this.allowedThinkingLevelsByModel().get(newModelId) ?? DEFAULT_THINKING_LEVELS;
     const nextLevel = allowed.includes(row.selectedThinkingLevel)
       ? row.selectedThinkingLevel
       : allowed[0];

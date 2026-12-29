@@ -137,7 +137,7 @@ describe('AuthService', () => {
       expect(service.token()).toBe(sessionToken);
     });
 
-    it('should propagate createSession errors to login subscribers', () => {
+    it('should propagate createSession errors and clear stored tokens', () => {
       let receivedError: unknown = null;
       service.login('user@test.com', 'pass').subscribe({
         error: (err) => {
@@ -157,6 +157,11 @@ describe('AuthService', () => {
         .flush({ detail: 'boom' }, { status: 500, statusText: 'Server Error' });
 
       expect(receivedError).toBeTruthy();
+      expect(service.isLoggedIn()).toBeFalse();
+      expect(service.token()).toBeNull();
+      expect(service.isAdmin()).toBeFalse();
+      expect(localStorage.getItem('token')).toBeNull();
+      expect(localStorage.getItem('userToken')).toBeNull();
     });
   });
 

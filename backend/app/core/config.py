@@ -7,20 +7,15 @@ configuration value parsing.
 
 import hashlib
 import hmac
-import json
 import logging
 import os
 from enum import StrEnum
 from pathlib import Path
-from typing import (
-    Any,
-    Optional,
-    Union,
-)
 
 from dotenv import load_dotenv
 
 _config_logger = logging.getLogger(__name__)
+_DEV_RESEARCH_SUBJECT_SALT = "dev-only-research-subject-salt"
 
 
 # Define environment types
@@ -91,13 +86,10 @@ def parse_list_from_env(env_key, default=None):
     if not value:
         return default or []
 
-    # Remove quotes if they exist
-    value = value.strip("\"'")
-    # Handle single value case
-    if "," not in value:
-        return [value]
-    # Split comma-separated values
-    return [item.strip() for item in value.split(",") if item.strip()]
+    # Remove surrounding whitespace and quotes if they exist
+    value = value.strip().strip("\"'")
+    items = [item.strip() for item in value.split(",") if item.strip()]
+    return items if items else (default or [])
 
 
 # Parse dict of lists from environment variables with prefix
@@ -170,6 +162,7 @@ class Settings:
         self.PROMPT_TEMPLATE_VERSION = os.getenv("PROMPT_TEMPLATE_VERSION", "v1")
         self.GCS_ARTIFACTS_BUCKET = os.getenv("GCS_ARTIFACTS_BUCKET", "")
         self.RESEARCH_SUBJECT_SALT = os.getenv("RESEARCH_SUBJECT_SALT", "")
+        self.ALLOW_ADK_ORCHESTRATOR = os.getenv("ALLOW_ADK_ORCHESTRATOR", "false").lower() in ("true", "1", "t", "yes")
 
         # JWT Configuration
         self.JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
@@ -190,6 +183,8 @@ class Settings:
         self.POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "postgres")
         self.POSTGRES_POOL_SIZE = int(os.getenv("POSTGRES_POOL_SIZE", "5"))
         self.POSTGRES_MAX_OVERFLOW = int(os.getenv("POSTGRES_MAX_OVERFLOW", "5"))
+        self.POSTGRES_POOL_TIMEOUT = int(os.getenv("POSTGRES_POOL_TIMEOUT", "30"))
+        self.POSTGRES_POOL_RECYCLE = int(os.getenv("POSTGRES_POOL_RECYCLE", "1800"))
         self.CHECKPOINT_TABLES = ["checkpoint_blobs", "checkpoint_writes", "checkpoints"]
 
         # Rate Limiting Configuration
@@ -205,6 +200,10 @@ class Settings:
             "get_all_scenarios": ["10 per minute"],
             "get_scenario_by_id": ["10 per minute"],
             "set_scenario_by_id": ["10 per minute"],
+            "create_simulation_session": ["20 per minute"],
+            "list_simulation_sessions": ["60 per minute"],
+            "get_simulation_session": ["60 per minute"],
+            "delete_simulation_session": ["20 per minute"],
             "get_all_agent_voices": ["10 per minute"],
             "get_all_agent_personalities": ["10 per minute"],
             "get_agent_personality_by_id": ["10 per minute"],
@@ -259,6 +258,12 @@ class Settings:
                     "JWT_SECRET_KEY must be set to a value of at least 32 characters in non-test environments"
                 )
 
+        if self.ENVIRONMENT in (Environment.STAGING, Environment.PRODUCTION):
+            if not self.RESEARCH_SUBJECT_SALT or len(self.RESEARCH_SUBJECT_SALT) < 32:
+                raise ValueError(
+                    "RESEARCH_SUBJECT_SALT must be set to a value of at least 32 characters in staging and production"
+                )
+
     def apply_environment_settings(self):
         """Apply environment-specific settings based on the current environment."""
         env_settings = {
@@ -303,6 +308,10 @@ settings = Settings()
 
 def compute_research_subject_id(user_id: int) -> str:
     """Compute a deterministic, opaque HMAC pseudonym for IRB-safe telemetry."""
-    secret = settings.RESEARCH_SUBJECT_SALT or settings.JWT_SECRET_KEY or "dev-research-salt"
+    secret = settings.RESEARCH_SUBJECT_SALT
+    if not secret:
+        if settings.ENVIRONMENT in (Environment.STAGING, Environment.PRODUCTION):
+            raise RuntimeError("RESEARCH_SUBJECT_SALT must be configured in staging and production")
+        secret = _DEV_RESEARCH_SUBJECT_SALT
     digest = hmac.new(secret.encode("utf-8"), f"user:{user_id}".encode(), hashlib.sha256).hexdigest()
     return f"subj_{digest[:16]}"

@@ -97,6 +97,7 @@ function createFixture(queryParams: Record<string, string>) {
     dialogSpy,
     transcriptSig,
     isRecordingSig,
+    connectionStateSig,
   };
 }
 
@@ -129,23 +130,37 @@ describe('OneOnOneConversation', () => {
     expect(geminiSpy.stopRecording).toHaveBeenCalledTimes(1);
   });
 
-  it('sends text on submit and Enter key, ignoring Shift+Enter and blank input', () => {
-    const { component, geminiSpy } = createFixture({ scenarioId: '1', agentId: 'agent-1' });
+  it('sends text on Enter key, ignoring Shift+Enter and blank input', () => {
+    const { fixture, geminiSpy, connectionStateSig } = createFixture({
+      scenarioId: '1',
+      agentId: 'agent-1',
+    });
+    connectionStateSig.set('connected');
+    fixture.detectChanges();
 
-    component['textInput'].set('   ');
-    component.sendText();
+    const input = fixture.nativeElement.querySelector('input') as HTMLInputElement;
+    const setValue = (val: string) => {
+      input.value = val;
+      input.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    };
+
+    setValue('   ');
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
     expect(geminiSpy.sendText).not.toHaveBeenCalled();
 
-    component['textInput'].set('Tell me your thinking');
-    const enterEv = new KeyboardEvent('keydown', { key: 'Enter' });
-    spyOn(enterEv, 'preventDefault');
-    component.onTextKeydown(enterEv);
-    expect(enterEv.preventDefault).toHaveBeenCalled();
+    setValue('Tell me your thinking');
+    const enterEv = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
+    input.dispatchEvent(enterEv);
+    fixture.detectChanges();
+    expect(enterEv.defaultPrevented).toBeTrue();
     expect(geminiSpy.sendText).toHaveBeenCalledWith('Tell me your thinking');
-    expect(component['textInput']()).toBe('');
+    expect(input.value).toBe('');
 
-    component['textInput'].set('Draft');
-    component.onTextKeydown(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true }));
+    setValue('Draft');
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, cancelable: true }),
+    );
     expect(geminiSpy.sendText).toHaveBeenCalledTimes(1);
   });
 

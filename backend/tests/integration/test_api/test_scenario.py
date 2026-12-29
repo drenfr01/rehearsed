@@ -4,7 +4,7 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
-from sqlmodel import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent, AgentPersonality, AgentVoice
 from app.models.scenario import Scenario
@@ -21,12 +21,12 @@ class TestGetAllScenarios:
     async def test_unauthenticated_returns_global_only(
         self,
         async_client: AsyncClient,
-        db_session: Session,
+        db_session: AsyncSession,
         test_user: User,
     ):
         """Unauthenticated callers see global scenarios without other users' private scenarios."""
-        global_s = create_scenario(db_session, "Global Math", owner_id=None)
-        private_s = create_scenario(db_session, "Private Math", owner_id=test_user.id)
+        global_s = await create_scenario(db_session, "Global Math", owner_id=None)
+        private_s = await create_scenario(db_session, "Private Math", owner_id=test_user.id)
 
         response = await async_client.get("/api/v1/scenario/get-all")
 
@@ -39,14 +39,14 @@ class TestGetAllScenarios:
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
-        db_session: Session,
+        db_session: AsyncSession,
         test_user: User,
     ):
         """Authenticated session token receives global + own scenarios, excluding other users'."""
-        other_user, _ = create_user_with_headers(db_session, "other")
-        global_s = create_scenario(db_session, "Global Scenario", owner_id=None)
-        own_s = create_scenario(db_session, "Own Scenario", owner_id=test_user.id)
-        other_s = create_scenario(db_session, "Other Scenario", owner_id=other_user.id)
+        other_user, _ = await create_user_with_headers(db_session, "other")
+        global_s = await create_scenario(db_session, "Global Scenario", owner_id=None)
+        own_s = await create_scenario(db_session, "Own Scenario", owner_id=test_user.id)
+        other_s = await create_scenario(db_session, "Other Scenario", owner_id=other_user.id)
 
         response = await async_client.get("/api/v1/scenario/get-all", headers=authenticated_headers)
 
@@ -59,11 +59,11 @@ class TestGetAllScenarios:
     async def test_user_token_works(
         self,
         async_client: AsyncClient,
-        db_session: Session,
+        db_session: AsyncSession,
     ):
         """User token works identically to session token on get-all."""
-        user, headers = create_user_with_headers(db_session, "utok")
-        own_s = create_scenario(db_session, "User Token Scenario", owner_id=user.id)
+        user, headers = await create_user_with_headers(db_session, "utok")
+        own_s = await create_scenario(db_session, "User Token Scenario", owner_id=user.id)
 
         response = await async_client.get("/api/v1/scenario/get-all", headers=headers)
 
@@ -74,10 +74,10 @@ class TestGetAllScenarios:
     async def test_unauthenticated_returns_200_with_global_scenarios(
         self,
         async_client: AsyncClient,
-        db_session: Session,
+        db_session: AsyncSession,
     ):
         """Baseline: unauthenticated get-all returns 200 including global scenarios."""
-        global_s = create_scenario(db_session, "Baseline Global", owner_id=None)
+        global_s = await create_scenario(db_session, "Baseline Global", owner_id=None)
 
         response = await async_client.get("/api/v1/scenario/get-all")
 
@@ -87,10 +87,10 @@ class TestGetAllScenarios:
     async def test_invalid_or_deleted_session_bearer_returns_401(
         self,
         async_client: AsyncClient,
-        db_session: Session,
+        db_session: AsyncSession,
     ):
         """Explicitly supplied invalid or deleted-session bearer tokens return 401."""
-        global_s = create_scenario(db_session, "Global Protected Check", owner_id=None)
+        global_s = await create_scenario(db_session, "Global Protected Check", owner_id=None)
 
         bad_all = await async_client.get(
             "/api/v1/scenario/get-all",
@@ -148,12 +148,12 @@ class TestScenarioByIdAndSelection:
     async def test_get_by_id_enforces_ownership(
         self,
         async_client: AsyncClient,
-        db_session: Session,
+        db_session: AsyncSession,
     ):
         """Private scenarios are visible only to owner; missing ID returns 404."""
-        owner, owner_headers = create_user_with_headers(db_session, "getowner")
-        _, other_headers = create_user_with_headers(db_session, "getother")
-        local_s = create_scenario(db_session, "Owner Private Get", owner_id=owner.id)
+        owner, owner_headers = await create_user_with_headers(db_session, "getowner")
+        _, other_headers = await create_user_with_headers(db_session, "getother")
+        local_s = await create_scenario(db_session, "Owner Private Get", owner_id=owner.id)
 
         assert (
             await async_client.get(f"/api/v1/scenario/get-by-id/{local_s.id}", headers=owner_headers)
@@ -167,13 +167,13 @@ class TestScenarioByIdAndSelection:
     async def test_set_current_scenario_requires_auth_and_ownership(
         self,
         async_client: AsyncClient,
-        db_session: Session,
+        db_session: AsyncSession,
         test_scenario: Scenario,
     ):
         """POST /set-current-by-id requires auth (401) and enforces ownership (403/404)."""
-        owner, owner_headers = create_user_with_headers(db_session, "setowner")
-        _, other_headers = create_user_with_headers(db_session, "setother")
-        local_s = create_scenario(db_session, "Owner Private Set", owner_id=owner.id)
+        owner, owner_headers = await create_user_with_headers(db_session, "setowner")
+        _, other_headers = await create_user_with_headers(db_session, "setother")
+        local_s = await create_scenario(db_session, "Owner Private Set", owner_id=owner.id)
 
         anon = await async_client.post(
             "/api/v1/scenario/set-current-by-id",
@@ -212,15 +212,15 @@ class TestGetScenarioAgents:
     async def test_global_scenario_agents_accessible(
         self,
         async_client: AsyncClient,
-        db_session: Session,
+        db_session: AsyncSession,
         test_scenario: Scenario,
         test_agent_personality: AgentPersonality,
     ):
         """Global scenario agents are readable unauthenticated with voice and personality."""
         voice = AgentVoice(voice_name="Aoede")
         db_session.add(voice)
-        db_session.commit()
-        db_session.refresh(voice)
+        await db_session.commit()
+        await db_session.refresh(voice)
 
         agent = Agent(
             id=f"agent-{uuid.uuid4().hex[:8]}",
@@ -235,7 +235,7 @@ class TestGetScenarioAgents:
             context="8th grade",
         )
         db_session.add(agent)
-        db_session.commit()
+        await db_session.commit()
 
         response = await async_client.get(f"/api/v1/scenario/{test_scenario.id}/agents")
 
@@ -249,13 +249,13 @@ class TestGetScenarioAgents:
     async def test_local_scenario_agents_owner_only(
         self,
         async_client: AsyncClient,
-        db_session: Session,
+        db_session: AsyncSession,
         test_agent_personality: AgentPersonality,
     ):
         """Owner can read local scenario agents; other users and unauthenticated get 403."""
-        owner, owner_headers = create_user_with_headers(db_session, "owner")
-        _, other_headers = create_user_with_headers(db_session, "stranger")
-        local_s = create_scenario(db_session, "Owner Local", owner_id=owner.id)
+        owner, owner_headers = await create_user_with_headers(db_session, "owner")
+        _, other_headers = await create_user_with_headers(db_session, "stranger")
+        local_s = await create_scenario(db_session, "Owner Local", owner_id=owner.id)
         agent = Agent(
             id=f"local-agent-{uuid.uuid4().hex[:8]}",
             name="Leo",
@@ -264,7 +264,7 @@ class TestGetScenarioAgents:
             owner_id=owner.id,
         )
         db_session.add(agent)
-        db_session.commit()
+        await db_session.commit()
 
         ok_resp = await async_client.get(f"/api/v1/scenario/{local_s.id}/agents", headers=owner_headers)
         assert ok_resp.status_code == 200

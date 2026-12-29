@@ -177,8 +177,9 @@ async def generate_feedback_and_store(
         metadata={"llm_model": model_name, "agent_type": "inline_feedback"},
     ):
         try:
-            # Fetch feedback configuration
-            feedback_config = await database_service.feedback.get_feedback_by_type("inline", scenario_id)
+            # Fetch feedback configuration in a short Unit of Work
+            async with database_service.unit_of_work() as uow:
+                feedback_config = await uow.feedback.get_feedback_by_type("inline", scenario_id)
 
             if feedback_config is None:
                 logger.warning("inline_feedback_not_found_async", scenario_id=scenario_id)

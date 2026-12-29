@@ -1,106 +1,89 @@
-"""Agent-LLM configuration database repository."""
+"""Agent-LLM configuration database repository (async)."""
 
 from datetime import UTC, datetime
 
-from fastapi import HTTPException
-from sqlalchemy.engine import Engine
-from sqlmodel import Session, select
+from sqlalchemy import asc
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
 
 from app.core.logging import logger
 from app.models.agent_llm_config import AgentLlmConfig, AgentType
 from app.models.llm_model import LlmModel
+from app.services.database.exceptions import EntityNotFoundError
 
 
 class AgentLlmConfigRepository:
-    """Repository for AgentLlmConfig database operations."""
+    """Async repository for AgentLlmConfig database operations."""
 
-    def __init__(self, engine: Engine):
-        """Initialize agent LLM config repository with database engine."""
-        self._engine = engine
-
-    @property
-    def engine(self) -> Engine:
-        """Get the database engine from private attribute."""
-        return self._engine
+    def __init__(self, session: AsyncSession) -> None:
+        """Initialize repository with a request-scoped AsyncSession."""
+        self._session = session
 
     async def get_all_configs(self) -> list[AgentLlmConfig]:
-        """Get all agent-to-LLM configurations."""
-        with Session(self.engine) as session:
-            statement = select(AgentLlmConfig).order_by(AgentLlmConfig.agent_type)
-            return list(session.exec(statement).all())
+        """Get all agent-to-LLM configurations ordered by agent type."""
+        result = await self._session.execute(select(AgentLlmConfig).order_by(asc(col(AgentLlmConfig.agent_type))))
+        return list(result.scalars().all())
 
     async def get_config(self, agent_type: AgentType | str) -> AgentLlmConfig | None:
         """Get the LLM configuration for a specific agent type."""
-        if isinstance(agent_type, str):
-            agent_type = AgentType(agent_type)
-        with Session(self.engine) as session:
-            statement = select(AgentLlmConfig).where(AgentLlmConfig.agent_type == agent_type)
-            return session.exec(statement).first()
+        resolved_type = AgentType(agent_type) if isinstance(agent_type, str) else agent_type
+        result = await self._session.execute(
+            select(AgentLlmConfig).where(col(AgentLlmConfig.agent_type) == resolved_type)
+        )
+        return result.scalars().first()
 
     async def get_model_name_for_agent(self, agent_type: AgentType | str) -> str | None:
-        """Get the LLM model name for a specific agent type.
-
-        Returns None if no configuration exists.
-        """
-        if isinstance(agent_type, str):
-            agent_type = AgentType(agent_type)
-        with Session(self.engine) as session:
-            statement = (
-                select(LlmModel.name)
-                .join(AgentLlmConfig, AgentLlmConfig.llm_model_id == LlmModel.id)
-                .where(AgentLlmConfig.agent_type == agent_type)
-            )
-            return session.exec(statement).first()
+        """Get the configured LLM model name for a specific agent type."""
+        resolved_type = AgentType(agent_type) if isinstance(agent_type, str) else agent_type
+        statement = (
+            select(LlmModel.name)
+            .join(AgentLlmConfig, col(AgentLlmConfig.llm_model_id) == col(LlmModel.id))
+            .where(col(AgentLlmConfig.agent_type) == resolved_type)
+        )
+        result = await self._session.execute(statement)
+        return result.scalars().first()
 
     async def get_all_model_names(self) -> dict[str, str]:
-        """Get a mapping of agent_type -> model_name for all configured agents."""
-        with Session(self.engine) as session:
-            statement = select(AgentLlmConfig.agent_type, LlmModel.name).join(
-                LlmModel, AgentLlmConfig.llm_model_id == LlmModel.id
-            )
-            results = session.exec(statement).all()
-            return {row[0].value: row[1] for row in results}
+        """Get a mapping of agent_type value -> model name for all configured agents."""
+        statement = select(AgentLlmConfig.agent_type, LlmModel.name).join(
+            LlmModel,
+            col(AgentLlmConfig.llm_model_id) == col(LlmModel.id),
+        )
+        result = await self._session.execute(statement)
+        return {row[0].value if isinstance(row[0], AgentType) else str(row[0]): row[1] for row in result.all()}
+
+    async def get_all_configs_with_models(self) -> list[tuple[AgentLlmConfig, str]]:
+        """Get all agent-to-LLM configurations paired with model names in a single JOIN query."""
+        statement = (
+            select(AgentLlmConfig, LlmModel.name)
+            .join(LlmModel, col(AgentLlmConfig.llm_model_id) == col(LlmModel.id))
+            .order_by(asc(col(AgentLlmConfig.agent_type)))
+        )
+        result = await self._session.execute(statement)
+        return [(row[0], row[1]) for row in result.all()]
 
     async def update_config(self, agent_type: AgentType | str, llm_model_id: int) -> AgentLlmConfig:
-        """Update (or create) the LLM mapping for an agent type.
+        """Upsert the LLM mapping for an agent type."""
+        resolved_type = AgentType(agent_type) if isinstance(agent_type, str) else agent_type
+        llm_model = await self._session.get(LlmModel, llm_model_id)
+        if not llm_model:
+            raise EntityNotFoundError("LLM model not found")
 
-        Returns:
-            The updated or newly created AgentLlmConfig.
+        config = await self.get_config(resolved_type)
+        if config:
+            config.llm_model_id = llm_model_id
+            config.updated_at = datetime.now(UTC)
+            await self._session.flush()
+        else:
+            config = AgentLlmConfig(agent_type=resolved_type, llm_model_id=llm_model_id)
+            self._session.add(config)
+            await self._session.flush()
+            await self._session.refresh(config)
 
-        Raises:
-            HTTPException: If the LLM model doesn't exist.
-        """
-        if isinstance(agent_type, str):
-            agent_type = AgentType(agent_type)
-
-        with Session(self.engine) as session:
-            # Verify the model exists
-            llm_model = session.get(LlmModel, llm_model_id)
-            if not llm_model:
-                raise HTTPException(status_code=404, detail="LLM model not found")
-
-            # Upsert
-            statement = select(AgentLlmConfig).where(AgentLlmConfig.agent_type == agent_type)
-            config = session.exec(statement).first()
-
-            if config:
-                config.llm_model_id = llm_model_id
-                config.updated_at = datetime.now(UTC)
-            else:
-                config = AgentLlmConfig(
-                    agent_type=agent_type,
-                    llm_model_id=llm_model_id,
-                )
-                session.add(config)
-
-            session.add(config)
-            session.commit()
-            session.refresh(config)
-
-            logger.info(
-                "agent_llm_config_updated",
-                agent_type=agent_type.value,
-                llm_model_id=llm_model_id,
-                model_name=llm_model.name,
-            )
-            return config
+        logger.info(
+            "agent_llm_config_updated",
+            agent_type=resolved_type.value,
+            llm_model_id=llm_model_id,
+            model_name=llm_model.name,
+        )
+        return config

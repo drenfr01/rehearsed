@@ -1,13 +1,15 @@
 """Integration tests for the avatars API endpoint."""
 
 import pytest
-from sqlmodel import Session, select
+from sqlalchemy import asc
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
 
 from app.models.avatar import Avatar
 
 
 @pytest.fixture
-def seed_avatars(db_session: Session):
+async def seed_avatars(db_session: AsyncSession):
     """Seed avatars for testing (idempotent)."""
     avatar_data = [
         {"name": "Ash", "file_path": "Ash.jpg"},
@@ -15,12 +17,14 @@ def seed_avatars(db_session: Session):
         {"name": "Mr. Derek", "file_path": "Mr. Derek.png"},
     ]
     for data in avatar_data:
-        existing = db_session.exec(select(Avatar).where(Avatar.name == data["name"])).first()
+        result = await db_session.execute(select(Avatar).where(col(Avatar.name) == data["name"]))
+        existing = result.scalars().first()
         if not existing:
             db_session.add(Avatar(**data))
-    db_session.commit()
+    await db_session.commit()
 
-    return list(db_session.exec(select(Avatar).order_by(Avatar.name)).all())
+    result = await db_session.execute(select(Avatar).order_by(asc(col(Avatar.name))))
+    return list(result.scalars().all())
 
 
 @pytest.mark.integration

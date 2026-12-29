@@ -1,497 +1,205 @@
-"""Agent database repository."""
+"""Agent, AgentVoice, and AgentPersonality database repository (async)."""
 
-from fastapi import HTTPException
-from sqlalchemy import or_
-from sqlalchemy.engine import Engine
+import uuid
+from typing import Any, cast
+
+from sqlalchemy import asc, or_
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from sqlmodel import Session, select
+from sqlmodel import col, select
 
 from app.core.logging import logger
 from app.models.agent import Agent, AgentPersonality, AgentVoice
+from app.services.database.exceptions import DuplicateEntityError, EntityNotFoundError
+from app.services.database.params import AgentCreateData, AgentUpdateData
+
+
+def _agent_load_options() -> tuple[Any, Any]:
+    """Return eager-load options for Agent relationships (deferred until query time)."""
+    return (
+        selectinload(cast(Any, Agent.agent_personality)),
+        selectinload(cast(Any, Agent.voice)),
+    )
+
+
+def _apply_agent_updates(agent: Agent, data: AgentUpdateData) -> None:
+    """Apply non-None fields from AgentUpdateData onto an Agent ORM instance."""
+    if data.voice_id is not None:
+        agent.voice_id = data.voice_id
+    elif data.clear_voice:
+        agent.voice_id = None
+
+    for field_name in (
+        "name",
+        "display_text_color",
+        "avatar_gcs_uri",
+        "objective",
+        "instructions",
+        "constraints",
+        "context",
+        "scenario_id",
+        "agent_personality_id",
+    ):
+        value = getattr(data, field_name)
+        if value is not None:
+            setattr(agent, field_name, value)
 
 
 class AgentRepository:
-    """Repository for Agent, AgentVoice, and AgentPersonality model database operations."""
+    """Async repository for Agent, AgentVoice, and AgentPersonality operations."""
 
-    def __init__(self, engine: Engine):
-        """Initialize agent repository with database engine.
+    def __init__(self, session: AsyncSession) -> None:
+        """Initialize repository with a request-scoped AsyncSession."""
+        self._session = session
 
-        Args:
-            engine: The SQLModel Engine instance
-        """
-        self._engine = engine
-
-    @property
-    def engine(self) -> Engine:
-        """Get the database engine."""
-        return self._engine
+    async def _load_agent_fresh(self, agent_id: str) -> Agent:
+        """Reload an Agent overwriting cached identity-map attributes and relationships."""
+        statement = (
+            select(Agent)
+            .where(col(Agent.id) == agent_id)
+            .options(*_agent_load_options())
+            .execution_options(populate_existing=True)
+        )
+        result = await self._session.execute(statement)
+        agent = result.scalars().first()
+        if agent is None:
+            raise EntityNotFoundError(f"Agent '{agent_id}' not found")
+        return agent
 
     # ========== AgentVoice Methods ==========
 
     async def get_all_agent_voices(self) -> list[AgentVoice]:
-        """Get all agent voices in the system.
-
-        Returns:
-            List[AgentVoice]: List of all agent voices
-        """
-        with Session(self.engine) as session:
-            statement = select(AgentVoice).order_by(AgentVoice.voice_name)
-            voices = session.exec(statement).all()
-            return voices
+        """Get all agent voices ordered by name."""
+        result = await self._session.execute(select(AgentVoice).order_by(asc(col(AgentVoice.voice_name))))
+        return list(result.scalars().all())
 
     async def get_agent_voice_by_name(self, voice_name: str) -> AgentVoice | None:
-        """Get an agent voice by name.
-
-        Args:
-            voice_name: The name of the voice to retrieve
-
-        Returns:
-            Optional[AgentVoice]: The agent voice if found, None otherwise
-        """
-        with Session(self.engine) as session:
-            statement = select(AgentVoice).where(AgentVoice.voice_name == voice_name)
-            voice = session.exec(statement).first()
-            return voice
+        """Get an agent voice by name."""
+        result = await self._session.execute(select(AgentVoice).where(col(AgentVoice.voice_name) == voice_name))
+        return result.scalars().first()
 
     # ========== Agent Methods ==========
 
-    async def create_agent(
-        self,
-        agent_id: str,
-        name: str,
-        scenario_id: int,
-        agent_personality_id: int,
-        voice_id: int | None = None,
-        display_text_color: str = "",
-        avatar_gcs_uri: str = "",
-        objective: str = "",
-        instructions: str = "",
-        constraints: str = "",
-        context: str = "",
-    ) -> Agent:
-        """Create a new agent.
+    async def create_agent(self, data: AgentCreateData) -> Agent:
+        """Create a global or user-local agent, rejecting duplicate IDs."""
+        existing = await self._session.get(Agent, data.agent_id)
+        if existing is not None:
+            raise DuplicateEntityError("Agent ID already exists")
 
-        Args:
-            agent_id: The ID for the agent
-            name: Name of the agent
-            scenario_id: ID of the scenario this agent belongs to
-            agent_personality_id: ID of the agent's personality
-            voice_id: ID of the agent voice for TTS (optional)
-            display_text_color: Color for display
-            avatar_gcs_uri: Avatar image file path
-            objective: Agent's objective
-            instructions: Agent's instructions
-            constraints: Agent's constraints
-            context: Agent's context
-
-        Returns:
-            Agent: The created agent
-        """
-        with Session(self.engine) as session:
-            agent = Agent(
-                id=agent_id,
-                name=name,
-                scenario_id=scenario_id,
-                agent_personality_id=agent_personality_id,
-                voice_id=voice_id,
-                display_text_color=display_text_color,
-                avatar_gcs_uri=avatar_gcs_uri,
-                objective=objective,
-                instructions=instructions,
-                constraints=constraints,
-                context=context,
-            )
-            session.add(agent)
-            session.commit()
-            session.refresh(agent)
-            # Eagerly load voice relationship before session closes
-            _ = agent.voice
-            logger.info("agent_created", agent_id=agent_id, name=name)
-            return agent
+        agent = Agent(
+            id=data.agent_id,
+            name=data.name,
+            scenario_id=data.scenario_id,
+            agent_personality_id=data.agent_personality_id,
+            voice_id=data.voice_id,
+            display_text_color=data.display_text_color,
+            avatar_gcs_uri=data.avatar_gcs_uri,
+            objective=data.objective,
+            instructions=data.instructions,
+            constraints=data.constraints,
+            context=data.context,
+            owner_id=data.owner_id,
+        )
+        self._session.add(agent)
+        await self._session.flush()
+        loaded = await self._load_agent_fresh(data.agent_id)
+        logger.info("agent_created", agent_id=data.agent_id, name=data.name, owner_id=data.owner_id)
+        return loaded
 
     async def get_agent(self, agent_id: str) -> Agent | None:
-        """Get an agent by ID.
-
-        Args:
-            agent_id: The ID of the agent to retrieve
-
-        Returns:
-            Optional[Agent]: The agent if found, None otherwise
-        """
-        with Session(self.engine) as session:
-            statement = (
-                select(Agent)
-                .where(Agent.id == agent_id)
-                .options(selectinload(Agent.agent_personality), selectinload(Agent.voice))
-            )
-            agent = session.exec(statement).first()
-            return agent
+        """Get an agent by ID with relationships loaded."""
+        statement = select(Agent).where(col(Agent.id) == agent_id).options(*_agent_load_options())
+        result = await self._session.execute(statement)
+        return result.scalars().first()
 
     async def get_all_agents(self) -> list[Agent]:
-        """Get all agents in the system.
-
-        Returns:
-            List[Agent]: List of all agents
-        """
-        with Session(self.engine) as session:
-            statement = (
-                select(Agent)
-                .options(selectinload(Agent.agent_personality), selectinload(Agent.voice))
-                .order_by(Agent.created_at)
-            )
-            agents = session.exec(statement).all()
-            return agents
+        """Get all agents with relationships loaded."""
+        statement = select(Agent).options(*_agent_load_options()).order_by(asc(col(Agent.created_at)))
+        result = await self._session.execute(statement)
+        return list(result.scalars().all())
 
     async def get_agents_by_scenario(self, scenario_id: int) -> list[Agent]:
-        """Get all agents for a specific scenario.
+        """Get all agents belonging to a specific scenario."""
+        statement = (
+            select(Agent)
+            .where(col(Agent.scenario_id) == scenario_id)
+            .options(*_agent_load_options())
+            .order_by(asc(col(Agent.created_at)))
+        )
+        result = await self._session.execute(statement)
+        return list(result.scalars().all())
 
-        Args:
-            scenario_id: The ID of the scenario
+    async def update_agent(self, agent_id: str, data: AgentUpdateData) -> Agent:
+        """Update an existing agent and reload its relationships."""
+        agent = await self._session.get(Agent, agent_id)
+        if not agent:
+            raise EntityNotFoundError("Agent not found")
 
-        Returns:
-            List[Agent]: List of agents for the scenario
-        """
-        with Session(self.engine) as session:
-            statement = (
-                select(Agent)
-                .where(Agent.scenario_id == scenario_id)
-                .options(selectinload(Agent.agent_personality), selectinload(Agent.voice))
-                .order_by(Agent.created_at)
-            )
-            agents = session.exec(statement).all()
-            return agents
-
-    async def update_agent(
-        self,
-        agent_id: str,
-        name: str | None = None,
-        voice_id: int | None = None,
-        display_text_color: str | None = None,
-        avatar_gcs_uri: str | None = None,
-        objective: str | None = None,
-        instructions: str | None = None,
-        constraints: str | None = None,
-        context: str | None = None,
-        scenario_id: int | None = None,
-        agent_personality_id: int | None = None,
-        clear_voice: bool = False,
-    ) -> Agent:
-        """Update an agent's attributes.
-
-        Args:
-            agent_id: The ID of the agent to update
-            name: Optional new name
-            voice_id: Optional new voice ID
-            display_text_color: Optional new display color
-            avatar_gcs_uri: Optional new avatar image file path
-            objective: Optional new objective
-            instructions: Optional new instructions
-            constraints: Optional new constraints
-            context: Optional new context
-            scenario_id: Optional new scenario ID
-            agent_personality_id: Optional new personality ID
-            clear_voice: If True, explicitly set voice_id to None
-
-        Returns:
-            Agent: The updated agent
-
-        Raises:
-            HTTPException: If agent is not found
-        """
-        with Session(self.engine) as session:
-            agent = session.get(Agent, agent_id)
-            if not agent:
-                raise HTTPException(status_code=404, detail="Agent not found")
-
-            if name is not None:
-                agent.name = name
-            if voice_id is not None:
-                agent.voice_id = voice_id
-            elif clear_voice:
-                agent.voice_id = None
-            if display_text_color is not None:
-                agent.display_text_color = display_text_color
-            if avatar_gcs_uri is not None:
-                agent.avatar_gcs_uri = avatar_gcs_uri
-            if objective is not None:
-                agent.objective = objective
-            if instructions is not None:
-                agent.instructions = instructions
-            if constraints is not None:
-                agent.constraints = constraints
-            if context is not None:
-                agent.context = context
-            if scenario_id is not None:
-                agent.scenario_id = scenario_id
-            if agent_personality_id is not None:
-                agent.agent_personality_id = agent_personality_id
-
-            session.add(agent)
-            session.commit()
-            session.refresh(agent)
-            # Eagerly load voice relationship before session closes
-            _ = agent.voice
-            logger.info("agent_updated", agent_id=agent_id)
-            return agent
+        _apply_agent_updates(agent, data)
+        await self._session.flush()
+        loaded = await self._load_agent_fresh(agent_id)
+        logger.info("agent_updated", agent_id=agent_id)
+        return loaded
 
     async def delete_agent(self, agent_id: str) -> bool:
-        """Delete an agent by ID.
+        """Delete an agent by ID, returning False if missing."""
+        agent = await self._session.get(Agent, agent_id)
+        if not agent:
+            return False
 
-        Args:
-            agent_id: The ID of the agent to delete
-
-        Returns:
-            bool: True if deletion was successful, False if agent not found
-        """
-        with Session(self.engine) as session:
-            agent = session.get(Agent, agent_id)
-            if not agent:
-                return False
-
-            session.delete(agent)
-            session.commit()
-            logger.info("agent_deleted", agent_id=agent_id)
-            return True
+        await self._session.delete(agent)
+        await self._session.flush()
+        logger.info("agent_deleted", agent_id=agent_id)
+        return True
 
     async def get_agents_for_user(self, user_id: int) -> list[Agent]:
-        """Get all agents available to a user (global + user's local).
-
-        Args:
-            user_id: The ID of the user
-
-        Returns:
-            List[Agent]: List of global agents and user's local agents
-        """
-        with Session(self.engine) as session:
-            statement = (
-                select(Agent)
-                .where(or_(Agent.owner_id.is_(None), Agent.owner_id == user_id))
-                .options(selectinload(Agent.agent_personality), selectinload(Agent.voice))
-                .order_by(Agent.created_at)
-            )
-            agents = session.exec(statement).all()
-            return list(agents)
+        """Get all agents available to a user (global + user's local)."""
+        statement = (
+            select(Agent)
+            .where(or_(col(Agent.owner_id).is_(None), col(Agent.owner_id) == user_id))
+            .options(*_agent_load_options())
+            .order_by(asc(col(Agent.created_at)))
+        )
+        result = await self._session.execute(statement)
+        return list(result.scalars().all())
 
     async def get_user_local_agents(self, user_id: int) -> list[Agent]:
-        """Get only user's local agents (not global).
-
-        Args:
-            user_id: The ID of the user
-
-        Returns:
-            List[Agent]: List of user's local agents only
-        """
-        with Session(self.engine) as session:
-            statement = (
-                select(Agent)
-                .where(Agent.owner_id == user_id)
-                .options(selectinload(Agent.agent_personality), selectinload(Agent.voice))
-                .order_by(Agent.created_at)
-            )
-            agents = session.exec(statement).all()
-            return list(agents)
+        """Get only a user's local agents."""
+        statement = (
+            select(Agent)
+            .where(col(Agent.owner_id) == user_id)
+            .options(*_agent_load_options())
+            .order_by(asc(col(Agent.created_at)))
+        )
+        result = await self._session.execute(statement)
+        return list(result.scalars().all())
 
     async def copy_agent_to_user(self, agent_id: str, user_id: int, target_scenario_id: int) -> Agent:
-        """Copy a global agent to a user's local agents.
+        """Copy an agent to a user's local agents."""
+        original = await self._session.get(Agent, agent_id)
+        if not original:
+            raise EntityNotFoundError("Agent not found")
 
-        Args:
-            agent_id: The ID of the agent to copy
-            user_id: The ID of the user to copy to
-            target_scenario_id: The scenario ID to assign the new agent to
-
-        Returns:
-            Agent: The new local copy of the agent
-
-        Raises:
-            HTTPException: If agent is not found
-        """
-        with Session(self.engine) as session:
-            original = session.get(Agent, agent_id)
-            if not original:
-                raise HTTPException(status_code=404, detail="Agent not found")
-
-            import uuid
-
-            new_agent = Agent(
-                id=str(uuid.uuid4()),
-                name=f"{original.name} (Copy)",
-                scenario_id=target_scenario_id,
-                agent_personality_id=original.agent_personality_id,
-                voice_id=original.voice_id,
-                display_text_color=original.display_text_color,
-                objective=original.objective,
-                instructions=original.instructions,
-                constraints=original.constraints,
-                context=original.context,
-                owner_id=user_id,
-            )
-            session.add(new_agent)
-            session.commit()
-            session.refresh(new_agent)
-
-            logger.info("agent_copied_to_user", original_id=agent_id, new_id=new_agent.id, user_id=user_id)
-            return new_agent
-
-    async def create_user_agent(
-        self,
-        user_id: int,
-        agent_id: str,
-        name: str,
-        scenario_id: int,
-        agent_personality_id: int,
-        voice_id: int | None = None,
-        display_text_color: str = "",
-        avatar_gcs_uri: str = "",
-        objective: str = "",
-        instructions: str = "",
-        constraints: str = "",
-        context: str = "",
-    ) -> Agent:
-        """Create a new user-local agent.
-
-        Args:
-            user_id: The owner user's ID
-            agent_id: The ID for the agent
-            name: Name of the agent
-            scenario_id: ID of the scenario this agent belongs to
-            agent_personality_id: ID of the agent's personality
-            voice_id: ID of the agent voice for TTS (optional)
-            display_text_color: Color for display
-            avatar_gcs_uri: Avatar image file path
-            objective: Agent's objective
-            instructions: Agent's instructions
-            constraints: Agent's constraints
-            context: Agent's context
-
-        Returns:
-            Agent: The created agent
-        """
-        with Session(self.engine) as session:
-            agent = Agent(
-                id=agent_id,
-                name=name,
-                scenario_id=scenario_id,
-                agent_personality_id=agent_personality_id,
-                voice_id=voice_id,
-                display_text_color=display_text_color,
-                avatar_gcs_uri=avatar_gcs_uri,
-                objective=objective,
-                instructions=instructions,
-                constraints=constraints,
-                context=context,
-                owner_id=user_id,
-            )
-            session.add(agent)
-            session.commit()
-            session.refresh(agent)
-            logger.info("user_agent_created", agent_id=agent_id, name=name, user_id=user_id)
-            return agent
-
-    async def update_user_agent(
-        self,
-        agent_id: str,
-        user_id: int,
-        name: str | None = None,
-        voice_id: int | None = None,
-        display_text_color: str | None = None,
-        avatar_gcs_uri: str | None = None,
-        objective: str | None = None,
-        instructions: str | None = None,
-        constraints: str | None = None,
-        context: str | None = None,
-        scenario_id: int | None = None,
-        agent_personality_id: int | None = None,
-        clear_voice: bool = False,
-    ) -> Agent:
-        """Update a user's local agent (with ownership check).
-
-        Args:
-            agent_id: The ID of the agent to update.
-            user_id: The ID of the user (for ownership verification).
-            name: Optional new name for the agent.
-            voice_id: Optional new voice ID.
-            display_text_color: Optional new display text color.
-            avatar_gcs_uri: Optional new avatar image file path.
-            objective: Optional new objective.
-            instructions: Optional new instructions.
-            constraints: Optional new constraints.
-            context: Optional new context.
-            scenario_id: Optional new scenario ID.
-            agent_personality_id: Optional new agent personality ID.
-            clear_voice: If True, explicitly set voice_id to None.
-
-        Returns:
-            Agent: The updated agent.
-
-        Raises:
-            HTTPException: If agent is not found or user doesn't own it.
-        """
-        with Session(self.engine) as session:
-            agent = session.get(Agent, agent_id)
-            if not agent:
-                raise HTTPException(status_code=404, detail="Agent not found")
-            if agent.owner_id != user_id:
-                raise HTTPException(status_code=403, detail="You don't have permission to edit this agent")
-
-            if name is not None:
-                agent.name = name
-            if voice_id is not None:
-                agent.voice_id = voice_id
-            elif clear_voice:
-                agent.voice_id = None
-            if display_text_color is not None:
-                agent.display_text_color = display_text_color
-            if avatar_gcs_uri is not None:
-                agent.avatar_gcs_uri = avatar_gcs_uri
-            if objective is not None:
-                agent.objective = objective
-            if instructions is not None:
-                agent.instructions = instructions
-            if constraints is not None:
-                agent.constraints = constraints
-            if context is not None:
-                agent.context = context
-            if scenario_id is not None:
-                agent.scenario_id = scenario_id
-            if agent_personality_id is not None:
-                agent.agent_personality_id = agent_personality_id
-
-            session.add(agent)
-            session.commit()
-            # Re-query with eager loading to avoid lazy load issues after session closes
-            statement = (
-                select(Agent)
-                .where(Agent.id == agent_id)
-                .options(selectinload(Agent.voice), selectinload(Agent.agent_personality))
-            )
-            updated_agent = session.exec(statement).first()
-            logger.info("user_agent_updated", agent_id=agent_id, user_id=user_id)
-            return updated_agent
-
-    async def delete_user_agent(self, agent_id: str, user_id: int) -> bool:
-        """Delete a user's local agent (with ownership check).
-
-        Args:
-            agent_id: The ID of the agent to delete
-            user_id: The ID of the user (for ownership verification)
-
-        Returns:
-            bool: True if deletion was successful
-
-        Raises:
-            HTTPException: If agent is not found or user doesn't own it
-        """
-        with Session(self.engine) as session:
-            agent = session.get(Agent, agent_id)
-            if not agent:
-                raise HTTPException(status_code=404, detail="Agent not found")
-            if agent.owner_id != user_id:
-                raise HTTPException(status_code=403, detail="You don't have permission to delete this agent")
-
-            session.delete(agent)
-            session.commit()
-            logger.info("user_agent_deleted", agent_id=agent_id, user_id=user_id)
-            return True
+        new_agent_id = str(uuid.uuid4())
+        new_agent = Agent(
+            id=new_agent_id,
+            name=f"{original.name} (Copy)",
+            scenario_id=target_scenario_id,
+            agent_personality_id=original.agent_personality_id,
+            voice_id=original.voice_id,
+            display_text_color=original.display_text_color,
+            avatar_gcs_uri=original.avatar_gcs_uri or "",
+            objective=original.objective,
+            instructions=original.instructions,
+            constraints=original.constraints,
+            context=original.context,
+            owner_id=user_id,
+        )
+        self._session.add(new_agent)
+        await self._session.flush()
+        loaded = await self._load_agent_fresh(new_agent_id)
+        logger.info("agent_copied_to_user", original_id=agent_id, new_id=new_agent_id, user_id=user_id)
+        return loaded
 
     # ========== AgentPersonality Methods ==========
 
@@ -499,50 +207,29 @@ class AgentRepository:
         self,
         name: str,
         personality_description: str,
+        *,
+        owner_id: int | None = None,
     ) -> AgentPersonality:
-        """Create a new agent personality.
-
-        Args:
-            name: Name of the personality
-            personality_description: Description of the personality
-
-        Returns:
-            AgentPersonality: The created agent personality
-        """
-        with Session(self.engine) as session:
-            agent_personality = AgentPersonality(
-                name=name,
-                personality_description=personality_description,
-            )
-            session.add(agent_personality)
-            session.commit()
-            session.refresh(agent_personality)
-            logger.info("agent_personality_created", personality_id=agent_personality.id, name=name)
-            return agent_personality
+        """Create a global or user-local agent personality."""
+        personality = AgentPersonality(
+            name=name,
+            personality_description=personality_description,
+            owner_id=owner_id,
+        )
+        self._session.add(personality)
+        await self._session.flush()
+        await self._session.refresh(personality)
+        logger.info("agent_personality_created", personality_id=personality.id, name=name, owner_id=owner_id)
+        return personality
 
     async def get_agent_personality(self, personality_id: int) -> AgentPersonality | None:
-        """Get an agent personality by ID.
-
-        Args:
-            personality_id: The ID of the agent personality to retrieve
-
-        Returns:
-            Optional[AgentPersonality]: The agent personality if found, None otherwise
-        """
-        with Session(self.engine) as session:
-            agent_personality = session.get(AgentPersonality, personality_id)
-            return agent_personality
+        """Get an agent personality by ID."""
+        return await self._session.get(AgentPersonality, personality_id)
 
     async def get_all_agent_personalities(self) -> list[AgentPersonality]:
-        """Get all agent personalities in the system.
-
-        Returns:
-            List[AgentPersonality]: List of all agent personalities
-        """
-        with Session(self.engine) as session:
-            statement = select(AgentPersonality).order_by(AgentPersonality.created_at)
-            agent_personalities = session.exec(statement).all()
-            return agent_personalities
+        """Get all agent personalities ordered by creation timestamp."""
+        result = await self._session.execute(select(AgentPersonality).order_by(asc(col(AgentPersonality.created_at))))
+        return list(result.scalars().all())
 
     async def update_agent_personality(
         self,
@@ -550,213 +237,69 @@ class AgentRepository:
         name: str | None = None,
         personality_description: str | None = None,
     ) -> AgentPersonality:
-        """Update an agent personality's attributes.
+        """Update an existing agent personality."""
+        personality = await self._session.get(AgentPersonality, personality_id)
+        if not personality:
+            raise EntityNotFoundError("Agent personality not found")
 
-        Args:
-            personality_id: The ID of the agent personality to update
-            name: Optional new name
-            personality_description: Optional new personality description
+        if name is not None:
+            personality.name = name
+        if personality_description is not None:
+            personality.personality_description = personality_description
 
-        Returns:
-            AgentPersonality: The updated agent personality
-
-        Raises:
-            HTTPException: If agent personality is not found
-        """
-        with Session(self.engine) as session:
-            agent_personality = session.get(AgentPersonality, personality_id)
-            if not agent_personality:
-                raise HTTPException(status_code=404, detail="Agent personality not found")
-
-            if name is not None:
-                agent_personality.name = name
-            if personality_description is not None:
-                agent_personality.personality_description = personality_description
-
-            session.add(agent_personality)
-            session.commit()
-            session.refresh(agent_personality)
-            logger.info("agent_personality_updated", personality_id=personality_id)
-            return agent_personality
+        await self._session.flush()
+        logger.info("agent_personality_updated", personality_id=personality_id)
+        return personality
 
     async def delete_agent_personality(self, personality_id: int) -> bool:
-        """Delete an agent personality by ID.
+        """Delete an agent personality by ID, returning False if missing."""
+        personality = await self._session.get(AgentPersonality, personality_id)
+        if not personality:
+            return False
 
-        Args:
-            personality_id: The ID of the agent personality to delete
-
-        Returns:
-            bool: True if deletion was successful, False if agent personality not found
-        """
-        with Session(self.engine) as session:
-            agent_personality = session.get(AgentPersonality, personality_id)
-            if not agent_personality:
-                return False
-
-            session.delete(agent_personality)
-            session.commit()
-            logger.info("agent_personality_deleted", personality_id=personality_id)
-            return True
+        await self._session.delete(personality)
+        await self._session.flush()
+        logger.info("agent_personality_deleted", personality_id=personality_id)
+        return True
 
     async def get_agent_personalities_for_user(self, user_id: int) -> list[AgentPersonality]:
-        """Get all agent personalities available to a user (global + user's local).
-
-        Args:
-            user_id: The ID of the user
-
-        Returns:
-            List[AgentPersonality]: List of global and user's local agent personalities
-        """
-        with Session(self.engine) as session:
-            statement = (
-                select(AgentPersonality)
-                .where(or_(AgentPersonality.owner_id.is_(None), AgentPersonality.owner_id == user_id))
-                .order_by(AgentPersonality.created_at)
-            )
-            personalities = session.exec(statement).all()
-            return list(personalities)
+        """Get all agent personalities available to a user (global + user's local)."""
+        statement = (
+            select(AgentPersonality)
+            .where(or_(col(AgentPersonality.owner_id).is_(None), col(AgentPersonality.owner_id) == user_id))
+            .order_by(asc(col(AgentPersonality.created_at)))
+        )
+        result = await self._session.execute(statement)
+        return list(result.scalars().all())
 
     async def get_user_local_agent_personalities(self, user_id: int) -> list[AgentPersonality]:
-        """Get only user's local agent personalities (not global).
-
-        Args:
-            user_id: The ID of the user
-
-        Returns:
-            List[AgentPersonality]: List of user's local agent personalities only
-        """
-        with Session(self.engine) as session:
-            statement = (
-                select(AgentPersonality)
-                .where(AgentPersonality.owner_id == user_id)
-                .order_by(AgentPersonality.created_at)
-            )
-            personalities = session.exec(statement).all()
-            return list(personalities)
+        """Get only a user's local agent personalities."""
+        statement = (
+            select(AgentPersonality)
+            .where(col(AgentPersonality.owner_id) == user_id)
+            .order_by(asc(col(AgentPersonality.created_at)))
+        )
+        result = await self._session.execute(statement)
+        return list(result.scalars().all())
 
     async def copy_agent_personality_to_user(self, personality_id: int, user_id: int) -> AgentPersonality:
-        """Copy a global agent personality to a user's local agent personalities.
+        """Copy an agent personality to a user's local personalities."""
+        original = await self._session.get(AgentPersonality, personality_id)
+        if not original:
+            raise EntityNotFoundError("Agent personality not found")
 
-        Args:
-            personality_id: The ID of the agent personality to copy
-            user_id: The ID of the user to copy to
-
-        Returns:
-            AgentPersonality: The new local copy of the agent personality
-
-        Raises:
-            HTTPException: If agent personality is not found
-        """
-        with Session(self.engine) as session:
-            original = session.get(AgentPersonality, personality_id)
-            if not original:
-                raise HTTPException(status_code=404, detail="Agent personality not found")
-
-            new_personality = AgentPersonality(
-                name=f"{original.name} (Copy)",
-                personality_description=original.personality_description,
-                owner_id=user_id,
-            )
-            session.add(new_personality)
-            session.commit()
-            session.refresh(new_personality)
-
-            logger.info(
-                "agent_personality_copied_to_user",
-                original_id=personality_id,
-                new_id=new_personality.id,
-                user_id=user_id,
-            )
-            return new_personality
-
-    async def create_user_agent_personality(
-        self,
-        user_id: int,
-        name: str,
-        personality_description: str,
-    ) -> AgentPersonality:
-        """Create a new user-local agent personality.
-
-        Args:
-            user_id: The owner user's ID
-            name: Name of the personality
-            personality_description: Description of the personality
-
-        Returns:
-            AgentPersonality: The created agent personality
-        """
-        with Session(self.engine) as session:
-            personality = AgentPersonality(
-                name=name,
-                personality_description=personality_description,
-                owner_id=user_id,
-            )
-            session.add(personality)
-            session.commit()
-            session.refresh(personality)
-            logger.info("user_agent_personality_created", personality_id=personality.id, name=name, user_id=user_id)
-            return personality
-
-    async def update_user_agent_personality(
-        self,
-        personality_id: int,
-        user_id: int,
-        name: str | None = None,
-        personality_description: str | None = None,
-    ) -> AgentPersonality:
-        """Update a user's local agent personality (with ownership check).
-
-        Args:
-            personality_id: The ID of the personality to update
-            user_id: The ID of the user (for ownership verification)
-            name: Optional new name
-            personality_description: Optional new description
-
-        Returns:
-            AgentPersonality: The updated agent personality
-
-        Raises:
-            HTTPException: If personality is not found or user doesn't own it
-        """
-        with Session(self.engine) as session:
-            personality = session.get(AgentPersonality, personality_id)
-            if not personality:
-                raise HTTPException(status_code=404, detail="Agent personality not found")
-            if personality.owner_id != user_id:
-                raise HTTPException(status_code=403, detail="You don't have permission to edit this personality")
-
-            if name is not None:
-                personality.name = name
-            if personality_description is not None:
-                personality.personality_description = personality_description
-
-            session.add(personality)
-            session.commit()
-            session.refresh(personality)
-            logger.info("user_agent_personality_updated", personality_id=personality_id, user_id=user_id)
-            return personality
-
-    async def delete_user_agent_personality(self, personality_id: int, user_id: int) -> bool:
-        """Delete a user's local agent personality (with ownership check).
-
-        Args:
-            personality_id: The ID of the personality to delete
-            user_id: The ID of the user (for ownership verification)
-
-        Returns:
-            bool: True if deletion was successful
-
-        Raises:
-            HTTPException: If personality is not found or user doesn't own it
-        """
-        with Session(self.engine) as session:
-            personality = session.get(AgentPersonality, personality_id)
-            if not personality:
-                raise HTTPException(status_code=404, detail="Agent personality not found")
-            if personality.owner_id != user_id:
-                raise HTTPException(status_code=403, detail="You don't have permission to delete this personality")
-
-            session.delete(personality)
-            session.commit()
-            logger.info("user_agent_personality_deleted", personality_id=personality_id, user_id=user_id)
-            return True
+        new_personality = AgentPersonality(
+            name=f"{original.name} (Copy)",
+            personality_description=original.personality_description,
+            owner_id=user_id,
+        )
+        self._session.add(new_personality)
+        await self._session.flush()
+        await self._session.refresh(new_personality)
+        logger.info(
+            "agent_personality_copied_to_user",
+            original_id=personality_id,
+            new_id=new_personality.id,
+            user_id=user_id,
+        )
+        return new_personality

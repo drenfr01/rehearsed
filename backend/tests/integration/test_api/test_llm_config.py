@@ -1,26 +1,30 @@
 """Integration tests for LLM models and agent LLM config API endpoints."""
 
 import pytest
-from sqlmodel import Session, select
+from sqlalchemy import asc
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
 
 from app.models.agent_llm_config import AgentLlmConfig, AgentType
 from app.models.llm_model import LlmModel
 
 
 @pytest.fixture
-def seed_llm_models(db_session: Session):
+async def seed_llm_models(db_session: AsyncSession):
     """Seed LLM models for testing (idempotent)."""
     for name in ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"]:
-        existing = db_session.exec(select(LlmModel).where(LlmModel.name == name)).first()
+        result = await db_session.execute(select(LlmModel).where(col(LlmModel.name) == name))
+        existing = result.scalars().first()
         if not existing:
             db_session.add(LlmModel(name=name))
-    db_session.commit()
+    await db_session.commit()
 
-    return list(db_session.exec(select(LlmModel).order_by(LlmModel.name)).all())
+    result = await db_session.execute(select(LlmModel).order_by(asc(col(LlmModel.name))))
+    return list(result.scalars().all())
 
 
 @pytest.fixture
-def seed_llm_configs(db_session: Session, seed_llm_models):
+async def seed_llm_configs(db_session: AsyncSession, seed_llm_models):
     """Seed default agent-LLM configs (idempotent)."""
     models_by_name = {m.name: m for m in seed_llm_models}
     mappings = [
@@ -30,11 +34,13 @@ def seed_llm_configs(db_session: Session, seed_llm_models):
         (AgentType.SUMMARY_FEEDBACK, models_by_name["gemini-4-hydrogen"].id),
     ]
     for agent_type, model_id in mappings:
-        existing = db_session.exec(select(AgentLlmConfig).where(AgentLlmConfig.agent_type == agent_type)).first()
+        result = await db_session.execute(select(AgentLlmConfig).where(col(AgentLlmConfig.agent_type) == agent_type))
+        existing = result.scalars().first()
         if not existing:
             db_session.add(AgentLlmConfig(agent_type=agent_type, llm_model_id=model_id))
-    db_session.commit()
-    return list(db_session.exec(select(AgentLlmConfig)).all())
+    await db_session.commit()
+    result = await db_session.execute(select(AgentLlmConfig))
+    return list(result.scalars().all())
 
 
 @pytest.mark.integration

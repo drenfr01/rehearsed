@@ -2,7 +2,7 @@
 
 import pytest
 from httpx import AsyncClient
-from sqlmodel import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent import Agent, AgentPersonality
 from app.models.feedback import FeedbackType
@@ -142,10 +142,6 @@ class TestAdminUsers:
         )
         assert response.status_code == 200
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Pre-existing bug at admin.py:481: UserRepository has no attribute get_user_sessions; fix in PR 3/4a",
-    )
     async def test_delete_user_succeeds(
         self,
         async_client: AsyncClient,
@@ -304,12 +300,12 @@ class TestAdminAgents:
         self,
         async_client: AsyncClient,
         admin_headers: dict,
-        db_session: Session,
+        db_session: AsyncSession,
         test_scenario: Scenario,
         test_agent_personality: AgentPersonality,
     ):
         """Create, list, get, update, and delete global agents with voice lookup."""
-        create_agent_voice(db_session, "Puck")
+        await create_agent_voice(db_session, "Puck")
         agent_id = unique_id("adm-agent")
 
         create_resp = await async_client.post(
@@ -403,10 +399,6 @@ class TestAdminAgents:
         )
         assert bad_voice.status_code == 404
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="Pre-existing bug: duplicate agent ID IntegrityError returns 500 instead of 409/400; fix in PR 4a",
-    )
     async def test_duplicate_agent_id_returns_409_or_400(
         self,
         async_client: AsyncClient,

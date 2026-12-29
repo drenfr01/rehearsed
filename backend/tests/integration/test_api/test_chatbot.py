@@ -24,7 +24,7 @@ class TestChat:
         # Set the current scenario
         from app.services.database import database_service
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -53,7 +53,7 @@ class TestChat:
         # Set the current scenario
         from app.services.database import database_service
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         # Create fake audio bytes and encode to base64
         fake_audio = b"fake audio content"
@@ -88,7 +88,7 @@ class TestChat:
         # Set the current scenario
         from app.services.database import database_service
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -117,7 +117,7 @@ class TestChat:
         # Set the current scenario
         from app.services.database import database_service
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -144,7 +144,7 @@ class TestChat:
         # Set the current scenario
         from app.services.database import database_service
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         # Create fake audio bytes and encode to base64
         fake_audio = b"fake audio content"
@@ -176,7 +176,7 @@ class TestChat:
         # Set the current scenario
         from app.services.database import database_service
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.post(
             "/api/v1/chatbot/chat",
@@ -205,7 +205,7 @@ class TestChatStream:
         # Set the current scenario
         from app.services.database import database_service
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.post(
             "/api/v1/chatbot/chat/stream",
@@ -236,7 +236,7 @@ class TestChatStream:
         # Set the current scenario
         from app.services.database import database_service
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.post(
             "/api/v1/chatbot/chat/stream",
@@ -264,7 +264,7 @@ class TestGetMessages:
         # Set the current scenario
         from app.services.database import database_service
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         response = await async_client.get(
             "/api/v1/chatbot/messages",
@@ -402,7 +402,7 @@ class TestChatbotErrorPaths:
         from app.services.database import database_service
         from app.services.tts_audio_cache import tts_audio_cache
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
         test_agent.voice = AgentVoice(voice_name="Aoede")
 
         student_resp = StudentResponse(
@@ -440,7 +440,7 @@ class TestChatbotErrorPaths:
         """Missing current scenario returns 400 from GET /messages."""
         from app.services.database import database_service
 
-        database_service.scenarios.current_scenario = None
+        database_service.current_scenario = None
         resp = await async_client.get("/api/v1/chatbot/messages", headers=authenticated_headers)
         assert resp.status_code == 400
 
@@ -466,7 +466,7 @@ class TestChatbotErrorPaths:
         """Exception inside stream generator emits done=True SSE event with error message."""
         from app.services.database import database_service
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
 
         async def failing_stream(*args, **kwargs):
             raise RuntimeError("stream boom")
@@ -482,7 +482,7 @@ class TestChatbotErrorPaths:
             assert resp.status_code == 200
             assert "stream boom" in resp.text
         finally:
-            database_service.scenarios.current_scenario = None
+            database_service.current_scenario = None
 
     async def test_chat_stream_passes_current_scenario_id(
         self,
@@ -495,7 +495,7 @@ class TestChatbotErrorPaths:
         """Authorized POST /chat/stream streams chunks and passes current_scenario.id."""
         from app.services.database import database_service
 
-        database_service.scenarios.set_scenario(test_scenario.id)
+        database_service.current_scenario = test_scenario
         captured_kwargs: dict = {}
 
         async def ok_stream(*args, **kwargs):
@@ -515,7 +515,7 @@ class TestChatbotErrorPaths:
             assert "teacher!" in resp.text
             assert captured_kwargs["scenario_id"] == test_scenario.id
         finally:
-            database_service.scenarios.current_scenario = None
+            database_service.current_scenario = None
 
     async def test_chatbot_endpoints_reject_other_users_private_scenario(
         self,
@@ -529,10 +529,10 @@ class TestChatbotErrorPaths:
         from app.services.database import database_service
         from tests.integration.test_api.helpers import create_scenario, create_user_with_headers
 
-        other, _ = create_user_with_headers(db_session, "other-chat")
-        private_s = create_scenario(db_session, "Other User Private", owner_id=other.id)
+        other, _ = await create_user_with_headers(db_session, "other-chat")
+        private_s = await create_scenario(db_session, "Other User Private", owner_id=other.id)
 
-        database_service.scenarios.set_scenario(private_s.id)
+        database_service.current_scenario = private_s
         try:
             chat_resp = await async_client.post(
                 "/api/v1/chatbot/chat",
@@ -554,4 +554,4 @@ class TestChatbotErrorPaths:
             )
             assert msg_resp.status_code == 403
         finally:
-            database_service.scenarios.current_scenario = None
+            database_service.current_scenario = None

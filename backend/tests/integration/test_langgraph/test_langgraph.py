@@ -102,13 +102,18 @@ def mock_graph():
 
 @pytest.fixture
 def langgraph_agent_with_mocked_llm(mock_llm):
-    """Create a LangGraphAgent instance with mocked LLM."""
+    """Create a stateless LangGraphAgent instance with DB LLM loading mocked."""
     agent = LangGraphAgent()
-    agent._llm_student = mock_llm
-    agent._llm_student_choice = mock_llm
-    agent._llm_inline_feedback = mock_llm
-    agent._llm_summary_feedback = mock_llm
-    return agent
+    agent._load_llms_from_config = AsyncMock(
+        return_value={
+            "student_agent": mock_llm,
+            "student_choice_agent": mock_llm,
+            "inline_feedback": mock_llm,
+            "summary_feedback": mock_llm,
+        }
+    )
+    with patch("app.core.langgraph.graph_entry.generate_feedback_and_store", new_callable=AsyncMock):
+        yield agent
 
 
 @pytest.mark.integration
@@ -116,17 +121,15 @@ def langgraph_agent_with_mocked_llm(mock_llm):
 class TestLangGraphAgent:
     """Test LangGraphAgent class methods."""
 
-    async def test_llm_property_lazy_loading(self, mock_llm):
-        """Test that LLM is lazy-loaded on first access."""
+    async def test_llm_property_builds_student_llm(self, mock_llm):
+        """Test that llm property returns a fresh chat LLM handle without caching."""
         with patch("app.core.langgraph.graph_entry.create_chat_llm") as mock_factory:
             mock_factory.return_value = mock_llm
 
             agent = LangGraphAgent()
-            assert agent._llm_student is None
-
             llm = agent.llm
-            assert llm is not None
-            assert agent._llm_student is not None
+            assert llm is mock_llm
+            mock_factory.assert_called_once()
 
     async def test_get_response_success(
         self,
@@ -392,7 +395,7 @@ class TestLangGraphAgent:
         mock_graph,
         test_scenario,
     ):
-        """Test successful create_graph call."""
+        """Test successful stateless create_graph call."""
         agent = langgraph_agent_with_mocked_llm
         agent._get_connection_pool = AsyncMock(return_value=mock_connection_pool)
 
@@ -407,43 +410,9 @@ class TestLangGraphAgent:
             )
 
             assert graph == mock_graph
-            assert test_scenario.id in agent._graphs
-            assert agent._graphs[test_scenario.id] == mock_graph
-
-    async def test_create_graph_caching(
-        self,
-        langgraph_agent_with_mocked_llm,
-        mock_connection_pool,
-        mock_tts_service,
-        mock_graph,
-        test_scenario,
-    ):
-        """Test that create_graph caches graphs."""
-        agent = langgraph_agent_with_mocked_llm
-        agent._get_connection_pool = AsyncMock(return_value=mock_connection_pool)
-
-        with patch("app.core.langgraph.graph_entry.LangGraphBuilder") as mock_builder_class:
-            mock_builder = AsyncMock()
-            mock_builder.build_graph = AsyncMock(return_value=mock_graph)
-            mock_builder_class.return_value = mock_builder
-
-            # First call should create the graph
-            graph1 = await agent.create_graph(
-                scenario_id=test_scenario.id,
-                tts_service=mock_tts_service,
-            )
-
-            # Second call should return cached graph
-            graph2 = await agent.create_graph(
-                scenario_id=test_scenario.id,
-                tts_service=mock_tts_service,
-            )
-
-            assert graph1 == graph2
-            # build_graph should only be called once
             assert mock_builder.build_graph.call_count == 1
 
-    async def test_rebuild_graph_success(
+    async def test_create_graph_is_stateless_reads_db_each_time(
         self,
         langgraph_agent_with_mocked_llm,
         mock_connection_pool,
@@ -451,81 +420,20 @@ class TestLangGraphAgent:
         mock_graph,
         test_scenario,
     ):
-        """Test successful rebuild_graph call."""
+        """Test that create_graph builds fresh from DB config without process-local caching."""
         agent = langgraph_agent_with_mocked_llm
         agent._get_connection_pool = AsyncMock(return_value=mock_connection_pool)
 
-        # First create a cached graph
         with patch("app.core.langgraph.graph_entry.LangGraphBuilder") as mock_builder_class:
             mock_builder = AsyncMock()
             mock_builder.build_graph = AsyncMock(return_value=mock_graph)
             mock_builder_class.return_value = mock_builder
 
-            await agent.create_graph(
-                scenario_id=test_scenario.id,
-                tts_service=mock_tts_service,
-            )
+            await agent.create_graph(scenario_id=test_scenario.id, tts_service=mock_tts_service)
+            await agent.create_graph(scenario_id=test_scenario.id, tts_service=mock_tts_service)
 
-            # Reset the mock call count to track only rebuild calls
-            mock_builder.build_graph.reset_mock()
-
-            # Create a new mock graph for rebuild
-            new_mock_graph = AsyncMock(spec=CompiledStateGraph)
-            mock_builder.build_graph = AsyncMock(return_value=new_mock_graph)
-
-            # Rebuild should create a new graph
-            rebuilt_graph = await agent.rebuild_graph(
-                scenario_id=test_scenario.id,
-                tts_service=mock_tts_service,
-            )
-
-            assert rebuilt_graph == new_mock_graph
-            assert agent._graphs[test_scenario.id] == new_mock_graph
-            # build_graph should be called once for rebuild (after reset)
-            assert mock_builder.build_graph.call_count == 1
-
-    async def test_invalidate_graph_success(
-        self,
-        langgraph_agent_with_mocked_llm,
-        mock_connection_pool,
-        mock_tts_service,
-        mock_graph,
-        test_scenario,
-    ):
-        """Test successful invalidate_graph call."""
-        agent = langgraph_agent_with_mocked_llm
-        agent._get_connection_pool = AsyncMock(return_value=mock_connection_pool)
-
-        # First create a cached graph
-        with patch("app.core.langgraph.graph_entry.LangGraphBuilder") as mock_builder_class:
-            mock_builder = AsyncMock()
-            mock_builder.build_graph = AsyncMock(return_value=mock_graph)
-            mock_builder_class.return_value = mock_builder
-
-            await agent.create_graph(
-                scenario_id=test_scenario.id,
-                tts_service=mock_tts_service,
-            )
-
-            assert test_scenario.id in agent._graphs
-
-            # Invalidate should remove the graph
-            await agent.invalidate_graph(scenario_id=test_scenario.id)
-
-            assert test_scenario.id not in agent._graphs
-
-    async def test_invalidate_graph_not_cached(
-        self,
-        langgraph_agent_with_mocked_llm,
-        test_scenario,
-    ):
-        """Test invalidate_graph when graph is not cached."""
-        agent = langgraph_agent_with_mocked_llm
-
-        # Should not raise an error if graph is not cached
-        await agent.invalidate_graph(scenario_id=test_scenario.id)
-
-        assert test_scenario.id not in agent._graphs
+            assert mock_builder.build_graph.call_count == 2
+            assert agent._load_llms_from_config.await_count == 2
 
     async def test_tool_call_processing(
         self,
@@ -563,3 +471,35 @@ class TestLangGraphAgent:
         assert "messages" in result
         assert len(result["messages"]) == 1
         assert mock_tool.ainvoke.called
+
+    async def test_checkpointer_setup_runs_once_on_pool_init(
+        self,
+        mock_llm,
+        mock_connection_pool,
+        mock_tts_service,
+    ):
+        """AsyncPostgresSaver.setup() runs once when the pool opens, not per graph build."""
+        from app.core.langgraph.graph import LangGraphBuilder
+
+        agent = LangGraphAgent()
+        mock_saver = MagicMock()
+        mock_saver.setup = AsyncMock()
+
+        with (
+            patch("app.core.langgraph.graph_entry.AsyncConnectionPool", return_value=mock_connection_pool),
+            patch("app.core.langgraph.graph_entry.AsyncPostgresSaver", return_value=mock_saver),
+            patch("app.core.langgraph.graph.AsyncPostgresSaver", return_value=mock_saver),
+        ):
+            pool = await agent._get_connection_pool()
+            assert pool is mock_connection_pool
+            mock_saver.setup.assert_awaited_once()
+
+            # Repeated pool fetches do not re-run setup.
+            await agent._get_connection_pool()
+            mock_saver.setup.assert_awaited_once()
+
+            # Repeated graph checkpointer builds do not re-run setup.
+            builder = LangGraphBuilder(llm=mock_llm, connection_pool=pool, tts_service=mock_tts_service)
+            await builder._setup_checkpointer()
+            await builder._setup_checkpointer()
+            mock_saver.setup.assert_awaited_once()

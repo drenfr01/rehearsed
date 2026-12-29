@@ -38,37 +38,65 @@ def format_cloud_sql_socket_dir(host: str) -> str:
     return f"/cloudsql/{host}"
 
 
-def build_postgres_url(
+def normalize_database_url(raw_url: str, *, async_driver: bool) -> str:
+    """Normalize a Postgres or SQLite URL string to the requested sync or async driver."""
+    normalized = raw_url.replace("postgres://", "postgresql://", 1) if raw_url.startswith("postgres://") else raw_url
+    if async_driver:
+        if normalized.startswith(("postgresql+asyncpg://", "sqlite+aiosqlite://")):
+            return normalized
+        if normalized.startswith("postgresql+psycopg2://"):
+            return normalized.replace("postgresql+psycopg2://", "postgresql+asyncpg://", 1)
+        if normalized.startswith("postgresql://"):
+            return normalized.replace("postgresql://", "postgresql+asyncpg://", 1)
+        if normalized.startswith("sqlite://"):
+            return normalized.replace("sqlite://", "sqlite+aiosqlite://", 1)
+        return normalized
+
+    if normalized.startswith("postgresql+asyncpg://"):
+        return normalized.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
+    if normalized.startswith("sqlite+aiosqlite://"):
+        return normalized.replace("sqlite+aiosqlite://", "sqlite://", 1)
+    return normalized
+
+
+def build_postgres_sqlalchemy_url(
     config: PostgresConnectionConfig,
     *,
     drivername: str = "postgresql+psycopg2",
-) -> str:
-    """Build a properly escaped PostgreSQL URL for TCP or Cloud SQL sockets."""
+) -> URL:
+    """Build a SQLAlchemy URL object for TCP or Cloud SQL Unix socket connections."""
     if is_cloud_sql_host(config.host, config.environment):
-        url = URL.create(
+        return URL.create(
             drivername=drivername,
             username=config.user,
             password=config.password,
             database=config.database,
             query={"host": format_cloud_sql_socket_dir(config.host)},
         )
-    else:
-        url = URL.create(
-            drivername=drivername,
-            username=config.user,
-            password=config.password,
-            host=config.host,
-            port=config.port,
-            database=config.database,
-        )
-    return url.render_as_string(hide_password=False)
+    return URL.create(
+        drivername=drivername,
+        username=config.user,
+        password=config.password,
+        host=config.host,
+        port=config.port,
+        database=config.database,
+    )
+
+
+def build_postgres_url(
+    config: PostgresConnectionConfig,
+    *,
+    drivername: str = "postgresql+psycopg2",
+) -> str:
+    """Build a properly escaped PostgreSQL URL string for TCP or Cloud SQL sockets."""
+    return build_postgres_sqlalchemy_url(config, drivername=drivername).render_as_string(hide_password=False)
 
 
 def resolve_database_url_from_env(*, drivername: str = "postgresql+psycopg2") -> str:
     """Resolve a database URL from env vars without loading app Settings."""
     env_url = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
     if env_url:
-        return env_url
+        return normalize_database_url(env_url, async_driver=drivername == "postgresql+asyncpg")
 
     config = PostgresConnectionConfig(
         host=os.getenv("POSTGRES_HOST", "localhost"),

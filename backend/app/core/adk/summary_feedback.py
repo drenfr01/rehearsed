@@ -31,6 +31,8 @@ from app.services.database.base import DatabaseService
 
 NO_SUMMARY_CONFIG_MESSAGE = "No summary feedback configured for this scenario."
 SUMMARY_GENERATION_FAILED_MESSAGE = "Could not generate summary feedback"
+_TRUNCATION_RETRY_MIN_TOKENS = 8192
+_STEP_DOWN_THINKING_LEVELS = frozenset({ThinkingLevel.MEDIUM, ThinkingLevel.HIGH, ThinkingLevel.XHIGH})
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,15 +177,98 @@ class SummaryGenerationParams:
     trace_name: str = "summary_feedback"
 
 
-def _build_summary_config(thinking_level: ThinkingLevel) -> types.GenerateContentConfig:
+def _build_summary_config(
+    thinking_level: ThinkingLevel,
+    *,
+    max_output_tokens: int | None = None,
+) -> types.GenerateContentConfig:
     """Build Gemini structured-output generation config for summary feedback."""
+    resolved_tokens = (
+        max_output_tokens if max_output_tokens is not None else settings.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK
+    )
     return types.GenerateContentConfig(
         response_mime_type="application/json",
         response_schema=SummaryFeedbackResponse,
-        max_output_tokens=settings.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK,
+        max_output_tokens=resolved_tokens,
         temperature=settings.DEFAULT_LLM_TEMPERATURE,
         thinking_config=build_thinking_config(thinking_level, include_thoughts=False),
     )
+
+
+def _first_finish_reason(response: Any) -> Any:
+    """Return the first candidate's ``finish_reason`` when present on a Gemini response."""
+    candidates = getattr(response, "candidates", None)
+    if not candidates:
+        return None
+    return getattr(candidates[0], "finish_reason", None)
+
+
+def _is_max_tokens_truncation(response: Any) -> bool:
+    """Return True when Gemini stopped generating because ``max_output_tokens`` was reached."""
+    reason = _first_finish_reason(response)
+    return reason == types.FinishReason.MAX_TOKENS or str(reason) == "MAX_TOKENS"
+
+
+def _extract_response_diagnostics(response: Any) -> dict[str, Any]:
+    """Extract finish reason and token usage counters for structured warning logs."""
+    if response is None:
+        return {}
+    reason = _first_finish_reason(response)
+    usage = getattr(response, "usage_metadata", None)
+    return {
+        "finish_reason": str(reason) if reason is not None else None,
+        "prompt_tokens": getattr(usage, "prompt_token_count", None),
+        "completion_tokens": getattr(usage, "candidates_token_count", None),
+        "thoughts_tokens": getattr(usage, "thoughts_token_count", None),
+    }
+
+
+def _retry_thinking_level(level: ThinkingLevel) -> ThinkingLevel:
+    """Step down high thinking effort to ``LOW`` on a truncation retry while preserving ``MINIMAL``/``LOW``."""
+    return ThinkingLevel.LOW if level in _STEP_DOWN_THINKING_LEVELS else level
+
+
+async def _call_summary_model(
+    client: genai.Client,
+    params: SummaryGenerationParams,
+    *,
+    thinking_level: ThinkingLevel,
+    max_output_tokens: int,
+) -> Any:
+    """Invoke ``generate_content`` once with the given thinking level and output token budget."""
+    return await client.aio.models.generate_content(
+        model=params.model_name,
+        contents=params.prompt,
+        config=_build_summary_config(thinking_level, max_output_tokens=max_output_tokens),
+    )
+
+
+async def _generate_with_truncation_retry(
+    client: genai.Client,
+    params: SummaryGenerationParams,
+) -> tuple[Any, ThinkingLevel, int]:
+    """Call Gemini for summary feedback and retry once if truncated by ``MAX_TOKENS``."""
+    thinking = params.thinking_level
+    max_tokens = settings.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK
+    response = await _call_summary_model(client, params, thinking_level=thinking, max_output_tokens=max_tokens)
+    if not _is_max_tokens_truncation(response):
+        return response, thinking, max_tokens
+    retry_thinking = _retry_thinking_level(thinking)
+    retry_tokens = max(max_tokens * 2, _TRUNCATION_RETRY_MIN_TOKENS)
+    logger.warning(
+        "summary_feedback_truncated_retrying",
+        run_id=params.run_id,
+        model=params.model_name,
+        thinking_level=thinking.value,
+        retry_thinking_level=retry_thinking.value,
+        max_output_tokens=max_tokens,
+        retry_max_output_tokens=retry_tokens,
+        **_extract_response_diagnostics(response),
+    )
+    retry_response = await _call_summary_model(
+        client, params, thinking_level=retry_thinking, max_output_tokens=retry_tokens
+    )
+    return retry_response, retry_thinking, retry_tokens
 
 
 async def generate_summary_from_prompt(
@@ -194,24 +279,27 @@ async def generate_summary_from_prompt(
     """Invoke async Gemini structured output to produce summary feedback."""
     active_client = client if client is not None else build_vertex_client()
     subject_id = params.research_subject_id or compute_research_subject_id(0)
+    active_thinking = params.thinking_level
+    active_max_tokens = settings.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK
+    response: Any = None
     try:
         with adk_trace_context(
             run_id=params.run_id,
             research_subject_id=subject_id,
             trace_name=params.trace_name,
         ):
-            response = await active_client.aio.models.generate_content(
-                model=params.model_name,
-                contents=params.prompt,
-                config=_build_summary_config(params.thinking_level),
-            )
+            response, active_thinking, active_max_tokens = await _generate_with_truncation_retry(active_client, params)
         return parse_structured_json(getattr(response, "text", None), SummaryFeedbackResponse)
     except (APIError, ValidationError, json.JSONDecodeError, ValueError, RuntimeError) as exc:
         logger.warning(
             "summary_feedback_generation_failed",
             run_id=params.run_id,
+            model=params.model_name,
+            thinking_level=active_thinking.value,
+            max_output_tokens=active_max_tokens,
             error_type=type(exc).__name__,
             error=str(exc),
+            **_extract_response_diagnostics(response),
         )
         return SUMMARY_GENERATION_FAILED_MESSAGE
 

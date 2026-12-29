@@ -1,8 +1,11 @@
 """Unit tests for ADK-backed unified summary feedback generation."""
 
 import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google import genai
 from google.genai import types
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,9 +13,13 @@ from app.core.adk.summary_feedback import (
     NO_SUMMARY_CONFIG_MESSAGE,
     SUMMARY_GENERATION_FAILED_MESSAGE,
     SessionSummaryRequest,
+    SummaryGenerationParams,
     generate_adk_summary_feedback,
+    generate_summary_from_prompt,
 )
 from app.core.adk.types import InlineFeedbackEntry, SessionMessageEntry
+from app.core.config import Settings
+from app.models.agent_llm_config import ThinkingLevel
 from app.models.scenario import Scenario
 from app.schemas.feedback import SummaryFeedbackResponse
 from app.services.database import database_service
@@ -124,3 +131,91 @@ class TestGenerateAdkSummaryFeedback:
             client=make_mock_genai_client("{not-json"),
         )
         assert bad_json == SUMMARY_GENERATION_FAILED_MESSAGE
+
+    def test_default_summary_max_output_tokens_leaves_headroom_for_thinking(self, monkeypatch):
+        monkeypatch.delenv("MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK", raising=False)
+        monkeypatch.setenv("APP_ENV", "test")
+        fresh_settings = Settings()
+        assert fresh_settings.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK >= 8192
+
+    async def test_retries_once_when_truncated_by_max_tokens(self):
+        truncated_response = SimpleNamespace(
+            text='{\n  "lesson_summary": "Partial text... honest note that \'I\'',
+            candidates=[SimpleNamespace(finish_reason=types.FinishReason.MAX_TOKENS)],
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=900,
+                candidates_token_count=548,
+                thoughts_token_count=1500,
+            ),
+        )
+        complete_response = SimpleNamespace(
+            text=_VALID_SUMMARY_JSON,
+            candidates=[SimpleNamespace(finish_reason=types.FinishReason.STOP)],
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=900,
+                candidates_token_count=420,
+                thoughts_token_count=300,
+            ),
+        )
+        client = MagicMock(spec=genai.Client)
+        client.aio = MagicMock()
+        client.aio.models = MagicMock()
+        client.aio.models.generate_content = AsyncMock(side_effect=[truncated_response, complete_response])
+
+        result = await generate_summary_from_prompt(
+            SummaryGenerationParams(
+                prompt="Evaluate the lesson.",
+                model_name="gemini-helium",
+                thinking_level=ThinkingLevel.MEDIUM,
+                run_id="run-truncated",
+            ),
+            client=client,
+        )
+
+        assert isinstance(result, SummaryFeedbackResponse)
+        assert result.lesson_summary == "Teacher facilitated a discussion on linear systems."
+        assert client.aio.models.generate_content.await_count == 2
+        first_cfg = client.aio.models.generate_content.call_args_list[0].kwargs["config"]
+        retry_cfg = client.aio.models.generate_content.call_args_list[1].kwargs["config"]
+        assert first_cfg.thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
+        assert retry_cfg.thinking_config.thinking_level == types.ThinkingLevel.LOW
+        assert retry_cfg.max_output_tokens > first_cfg.max_output_tokens
+
+    async def test_max_tokens_retry_preserves_minimal_thinking_and_logs_diagnostics_on_second_failure(self):
+        truncated_response = SimpleNamespace(
+            text='{\n  "lesson_summary": "Still cut off',
+            candidates=[SimpleNamespace(finish_reason=types.FinishReason.MAX_TOKENS)],
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=500,
+                candidates_token_count=1000,
+                thoughts_token_count=200,
+            ),
+        )
+        client = MagicMock(spec=genai.Client)
+        client.aio = MagicMock()
+        client.aio.models = MagicMock()
+        client.aio.models.generate_content = AsyncMock(side_effect=[truncated_response, truncated_response])
+
+        with patch("app.core.adk.summary_feedback.logger") as mock_logger:
+            result = await generate_summary_from_prompt(
+                SummaryGenerationParams(
+                    prompt="Evaluate the lesson.",
+                    model_name="gemini-helium",
+                    thinking_level=ThinkingLevel.MINIMAL,
+                    run_id="run-double-truncated",
+                ),
+                client=client,
+            )
+
+        assert result == SUMMARY_GENERATION_FAILED_MESSAGE
+        assert client.aio.models.generate_content.await_count == 2
+        retry_cfg = client.aio.models.generate_content.call_args_list[1].kwargs["config"]
+        assert retry_cfg.thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
+        failure_calls = [
+            call for call in mock_logger.warning.call_args_list if call.args == ("summary_feedback_generation_failed",)
+        ]
+        assert len(failure_calls) == 1
+        assert failure_calls[0].kwargs["finish_reason"] == str(types.FinishReason.MAX_TOKENS)
+        assert failure_calls[0].kwargs["thoughts_tokens"] == 200
+        assert failure_calls[0].kwargs["completion_tokens"] == 1000
+        assert failure_calls[0].kwargs["model"] == "gemini-helium"

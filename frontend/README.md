@@ -2,9 +2,9 @@
 
 This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 20.3.9.
 
-## API Client Generation
+## API Type Generation
 
-The generated Hey API client in `src/app/core/api/` is gitignored and built from the committed `openapi.json`. Run this after `npm install` and whenever `openapi.json` changes:
+The generated Hey API TypeScript types in `src/app/core/api/` are gitignored and built from the committed `openapi.json`. Run this after `npm install` and whenever `openapi.json` changes:
 
 ```bash
 npm run api:generate

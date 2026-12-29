@@ -88,14 +88,14 @@ The backend API will be available at `http://localhost:8000`.  API documentation
    npm install
    ```
 
-3. Generate the TypeScript API client (required on a fresh checkout):
+3. Generate the TypeScript API types (required on a fresh checkout):
    `frontend/src/app/core/api/` is gitignored and generated from the committed `frontend/openapi.json`.
    ```bash
    npm run api:generate
    # or from backend/:
    make api-generate
    ```
-   After modifying backend FastAPI routes or schemas, run `make api-sync` (or `make export-openapi`) from `backend/` to update `frontend/openapi.json` and regenerate the local client.
+   After modifying backend FastAPI routes or schemas, run `make api-sync` (or `make export-openapi`) from `backend/` to update `frontend/openapi.json` and regenerate the local types.
 
 4. Configure environment:
    - Copy `src/environments/environment-example.ts` to `src/environments/environment.development.ts`
@@ -281,7 +281,7 @@ Deploy the Angular frontend to Firebase Hosting:
    npm run api:generate
    npm run build
    ```
-   On a fresh checkout, `npm run api:generate` must run before `npm run build` to generate `src/app/core/api/` from `openapi.json`. This creates the production build in `dist/frontend/browser/`.
+   On a fresh checkout, `npm run api:generate` must run before `npm run build` to generate `src/app/core/api/` types from `openapi.json`. This creates the production build in `dist/frontend/browser/`.
 
 6. **Deploy to Firebase Hosting**:
    ```bash

@@ -23,7 +23,7 @@ from app.core.protocols import ClassroomOrchestrator, TextToSpeech
 from app.models.scenario import Scenario
 from app.models.session import Session
 from app.models.user import User
-from app.schemas.graph import SummaryFeedbackResponse
+from app.schemas.feedback import SummaryFeedbackResponse
 from app.services.content_service import ContentService
 from app.services.database import UnitOfWork, database_service
 from app.services.database.base import DatabaseService

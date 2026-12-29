@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.core.adk.voice_ingress import normalize_audio_mime_type
 from app.models.simulation import InlineFeedbackStatus, OrchestratorBackend, SimulationMode
-from app.schemas.graph import SummaryFeedbackResponse
+from app.schemas.feedback import SummaryFeedbackResponse
 
 MAX_TURN_AUDIO_BASE64_LENGTH = 14_000_000
 

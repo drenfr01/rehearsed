@@ -26,6 +26,9 @@ def test_openapi_exports_core_paths_and_strict_enums():
     assert "/api/v1/health" in paths
     assert "/health" in paths
 
+    for retired in ("/api/v1/chatbot/chat", "/api/v1/tts/{audio_id}", "/api/v1/scenario/set-current-by-id"):
+        assert retired not in paths, f"Retired route still exported: {retired}"
+
     for enum_name in ("ThinkingLevel", "AgentType", "SimulationMode", "OrchestratorBackend"):
         assert enum_name in schemas, f"Missing OpenAPI enum schema: {enum_name}"
         assert "enum" in schemas[enum_name]

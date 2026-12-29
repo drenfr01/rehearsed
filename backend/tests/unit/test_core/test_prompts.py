@@ -6,12 +6,7 @@ from app.core.prompts.feedback import (
     FEEDBACK_SYSTEM_INSTRUCTIONS_TEMPLATE,
     format_feedback_instructions,
 )
-from app.core.prompts.pick_answering_student import PICK_ANSWERING_STUDENT_SYSTEM_INSTRUCTIONS
-from app.core.prompts.students import (
-    APPROPRIATE_RESPONSE_INSTRUCTIONS,
-    STUDENT_PROFILES,
-    STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE,
-)
+from app.core.prompts.students import STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE
 
 
 @pytest.mark.unit
@@ -98,14 +93,6 @@ class TestFeedbackTemplate:
 class TestStudentPrompts:
     """Test student prompt templates."""
 
-    def test_appropriate_response_instructions_exists(self):
-        assert len(APPROPRIATE_RESPONSE_INSTRUCTIONS) > 0
-        assert "appropriate" in APPROPRIATE_RESPONSE_INSTRUCTIONS.lower()
-
-    def test_student_profiles_exists(self):
-        assert len(STUDENT_PROFILES) > 0
-        assert "Student1" in STUDENT_PROFILES or "student" in STUDENT_PROFILES.lower()
-
     def test_student_system_instructions_template_has_placeholders(self):
         assert "{objective_and_persona}" in STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE
         assert "{instructions}" in STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE
@@ -127,24 +114,3 @@ class TestStudentPrompts:
         assert "Stay in character" in result
         assert "8th grade math" in result
         assert "Shy but thoughtful" in result
-
-
-@pytest.mark.unit
-class TestPickAnsweringStudentPrompt:
-    """Test pick answering student prompt template."""
-
-    def test_template_has_placeholders(self):
-        assert "{student_profiles}" in PICK_ANSWERING_STUDENT_SYSTEM_INSTRUCTIONS
-        assert "{messages}" in PICK_ANSWERING_STUDENT_SYSTEM_INSTRUCTIONS
-        assert "{student_number_range}" in PICK_ANSWERING_STUDENT_SYSTEM_INSTRUCTIONS
-
-    def test_template_formatting(self):
-        result = PICK_ANSWERING_STUDENT_SYSTEM_INSTRUCTIONS.format(
-            student_profiles="Student 1: Alex\nStudent 2: Jordan",
-            messages="Teacher: Hello class\n[Alex]: Hi teacher!",
-            student_number_range=2,
-        )
-
-        assert "Alex" in result
-        assert "Jordan" in result
-        assert "Hello class" in result

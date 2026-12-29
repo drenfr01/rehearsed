@@ -14,7 +14,7 @@ from app.core.adk.summary_feedback import (
 )
 from app.core.adk.types import InlineFeedbackEntry, SessionMessageEntry
 from app.models.scenario import Scenario
-from app.schemas.graph import SummaryFeedbackResponse
+from app.schemas.feedback import SummaryFeedbackResponse
 from app.services.database import database_service
 from tests.helpers.adk_fakes import make_mock_genai_client, seed_classroom
 

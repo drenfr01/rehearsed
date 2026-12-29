@@ -1,8 +1,6 @@
 import type { Page, Route } from '@playwright/test';
 import type {
-  Agent,
   AgentLlmConfigResponse,
-  AgentPersonality,
   AgentPersonalityResponse,
   AgentResponse,
   AgentType,
@@ -189,36 +187,6 @@ export function makeAgent(overrides: Partial<AgentResponse> = {}): AgentResponse
   };
 }
 
-export function makeChatAgent(overrides: Partial<Agent> = {}): Agent {
-  return {
-    id: 'agent-maya',
-    name: 'Maya',
-    scenario_id: 1,
-    agent_personality_id: 1,
-    voice_id: 1,
-    display_text_color: 'teal',
-    avatar_gcs_uri: '',
-    objective: 'Understand division as equal groups.',
-    instructions: 'Respond concisely.',
-    constraints: 'Stay in character.',
-    context: 'Grade 3 math.',
-    created_at: BASE_TIMESTAMP,
-    owner_id: null,
-    ...overrides,
-  };
-}
-
-export function makeChatPersonality(overrides: Partial<AgentPersonality> = {}): AgentPersonality {
-  return {
-    id: 1,
-    name: 'Curious',
-    personality_description: 'Eager to share visual grouping ideas.',
-    created_at: BASE_TIMESTAMP,
-    owner_id: null,
-    ...overrides,
-  };
-}
-
 export function makeFeedback(overrides: Partial<FeedbackResponse> = {}): FeedbackResponse {
   return {
     id: 1,
@@ -332,10 +300,10 @@ export async function mockAuthRoutes(page: Page, options: MockAuthOptions = {}):
     );
   });
 
-  await page.route('**/api/v1/scenario/set-current-by-id', async (route) => {
+  await page.route('**/api/v1/scenario/get-by-id/*', async (route) => {
     const scenarios = resolveList(options.scenarios, () => [makeScenario()]);
-    const body = route.request().postDataJSON() as { scenario_id?: number };
-    const found = scenarios.find((s) => s.id === body.scenario_id) ?? scenarios[0];
+    const idParam = Number(route.request().url().split('/').pop());
+    const found = scenarios.find((s) => s.id === idParam) ?? scenarios[0];
     await fulfillJson(route, found);
   });
 

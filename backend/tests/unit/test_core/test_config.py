@@ -179,7 +179,7 @@ class TestSettings:
         from app.core.config import Settings
 
         s = Settings()
-        assert "chat" in s.RATE_LIMIT_ENDPOINTS
+        assert "stream_session_turn" in s.RATE_LIMIT_ENDPOINTS
         assert "login" in s.RATE_LIMIT_ENDPOINTS
         assert "register" in s.RATE_LIMIT_ENDPOINTS
 

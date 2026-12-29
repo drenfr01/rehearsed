@@ -105,14 +105,13 @@ describe('ScenarioService', () => {
   });
 
   describe('setCurrentScenario', () => {
-    it('should POST to set-current-by-id and update signal', () => {
+    it('should GET scenario by id and update signal', () => {
       service.setCurrentScenario(1).subscribe((scenario) => {
         expect(scenario).toEqual(mockScenario);
       });
 
-      const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/set-current-by-id`);
-      expect(req.request.method).toBe('POST');
-      expect(req.request.body).toEqual({ scenario_id: 1 });
+      const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/get-by-id/1`);
+      expect(req.request.method).toBe('GET');
       req.flush(mockScenario);
 
       expect(service.loadedCurrentScenario()).toEqual(mockScenario);

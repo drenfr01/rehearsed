@@ -14,10 +14,12 @@ from app.services.database import DatabaseService, build_database_url
 class TestBuildDatabaseUrl:
     """Verify safe URL construction across environments and drivers."""
 
-    def test_test_database_url_converts_postgres_to_asyncpg(self):
+    def test_test_database_url_converts_postgres_drivers(self):
         with patch.dict(os.environ, {"TEST_DATABASE_URL": "postgresql://u:p@localhost:5432/db"}):
             assert build_database_url(async_driver=True) == "postgresql+asyncpg://u:p@localhost:5432/db"
-            assert build_database_url(async_driver=False) == "postgresql://u:p@localhost:5432/db"
+            assert build_database_url(async_driver=False) == "postgresql+psycopg2://u:p@localhost:5432/db"
+        with patch.dict(os.environ, {"TEST_DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5432/db"}):
+            assert build_database_url(async_driver=False) == "postgresql+psycopg2://u:p@localhost:5432/db"
 
     def test_test_database_url_converts_sqlite_to_aiosqlite(self):
         with patch.dict(os.environ, {"TEST_DATABASE_URL": "sqlite:///tmp/sample.db"}):
@@ -84,7 +86,7 @@ class TestBuildDatabaseUrl:
 
         with patch.dict(os.environ, {"TEST_DATABASE_URL": "postgres://u:p@localhost:5432/db"}):
             assert build_database_url(async_driver=True) == "postgresql+asyncpg://u:p@localhost:5432/db"
-            assert build_database_url(async_driver=False) == "postgresql://u:p@localhost:5432/db"
+            assert build_database_url(async_driver=False) == "postgresql+psycopg2://u:p@localhost:5432/db"
 
     def test_default_pool_budget_is_sized_for_multi_engine_cloud_run(self):
         with patch.dict(os.environ, {"APP_ENV": "test"}, clear=False):

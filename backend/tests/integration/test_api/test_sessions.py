@@ -335,25 +335,31 @@ class TestSimulationSessionsApi:
         returned_ids = {r["id"] for r in listed.json()}
         assert {id_1, id_2}.issubset(returned_ids)
 
-    async def test_adk_backend_rejected_when_feature_flag_disabled(
+    async def test_langgraph_backend_rejected_on_create(
         self,
         async_client: AsyncClient,
         authenticated_headers: dict[str, str],
         test_scenario: Scenario,
-        monkeypatch: pytest.MonkeyPatch,
     ):
-        """Clients cannot select orchestrator_backend='adk' unless ALLOW_ADK_ORCHESTRATOR is enabled."""
-        monkeypatch.setattr(settings, "ALLOW_ADK_ORCHESTRATOR", False)
-        resp = await async_client.post(
+        """Retired langgraph backend cannot be selected on new simulation runs; default is adk."""
+        rejected = await async_client.post(
             "/api/v1/sessions",
             headers=authenticated_headers,
             json={
                 "scenario_id": test_scenario.id,
-                "orchestrator_backend": OrchestratorBackend.ADK.value,
+                "orchestrator_backend": OrchestratorBackend.LANGGRAPH.value,
             },
         )
-        assert resp.status_code == 400
-        assert "ADK" in resp.json()["detail"]
+        assert rejected.status_code == 400
+        assert "retired" in rejected.json()["detail"].lower()
+
+        default_resp = await async_client.post(
+            "/api/v1/sessions",
+            headers=authenticated_headers,
+            json={"scenario_id": test_scenario.id},
+        )
+        assert default_resp.status_code == 201
+        assert default_resp.json()["orchestrator_backend"] == OrchestratorBackend.ADK.value
 
     async def test_list_sessions_paginates_and_omits_heavy_snapshots(
         self,

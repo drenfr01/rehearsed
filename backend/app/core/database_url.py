@@ -54,6 +54,8 @@ def normalize_database_url(raw_url: str, *, async_driver: bool) -> str:
 
     if normalized.startswith("postgresql+asyncpg://"):
         return normalized.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
+    if normalized.startswith("postgresql://"):
+        return normalized.replace("postgresql://", "postgresql+psycopg2://", 1)
     if normalized.startswith("sqlite+aiosqlite://"):
         return normalized.replace("sqlite+aiosqlite://", "sqlite://", 1)
     return normalized

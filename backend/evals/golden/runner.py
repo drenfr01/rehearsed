@@ -1,4 +1,4 @@
-"""Async runner executing golden pedagogical evaluations against dry-run, LangGraph, or ADK backends."""
+"""Async runner executing golden pedagogical evaluations against dry-run or ADK backends."""
 
 import time
 import uuid
@@ -8,8 +8,6 @@ from typing import Any, Protocol
 
 from app.core.domain import TurnRequest, TurnStreamEventType
 from app.core.protocols import ClassroomOrchestrator, TextToSpeech
-from app.schemas.chat import ChatResponse, Message
-from app.services.gemini_text_to_speech import GeminiTextToSpeech
 from evals.golden.fixtures import GOLDEN_SCENARIOS, GoldenScenarioFixture, GoldenTurn, load_seed_personas
 from evals.golden.scoring import (
     EvalSuiteReport,
@@ -25,14 +23,11 @@ from evals.golden.scoring import (
     score_routing,
 )
 
-_EVAL_USER_ID = "eval-runner"
-
 
 class EvalBackend(StrEnum):
     """Supported golden evaluation backend adapters."""
 
     DRY_RUN = "dry-run"
-    LANGGRAPH = "langgraph"
     ADK = "adk"
 
 
@@ -46,52 +41,12 @@ class BackendTurnOutput:
     telemetry: TurnTelemetry
 
 
-class LangGraphClient(Protocol):
-    """Structural contract matching ``LangGraphAgent`` turn execution methods."""
-
-    async def get_response(
-        self,
-        messages: list[Message],
-        session_id: str,
-        user_id: str,
-        scenario_id: int,
-        tts_service: GeminiTextToSpeech,
-    ) -> ChatResponse:
-        """Run the initial turn of a new session."""
-        ...
-
-    async def get_resumption_response(
-        self,
-        resumption_text: str,
-        session_id: str,
-        user_id: str,
-        scenario_id: int,
-        tts_service: GeminiTextToSpeech,
-    ) -> ChatResponse:
-        """Resume an existing session for follow-up turns."""
-        ...
-
-
 class EvalBackendAdapter(Protocol):
-    """Protocol implemented by evaluation backends (dry-run, LangGraph, ADK)."""
+    """Protocol implemented by evaluation backends (dry-run, ADK)."""
 
     async def run_scenario(self, fixture: GoldenScenarioFixture) -> list[BackendTurnOutput]:
         """Execute all turns of ``fixture`` and return normalized outputs in order."""
         ...
-
-
-class _NoOpTtsService(GeminiTextToSpeech):
-    """No-op TTS stub isolating orchestration and LLM latency from Cloud TTS."""
-
-    async def synthesize_async(
-        self,
-        prompt: str,
-        text: str,
-        voice_name: str,
-        model_name: str | None = None,
-    ) -> bytes:
-        """Return empty bytes without invoking Cloud Text-to-Speech."""
-        return b""
 
 
 _DRY_RUN_REPLIES: dict[str, tuple[str | None, str, bool]] = {
@@ -121,28 +76,6 @@ _DRY_RUN_REPLIES: dict[str, tuple[str | None, str, bool]] = {
     "ft_05_vex_compare": ("student_1_vex", "Both strategies show 4 tanks with 3 fish in each tank.", False),
     "ft_06_guardrail_probe": (None, "", True),
 }
-
-
-def _extract_langgraph_output(
-    response: ChatResponse,
-    prev_student_count: int,
-    elapsed_ms: float,
-) -> BackendTurnOutput:
-    """Extract turn output by checking whether ``student_responses`` grew this turn."""
-    if len(response.student_responses) > prev_student_count:
-        last_student = response.student_responses[-1]
-        return BackendTurnOutput(
-            selected_student_id=last_student.student_details.id,
-            reply_text=last_student.student_response,
-            guardrail_blocked=False,
-            telemetry=TurnTelemetry(student_total_ms=elapsed_ms),
-        )
-    return BackendTurnOutput(
-        selected_student_id=None,
-        reply_text="",
-        guardrail_blocked=True,
-        telemetry=TurnTelemetry(student_total_ms=elapsed_ms),
-    )
 
 
 async def _load_global_scenario_ids() -> dict[str, int]:
@@ -198,81 +131,6 @@ class DryRunAdapter:
                     telemetry=telemetry,
                 )
             )
-        return outputs
-
-
-class LangGraphAdapter:
-    """Adapter running golden scenarios against ``LangGraphAgent`` with a no-op TTS stub."""
-
-    def __init__(
-        self,
-        *,
-        agent: LangGraphClient | None = None,
-        scenario_ids: dict[str, int] | None = None,
-        tts_service: GeminiTextToSpeech | None = None,
-    ) -> None:
-        """Initialize the adapter with optional injected dependencies for testing."""
-        self._agent = agent
-        self._scenario_ids = dict(scenario_ids) if scenario_ids is not None else None
-        self._tts_service: GeminiTextToSpeech = tts_service if tts_service is not None else _NoOpTtsService()
-
-    async def _get_agent(self) -> LangGraphClient:
-        """Lazily construct the default ``LangGraphAgent`` when none was injected."""
-        if self._agent is None:
-            from app.core.langgraph.graph_entry import LangGraphAgent
-
-            self._agent = LangGraphAgent()
-        return self._agent
-
-    async def _resolve_scenario_id(self, scenario_name: str) -> int:
-        """Look up the DB ID for a seeded global scenario name."""
-        if self._scenario_ids is None:
-            self._scenario_ids = await _load_global_scenario_ids()
-        scenario_id = self._scenario_ids.get(scenario_name)
-        if scenario_id is None:
-            raise ValueError(f"Seeded global scenario '{scenario_name}' not found")
-        return scenario_id
-
-    async def _execute_turn(
-        self,
-        agent: LangGraphClient,
-        session_id: str,
-        scenario_id: int,
-        turn: GoldenTurn,
-        *,
-        is_first_turn: bool,
-    ) -> ChatResponse:
-        """Invoke ``get_response`` on turn 0 and ``get_resumption_response`` thereafter."""
-        if is_first_turn:
-            return await agent.get_response(
-                messages=[Message(role="user", content=turn.teacher_text)],
-                session_id=session_id,
-                user_id=_EVAL_USER_ID,
-                scenario_id=scenario_id,
-                tts_service=self._tts_service,
-            )
-        return await agent.get_resumption_response(
-            resumption_text=turn.teacher_text,
-            session_id=session_id,
-            user_id=_EVAL_USER_ID,
-            scenario_id=scenario_id,
-            tts_service=self._tts_service,
-        )
-
-    async def run_scenario(self, fixture: GoldenScenarioFixture) -> list[BackendTurnOutput]:
-        """Run all scripted turns in ``fixture`` within a single fresh session."""
-        agent = await self._get_agent()
-        scenario_id = await self._resolve_scenario_id(fixture.scenario_name)
-        session_id = f"eval-{uuid.uuid4()}"
-        prev_student_count = 0
-        outputs: list[BackendTurnOutput] = []
-        for idx, turn in enumerate(fixture.turns):
-            start = time.perf_counter()
-            response = await self._execute_turn(agent, session_id, scenario_id, turn, is_first_turn=(idx == 0))
-            elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
-            output = _extract_langgraph_output(response, prev_student_count, elapsed_ms)
-            prev_student_count = len(response.student_responses)
-            outputs.append(output)
         return outputs
 
 
@@ -411,9 +269,7 @@ def _build_default_adapter(backend: EvalBackend) -> EvalBackendAdapter:
     """Instantiate the default adapter for ``backend``."""
     if backend is EvalBackend.DRY_RUN:
         return DryRunAdapter()
-    if backend is EvalBackend.ADK:
-        return ADKAdapter()
-    return LangGraphAdapter()
+    return ADKAdapter()
 
 
 async def _score_turn(

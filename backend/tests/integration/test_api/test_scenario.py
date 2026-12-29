@@ -129,21 +129,19 @@ class TestScenarioByIdAndSelection:
         assert response.json()["id"] == test_scenario.id
         assert response.json()["name"] == test_scenario.name
 
-    async def test_set_current_scenario_by_id(
+    async def test_set_current_scenario_by_id_retired(
         self,
         async_client: AsyncClient,
         authenticated_headers: dict,
         test_scenario: Scenario,
     ):
-        """POST /set-current-by-id sets and returns the scenario for authenticated callers."""
+        """Legacy POST /set-current-by-id route is retired in PR 6f and returns 404."""
         response = await async_client.post(
             "/api/v1/scenario/set-current-by-id",
             headers=authenticated_headers,
             json={"scenario_id": test_scenario.id},
         )
-
-        assert response.status_code == 200
-        assert response.json()["id"] == test_scenario.id
+        assert response.status_code == 404
 
     async def test_get_by_id_enforces_ownership(
         self,
@@ -163,45 +161,6 @@ class TestScenarioByIdAndSelection:
         ).status_code == 403
         assert (await async_client.get(f"/api/v1/scenario/get-by-id/{local_s.id}")).status_code == 403
         assert (await async_client.get("/api/v1/scenario/get-by-id/999999")).status_code == 404
-
-    async def test_set_current_scenario_requires_auth_and_ownership(
-        self,
-        async_client: AsyncClient,
-        db_session: AsyncSession,
-        test_scenario: Scenario,
-    ):
-        """POST /set-current-by-id requires auth (401) and enforces ownership (403/404)."""
-        owner, owner_headers = await create_user_with_headers(db_session, "setowner")
-        _, other_headers = await create_user_with_headers(db_session, "setother")
-        local_s = await create_scenario(db_session, "Owner Private Set", owner_id=owner.id)
-
-        anon = await async_client.post(
-            "/api/v1/scenario/set-current-by-id",
-            json={"scenario_id": test_scenario.id},
-        )
-        assert anon.status_code == 401
-
-        other = await async_client.post(
-            "/api/v1/scenario/set-current-by-id",
-            headers=other_headers,
-            json={"scenario_id": local_s.id},
-        )
-        assert other.status_code == 403
-
-        own = await async_client.post(
-            "/api/v1/scenario/set-current-by-id",
-            headers=owner_headers,
-            json={"scenario_id": local_s.id},
-        )
-        assert own.status_code == 200
-        assert own.json()["id"] == local_s.id
-
-        missing = await async_client.post(
-            "/api/v1/scenario/set-current-by-id",
-            headers=owner_headers,
-            json={"scenario_id": 999999},
-        )
-        assert missing.status_code == 404
 
 
 @pytest.mark.integration

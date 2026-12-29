@@ -9,7 +9,7 @@ import asyncio
 import base64
 import json
 
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
 from langfuse import get_client, observe, propagate_attributes
 from pydantic import BaseModel, Field
 
@@ -22,7 +22,7 @@ from app.api.v1.deps import (
 )
 from app.core.config import Environment, settings
 from app.core.logging import logger
-from app.schemas.graph import SummaryFeedbackResponse
+from app.schemas.feedback import SummaryFeedbackResponse
 from app.services.database.base import DatabaseService
 from app.services.gemini_live import (
     GeminiLiveSession,
@@ -58,6 +58,7 @@ class SummaryFeedbackApiResponse(BaseModel):
 @router.post("/summary-feedback", response_model=SummaryFeedbackApiResponse)
 async def get_summary_feedback(
     request: SummaryFeedbackRequest,
+    http_request: Request,
     session=Depends(get_current_session),
     db: DatabaseService = Depends(get_database_service),
 ):
@@ -65,10 +66,16 @@ async def get_summary_feedback(
     async with db.unit_of_work() as uow:
         scenario = await uow.scenarios.get_scenario(request.scenario_id)
         assert_scenario_access(scenario, session.user_id)
-        feedback_config, model_name = await load_summary_feedback_inputs(uow, request.scenario_id)
+        feedback_config, model_name, thinking_level = await load_summary_feedback_inputs(uow, request.scenario_id)
 
     conversation = [msg.model_dump() for msg in request.transcript]
-    result = await generate_summary_feedback(feedback_config, conversation, model_name=model_name)
+    result = await generate_summary_feedback(
+        feedback_config,
+        conversation,
+        model_name=model_name,
+        thinking_level=thinking_level,
+        client=getattr(http_request.app.state, "genai_client", None),
+    )
 
     return SummaryFeedbackApiResponse(summary_feedback=result)
 

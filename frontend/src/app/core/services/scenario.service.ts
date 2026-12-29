@@ -1,7 +1,7 @@
 import { HttpClient, HttpResourceRef, httpResource } from '@angular/common/http';
 import { effect, inject, Injectable, signal } from '@angular/core';
 import { Observable, tap } from 'rxjs';
-import { AgentResponse, ScenarioRequest, ScenarioWithOwnerResponse } from '@core/api';
+import { AgentResponse, ScenarioWithOwnerResponse } from '@core/api';
 import { environment } from '../../../environments/environment';
 
 const CURRENT_SCENARIO_KEY = 'rehearsed_current_scenario';
@@ -58,9 +58,8 @@ export class ScenarioService {
   }
 
   setCurrentScenario(scenarioId: number): Observable<ScenarioWithOwnerResponse> {
-    const body: ScenarioRequest = { scenario_id: scenarioId };
     return this.httpClient
-      .post<ScenarioWithOwnerResponse>(`${this.baseUrl}/set-current-by-id`, body)
+      .get<ScenarioWithOwnerResponse>(`${this.baseUrl}/get-by-id/${scenarioId}`)
       .pipe(
         tap((scenario: ScenarioWithOwnerResponse) => {
           this.currentScenario.set(scenario);

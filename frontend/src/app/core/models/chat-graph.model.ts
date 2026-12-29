@@ -24,7 +24,6 @@ export interface Message {
   turn_id?: string;
   has_audio?: boolean;
   audio_base64?: string;
-  audio_id?: string;
 }
 
 export type FeedbackStatus = 'pending' | 'ready' | 'failed';

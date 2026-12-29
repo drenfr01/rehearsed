@@ -74,8 +74,8 @@ class SimulationSession(BaseModel, table=True):
         sa_column=json_column(nullable=False),
     )
     orchestrator_backend: OrchestratorBackend = Field(
-        default=OrchestratorBackend.LANGGRAPH,
-        sa_column=Column(String(32), nullable=False, server_default=OrchestratorBackend.LANGGRAPH.value),
+        default=OrchestratorBackend.ADK,
+        sa_column=Column(String(32), nullable=False, server_default=OrchestratorBackend.ADK.value),
     )
     research_subject_id: str = Field(sa_column=Column(String(64), nullable=False, index=True))
     app_version: str = Field(sa_column=Column(String(64), nullable=False))

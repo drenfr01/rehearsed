@@ -16,7 +16,7 @@ if config.config_file_name is not None:
 
 target_metadata = SQLModel.metadata
 
-# LangGraph checkpoint tables are managed outside Alembic.
+# Historical LangGraph checkpoint tables left unmanaged in Postgres after PR 6f retirement.
 EXCLUDED_TABLES = frozenset(
     {
         "checkpoints",

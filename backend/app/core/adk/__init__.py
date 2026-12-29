@@ -69,7 +69,6 @@ from app.core.adk.voice_ingress import (
     VoiceIngressResult,
     normalize_audio_mime_type,
     transcribe_and_route_audio,
-    transcribe_audio_only,
 )
 
 __all__ = [
@@ -133,5 +132,4 @@ __all__ = [
     "strip_markdown_json_fence",
     "summarize_line",
     "transcribe_and_route_audio",
-    "transcribe_audio_only",
 ]

@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 from sqlalchemy.pool import NullPool
 from sqlmodel import Session, SQLModel, create_engine
 
+from app.core.database_url import normalize_database_url
 from app.main import app
 from app.models import database as _models_registry  # noqa: F401
 from app.models.agent import Agent, AgentPersonality
@@ -66,7 +67,7 @@ def test_database_url() -> Generator[str]:
     """Provide a shared test DB URL (temp file on SQLite so sync/async/WS share state)."""
     configured = os.getenv("TEST_DATABASE_URL", "")
     if configured and configured != "sqlite:///:memory:":
-        yield configured
+        yield normalize_database_url(configured, async_driver=False)
         return
 
     with tempfile.TemporaryDirectory(prefix="rehearsed_pytest_") as tmpdir:
@@ -139,14 +140,9 @@ def async_test_engine(test_engine: Engine, test_database_url: str) -> Generator[
 
 @pytest.fixture(autouse=True)
 def reset_transitional_state() -> Generator[None]:
-    """Clear in-memory caches and test-connection bindings around every test."""
-    from app.services.feedback_cache import feedback_cache
-    from app.services.tts_audio_cache import tts_audio_cache
-
+    """Clear test-connection bindings around every test."""
     yield
     database_service.bind_test_connection(None)
-    feedback_cache._entries.clear()
-    tts_audio_cache._entries.clear()
 
 
 @pytest.fixture
@@ -271,61 +267,6 @@ def mock_langfuse():
         mock.capture = MagicMock()
         mock.score = MagicMock()
         yield mock
-
-
-@pytest.fixture
-def mock_google_cloud_text_to_speech():
-    """Mock Google Cloud Text-to-Speech client."""
-    with patch("app.services.gemini_text_to_speech.TextToSpeechClient") as mock:
-        mock_instance = AsyncMock()
-        mock.return_value = mock_instance
-        mock_instance.synthesize_speech = AsyncMock(return_value=MagicMock(audio_content=b"fake audio"))
-        yield mock_instance
-
-
-@pytest.fixture
-def mock_langgraph_agent():
-    """Mock LangGraphAgent instance methods."""
-    from app.schemas.chat import ChatResponse, Message
-
-    mock_agent = AsyncMock()
-    mock_agent.llm = MagicMock()
-    mock_agent.llm.model_name = "test-model"
-    mock_agent.llm.model = "test-model"
-
-    mock_agent.get_response = AsyncMock(
-        return_value=ChatResponse(messages=[Message(role="assistant", content="Test response")])
-    )
-    mock_agent.get_resumption_response = AsyncMock(
-        return_value=ChatResponse(messages=[Message(role="assistant", content="Test resumption response")])
-    )
-
-    async def mock_stream():
-        yield "Test "
-        yield "stream "
-        yield "response"
-
-    mock_agent.get_stream_response = mock_stream
-    mock_agent.get_chat_history = AsyncMock(
-        return_value=[
-            Message(role="user", content="Test message"),
-            Message(role="assistant", content="Test response"),
-        ]
-    )
-    mock_agent.clear_chat_history = AsyncMock(return_value=None)
-
-    with patch("app.api.v1.chatbot.agent", mock_agent):
-        yield mock_agent
-
-
-@pytest.fixture
-def mock_speech_to_text_service():
-    """Mock SpeechToTextService instance."""
-    mock_service = AsyncMock()
-    mock_service.transcribe_audio = AsyncMock(return_value="transcribed text")
-
-    with patch("app.api.v1.chatbot.speech_to_text_service", mock_service):
-        yield mock_service
 
 
 @pytest.fixture

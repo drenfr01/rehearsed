@@ -102,7 +102,7 @@ export class Classroom {
 
     return this.messages().map((message, index) => {
       const agent = message.student_name ? agentsByName.get(message.student_name) : undefined;
-      const audioKey = message.turn_id ?? message.audio_id ?? null;
+      const audioKey = message.turn_id ?? null;
       const hasAudio =
         message.role === 'assistant' &&
         (!!message.has_audio ||

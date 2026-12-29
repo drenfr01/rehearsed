@@ -7,7 +7,6 @@ from evals.golden.runner import (
     DryRunAdapter,
     EvalBackend,
     EvalBackendAdapter,
-    LangGraphAdapter,
     run_golden_evals,
 )
 from evals.golden.scoring import (
@@ -37,7 +36,6 @@ __all__ = [
     "GoldenScenarioFixture",
     "GoldenTurn",
     "JudgeRequest",
-    "LangGraphAdapter",
     "LatencySummary",
     "TurnEvalResult",
     "TurnTelemetry",

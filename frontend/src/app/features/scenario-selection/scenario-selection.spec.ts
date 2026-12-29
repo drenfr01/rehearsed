@@ -34,7 +34,7 @@ describe('ScenarioSelection', () => {
   let router: Router;
 
   const scenariosUrl = `${environment.baseUrl}/api/v1/scenario/get-all`;
-  const setCurrentUrl = `${environment.baseUrl}/api/v1/scenario/set-current-by-id`;
+  const getByIdBaseUrl = `${environment.baseUrl}/api/v1/scenario/get-by-id`;
 
   beforeEach(async () => {
     localStorage.clear();
@@ -115,9 +115,8 @@ describe('ScenarioSelection', () => {
     ) as HTMLButtonElement[];
     buttons[1].click();
 
-    const req = httpTesting.expectOne(setCurrentUrl);
-    expect(req.request.method).toBe('POST');
-    expect(req.request.body).toEqual({ scenario_id: 2 });
+    const req = httpTesting.expectOne(`${getByIdBaseUrl}/2`);
+    expect(req.request.method).toBe('GET');
     req.flush(scenarios[1]);
 
     expect(router.navigate).toHaveBeenCalledWith(['/app/scenario-overview'], { replaceUrl: true });

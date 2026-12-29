@@ -1,92 +1,6 @@
 {
   "components": {
     "schemas": {
-      "Agent": {
-        "description": "Agent model for storing chat agent prompts and metadata.\n\nAttributes:\n    id: The primary key\n    name: Name of the session (defaults to empty string)\n    created_at: When the session was created\n    messages: Relationship to session messages\n    user: Relationship to the session owner",
-        "properties": {
-          "agent_personality_id": {
-            "title": "Agent Personality Id",
-            "type": "integer"
-          },
-          "avatar_gcs_uri": {
-            "default": "",
-            "title": "Avatar Gcs Uri",
-            "type": "string"
-          },
-          "constraints": {
-            "default": "",
-            "title": "Constraints",
-            "type": "string"
-          },
-          "context": {
-            "default": "",
-            "title": "Context",
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "display_text_color": {
-            "default": "",
-            "title": "Display Text Color",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "instructions": {
-            "default": "",
-            "title": "Instructions",
-            "type": "string"
-          },
-          "name": {
-            "default": "",
-            "title": "Name",
-            "type": "string"
-          },
-          "objective": {
-            "default": "",
-            "title": "Objective",
-            "type": "string"
-          },
-          "owner_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Owner Id"
-          },
-          "scenario_id": {
-            "title": "Scenario Id",
-            "type": "integer"
-          },
-          "voice_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Voice Id"
-          }
-        },
-        "required": [
-          "id",
-          "scenario_id",
-          "agent_personality_id"
-        ],
-        "title": "Agent",
-        "type": "object"
-      },
       "AgentCreate": {
         "description": "Request model for creating an agent.\n\nAttributes:\n    id: Agent ID (unique identifier)\n    name: Name of the agent\n    scenario_id: ID of the scenario this agent belongs to\n    agent_personality_id: ID of the agent's personality\n    voice: Voice identifier for TTS\n    display_text_color: Color for display\n    objective: Agent's objective\n    instructions: Agent's instructions\n    constraints: Agent's constraints\n    context: Agent's context",
         "properties": {
@@ -217,45 +131,6 @@
           "llm_model_id"
         ],
         "title": "AgentLlmConfigUpdateRequest",
-        "type": "object"
-      },
-      "AgentPersonality": {
-        "description": "Database model for agent personality configurations.",
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "owner_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Owner Id"
-          },
-          "personality_description": {
-            "title": "Personality Description",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "personality_description"
-        ],
-        "title": "AgentPersonality",
         "type": "object"
       },
       "AgentPersonalityCreate": {
@@ -698,178 +573,6 @@
         "title": "Body_auth_update_session_name",
         "type": "object"
       },
-      "ChatRequest": {
-        "description": "Request model for chat endpoint.\n\nAttributes:\n    messages: List of messages in the conversation.\n    is_resumption: Whether the conversation is being resumed.\n    resumption_text: The text to resume the conversation.\n    audio_base64: Optional base64-encoded audio bytes for speech-to-text transcription.",
-        "properties": {
-          "audio_base64": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Optional base64-encoded audio bytes for speech-to-text transcription",
-            "title": "Audio Base64"
-          },
-          "is_resumption": {
-            "default": false,
-            "description": "Whether the conversation is being resumed",
-            "title": "Is Resumption",
-            "type": "boolean"
-          },
-          "messages": {
-            "description": "List of messages in the conversation",
-            "items": {
-              "$ref": "#/components/schemas/Message"
-            },
-            "title": "Messages",
-            "type": "array"
-          },
-          "resumption_text": {
-            "default": "",
-            "description": "The text to resume the conversation",
-            "title": "Resumption Text",
-            "type": "string"
-          },
-          "scenario_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Optional explicit scenario ID for this turn",
-            "title": "Scenario Id"
-          }
-        },
-        "required": [
-          "messages"
-        ],
-        "title": "ChatRequest",
-        "type": "object"
-      },
-      "ChatResponse": {
-        "description": "Response model for chat endpoint.\n\nAttributes:\n    messages: List of messages in the conversation.",
-        "properties": {
-          "answering_student": {
-            "default": 0,
-            "description": "The student number that is answering",
-            "title": "Answering Student",
-            "type": "integer"
-          },
-          "appropriate_explanation": {
-            "default": "",
-            "description": "The explanation for why the response is appropriate",
-            "title": "Appropriate Explanation",
-            "type": "string"
-          },
-          "appropriate_response": {
-            "default": false,
-            "description": "Whether the response is appropriate",
-            "title": "Appropriate Response",
-            "type": "boolean"
-          },
-          "feedback_request_id": {
-            "default": "",
-            "description": "ID to poll for async inline feedback if not immediately available",
-            "title": "Feedback Request Id",
-            "type": "string"
-          },
-          "inline_feedback": {
-            "description": "List of inline feedback",
-            "items": {
-              "type": "string"
-            },
-            "title": "Inline Feedback",
-            "type": "array"
-          },
-          "interrupt": {
-            "description": "List of interrupts",
-            "items": {
-              "$ref": "#/components/schemas/Interrupt"
-            },
-            "title": "Interrupt",
-            "type": "array"
-          },
-          "interrupt_task": {
-            "default": "",
-            "description": "The task to interrupt the conversation",
-            "title": "Interrupt Task",
-            "type": "string"
-          },
-          "interrupt_value": {
-            "default": "",
-            "description": "The value to interrupt the conversation",
-            "title": "Interrupt Value",
-            "type": "string"
-          },
-          "interrupt_value_type": {
-            "default": "text",
-            "description": "The type of the interrupt value",
-            "enum": [
-              "text",
-              "image",
-              "audio",
-              "video"
-            ],
-            "title": "Interrupt Value Type",
-            "type": "string"
-          },
-          "learning_goals_achieved": {
-            "default": false,
-            "description": "Whether the learning goals were achieved",
-            "title": "Learning Goals Achieved",
-            "type": "boolean"
-          },
-          "messages": {
-            "description": "List of messages in the conversation",
-            "items": {
-              "$ref": "#/components/schemas/Message"
-            },
-            "title": "Messages",
-            "type": "array"
-          },
-          "student_responses": {
-            "description": "List of student responses",
-            "items": {
-              "$ref": "#/components/schemas/StudentResponse"
-            },
-            "title": "Student Responses",
-            "type": "array"
-          },
-          "summary": {
-            "default": "",
-            "description": "The summary of the student responses",
-            "title": "Summary",
-            "type": "string"
-          },
-          "summary_feedback": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SummaryFeedbackResponse"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "default": "",
-            "description": "The summary feedback for the student responses",
-            "title": "Summary Feedback"
-          },
-          "transcribed_text": {
-            "default": "",
-            "description": "The transcribed text from audio input",
-            "title": "Transcribed Text",
-            "type": "string"
-          }
-        },
-        "title": "ChatResponse",
-        "type": "object"
-      },
       "DeleteAgentPersonalityResponse": {
         "description": "Response model for agent personality deletion.\n\nAttributes:\n    message: Success message",
         "properties": {
@@ -1241,36 +944,6 @@
         "title": "InlineFeedbackStatus",
         "type": "string"
       },
-      "Interrupt": {
-        "description": "Information about an interrupt that occurred in a node.\n\n!!! version-added \"Added in version 0.2.24\"\n\n!!! version-changed \"Changed in version v0.4.0\"\n    * `interrupt_id` was introduced as a property\n\n!!! version-changed \"Changed in version v0.6.0\"\n\n    The following attributes have been removed:\n\n    * `ns`\n    * `when`\n    * `resumable`\n    * `interrupt_id`, deprecated in favor of `id`",
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "response_schema": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Response Schema"
-          },
-          "value": {
-            "title": "Value"
-          }
-        },
-        "required": [
-          "value",
-          "id"
-        ],
-        "title": "Interrupt",
-        "type": "object"
-      },
       "LlmModelResponse": {
         "description": "Response model for LLM models.",
         "properties": {
@@ -1296,34 +969,6 @@
           "allowed_thinking_levels"
         ],
         "title": "LlmModelResponse",
-        "type": "object"
-      },
-      "Message": {
-        "description": "Message model for chat endpoint.\n\nAttributes:\n    role: The role of the message sender (user or assistant).\n    content: The content of the message.",
-        "properties": {
-          "content": {
-            "description": "The content of the message",
-            "maxLength": 3000,
-            "minLength": 1,
-            "title": "Content",
-            "type": "string"
-          },
-          "role": {
-            "description": "The role of the message sender",
-            "enum": [
-              "user",
-              "assistant",
-              "system"
-            ],
-            "title": "Role",
-            "type": "string"
-          }
-        },
-        "required": [
-          "role",
-          "content"
-        ],
-        "title": "Message",
         "type": "object"
       },
       "OrchestratorBackend": {
@@ -1541,18 +1186,6 @@
           "teaching_objectives"
         ],
         "title": "ScenarioCreateRequest",
-        "type": "object"
-      },
-      "ScenarioRequest": {
-        "description": "Request model for scenario endpoint.\n\nAttributes:\n    scenario_id: The ID of the scenario to get.",
-        "properties": {
-          "scenario_id": {
-            "description": "The ID of the scenario to get",
-            "title": "Scenario Id",
-            "type": "integer"
-          }
-        },
-        "title": "ScenarioRequest",
         "type": "object"
       },
       "ScenarioUpdateRequest": {
@@ -2227,41 +1860,6 @@
         "title": "SimulationSessionSummaryResponse",
         "type": "object"
       },
-      "StudentResponse": {
-        "description": "Model for the student response.",
-        "properties": {
-          "audio_base64": {
-            "default": "",
-            "description": "Base64-encoded audio bytes for the student response",
-            "title": "Audio Base64",
-            "type": "string"
-          },
-          "audio_id": {
-            "default": "",
-            "description": "Identifier for fetching audio lazily",
-            "title": "Audio Id",
-            "type": "string"
-          },
-          "student_details": {
-            "$ref": "#/components/schemas/Agent"
-          },
-          "student_personality": {
-            "$ref": "#/components/schemas/AgentPersonality"
-          },
-          "student_response": {
-            "description": "The response from the student",
-            "title": "Student Response",
-            "type": "string"
-          }
-        },
-        "required": [
-          "student_response",
-          "student_details",
-          "student_personality"
-        ],
-        "title": "StudentResponse",
-        "type": "object"
-      },
       "SummaryFeedbackApiResponse": {
         "description": "Response model for summary feedback endpoint.",
         "properties": {
@@ -2306,7 +1904,7 @@
         "type": "object"
       },
       "SummaryFeedbackResponse": {
-        "description": "Model for the summary feedback response.",
+        "description": "Structured coaching summary returned at the end of a practice session.",
         "properties": {
           "areas_for_growth": {
             "description": "What they could improve in the lesson",
@@ -2576,7 +2174,7 @@
     }
   },
   "info": {
-    "description": "A production-ready FastAPI template with LangGraph and Langfuse integration",
+    "description": "Teacher simulation platform powered by FastAPI and Google ADK",
     "title": "Rehearsed",
     "version": "1.0.0"
   },
@@ -4150,194 +3748,6 @@
         ]
       }
     },
-    "/api/v1/chatbot/chat": {
-      "post": {
-        "description": "Process a chat request using LangGraph.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    chat_request: The chat request containing messages.\n    background_tasks: The background tasks to run.\n    session: The current session from the auth token.\n    db: The database service instance (no connection held across LLM/STT calls).\n    text_to_speech_service: The text-to-speech service instance.\n\nReturns:\n    ChatResponse: The processed chat response.\n\nRaises:\n    HTTPException: If there's an error processing the request.",
-        "operationId": "chatbot_chat",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChatRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Chat",
-        "tags": [
-          "chatbot"
-        ]
-      }
-    },
-    "/api/v1/chatbot/chat/stream": {
-      "post": {
-        "description": "Process a chat request using LangGraph with streaming response.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    chat_request: The chat request containing messages.\n    session: The current session from the auth token.\n    db: The database service instance (no connection held across streaming).\n    text_to_speech_service: The text-to-speech service instance.\n\nReturns:\n    StreamingResponse: A streaming response of the chat completion.\n\nRaises:\n    HTTPException: If there's an error processing the request.",
-        "operationId": "chatbot_chat_stream",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChatRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Chat Stream",
-        "tags": [
-          "chatbot"
-        ]
-      }
-    },
-    "/api/v1/chatbot/feedback/{feedback_id}": {
-      "get": {
-        "description": "Get async inline feedback by ID.\n\nThis endpoint is used for polling feedback that is generated asynchronously\nafter the chat response is returned.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    feedback_id: The unique ID of the feedback request.\n    session: The current session from the auth token.\n\nReturns:\n    dict: The feedback status and content if ready.\n        - status: \"pending\" | \"ready\" | \"failed\"\n        - feedback: List of feedback strings (empty if not ready)",
-        "operationId": "chatbot_get_feedback",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "feedback_id",
-            "required": true,
-            "schema": {
-              "title": "Feedback Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Get Feedback",
-        "tags": [
-          "chatbot"
-        ]
-      }
-    },
-    "/api/v1/chatbot/messages": {
-      "delete": {
-        "description": "Clear all messages for a session.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    session: The current session from the auth token.\n\nReturns:\n    dict: A message indicating the chat history was cleared.",
-        "operationId": "chatbot_clear_chat_history",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Clear Chat History",
-        "tags": [
-          "chatbot"
-        ]
-      },
-      "get": {
-        "description": "Get all messages for a session.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    session: The current session from the auth token.\n    db: The database service instance.\n    text_to_speech_service: The text-to-speech service instance.\n\nReturns:\n    ChatResponse: All messages in the session.\n\nRaises:\n    HTTPException: If there's an error retrieving the messages.",
-        "operationId": "chatbot_get_session_messages",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChatResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Get Session Messages",
-        "tags": [
-          "chatbot"
-        ]
-      }
-    },
     "/api/v1/gemini-live/summary-feedback": {
       "post": {
         "description": "Generate summary feedback for a Gemini Live conversation transcript.",
@@ -4586,53 +3996,6 @@
           }
         ],
         "summary": "Get Scenario By Id",
-        "tags": [
-          "scenario"
-        ]
-      }
-    },
-    "/api/v1/scenario/set-current-by-id": {
-      "post": {
-        "description": "Validate scenario access and persist the selection on the active session when using a session token.\n\nUser-type tokens have no auth session row, so they validate access and return the scenario without persisting.",
-        "operationId": "scenario_set_current_scenario_by_id",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ScenarioRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScenarioWithOwnerResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Set Current Scenario By Id",
         "tags": [
           "scenario"
         ]
@@ -5053,52 +4416,6 @@
         "summary": "Stream Session Turn",
         "tags": [
           "sessions"
-        ]
-      }
-    },
-    "/api/v1/tts/{audio_id}": {
-      "get": {
-        "description": "Fetch generated TTS audio for the given audio_id.\n\nReturns:\n- 202 + {status: \"pending\"} while audio is still generating\n- 200 + {status: \"ready\", audio_base64: \"...\"} when available\n- 404 if not found / not owned by session\n- 500 + {status: \"failed\"} if generation failed (still not exposing internal error)",
-        "operationId": "tts_get_tts_audio",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "audio_id",
-            "required": true,
-            "schema": {
-              "title": "Audio Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Get Tts Audio",
-        "tags": [
-          "tts"
         ]
       }
     },

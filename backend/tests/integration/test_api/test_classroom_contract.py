@@ -34,7 +34,7 @@ from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
 from app.models.simulation import OrchestratorBackend, SimulationSession, TurnIdempotency, TurnStatus
 from app.models.user import User
-from app.schemas.graph import SummaryFeedbackResponse
+from app.schemas.feedback import SummaryFeedbackResponse
 from app.schemas.simulation import SessionTurnRequest
 from app.services.database import database_service
 from app.services.session_turn import (
@@ -363,6 +363,7 @@ class TestClassroomSseContract:
         async_client: AsyncClient,
         authenticated_headers: dict[str, str],
         db_session: AsyncSession,
+        test_user: User,
     ):
         scenario, _ash, _sage = await _seed_classroom_scenario(db_session)
         failing_tts = _FakeTts(should_fail=True)
@@ -381,14 +382,19 @@ class TestClassroomSseContract:
         app.dependency_overrides[get_classroom_orchestrator] = lambda: orchestrator_warn
         app.dependency_overrides[get_text_to_speech_service] = lambda: failing_tts
         try:
-            lg_run = await async_client.post(
-                "/api/v1/sessions",
-                headers=authenticated_headers,
-                json={"scenario_id": scenario.id, "orchestrator_backend": OrchestratorBackend.LANGGRAPH.value},
+            lg_run = SimulationSession(
+                id=str(uuid.uuid4()),
+                user_id=test_user.id,
+                scenario_id=scenario.id,
+                orchestrator_backend=OrchestratorBackend.LANGGRAPH,
+                research_subject_id="subj_legacy_lg",
+                app_version="v0",
+                prompt_template_version="p0",
             )
-            assert lg_run.status_code == 201
+            db_session.add(lg_run)
+            await db_session.commit()
             lg_turn = await async_client.post(
-                f"/api/v1/sessions/{lg_run.json()['id']}/turn",
+                f"/api/v1/sessions/{lg_run.id}/turn",
                 headers=authenticated_headers,
                 json={"turn_id": "t-lg", "teacher_text": "Hi"},
             )

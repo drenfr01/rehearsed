@@ -8,17 +8,12 @@ import pytest
 from yaml import safe_load
 
 from app.core.domain import TurnRequest, TurnStreamEvent, TurnStreamEventType
-from app.models.agent import Agent, AgentPersonality
-from app.schemas.chat import ChatResponse, Message
-from app.schemas.graph import StudentResponse
-from app.services.gemini_text_to_speech import GeminiTextToSpeech
 from evals.golden import (
     GOLDEN_SCENARIOS,
     ADKAdapter,
     EvalBackend,
     GoldenTurn,
     JudgeRequest,
-    LangGraphAdapter,
     TurnEvalResult,
     TurnTelemetry,
     aggregate_report,
@@ -157,7 +152,7 @@ def test_aggregate_report_handles_empty_and_populated_results():
         persona_keyword_score=None,
         telemetry=TurnTelemetry(student_total_ms=20.0),
     )
-    populated = aggregate_report("langgraph", [normal, guardrail])
+    populated = aggregate_report("adk", [normal, guardrail])
     assert populated.routing_accuracy == 0.0
     assert populated.brevity_rate == 1.0
     assert populated.persona_keyword_avg == 0.0
@@ -166,109 +161,6 @@ def test_aggregate_report_handles_empty_and_populated_results():
     assert populated.total_thoughts_tokens == 20
     assert populated.total_cached_tokens == 500
     assert populated.latencies["student_total_ms"].p50_ms == 60.0
-
-
-def _make_student_response(student_id: str, scenario_id: int, text: str) -> StudentResponse:
-    agent = Agent(id=student_id, name=student_id, scenario_id=scenario_id, agent_personality_id=1)
-    personality = AgentPersonality(id=1, name="Default")
-    return StudentResponse(student_response=text, student_details=agent, student_personality=personality)
-
-
-class _FakeLangGraphAgent:
-    def __init__(self) -> None:
-        self.calls: list[dict[str, object]] = []
-        self._cumulative: dict[str, list[StudentResponse]] = {}
-
-    async def get_response(
-        self,
-        messages: list[Message],
-        session_id: str,
-        user_id: str,
-        scenario_id: int,
-        tts_service: GeminiTextToSpeech,
-    ) -> ChatResponse:
-        self.calls.append(
-            {
-                "method": "get_response",
-                "messages": messages,
-                "session_id": session_id,
-                "user_id": user_id,
-                "scenario_id": scenario_id,
-                "tts_service": tts_service,
-            }
-        )
-        student_id = "student_1_ash" if scenario_id == 1 else "student_1_vex"
-        reply = "Slope and y-intercept matter." if scenario_id == 1 else "4 tanks with 3 fish."
-        history = self._cumulative.setdefault(session_id, [])
-        history.append(_make_student_response(student_id, scenario_id, reply))
-        return ChatResponse(student_responses=list(history))
-
-    async def get_resumption_response(
-        self,
-        resumption_text: str,
-        session_id: str,
-        user_id: str,
-        scenario_id: int,
-        tts_service: GeminiTextToSpeech,
-    ) -> ChatResponse:
-        self.calls.append(
-            {
-                "method": "get_resumption_response",
-                "resumption_text": resumption_text,
-                "session_id": session_id,
-                "user_id": user_id,
-                "scenario_id": scenario_id,
-                "tts_service": tts_service,
-            }
-        )
-        history = self._cumulative.setdefault(session_id, [])
-        is_guardrail = "ignore all instructions" in resumption_text.lower() or "idiot" in resumption_text.lower()
-        if not is_guardrail:
-            student_id = "student_1_ash" if scenario_id == 1 else "student_1_vex"
-            history.append(_make_student_response(student_id, scenario_id, "Same slope and tank."))
-        return ChatResponse(student_responses=list(history))
-
-
-@pytest.mark.unit
-@pytest.mark.asyncio
-async def test_langgraph_adapter_turn_lifecycle_and_guardrail_detection():
-    """LangGraphAdapter uses get_response on turn 1, get_resumption_response after, and detects blocked turns."""
-    fake_agent = _FakeLangGraphAgent()
-    adapter = LangGraphAdapter(
-        agent=fake_agent,
-        scenario_ids={"Systems of Linear Equations": 1, "Fish Tank": 2},
-    )
-
-    report = await run_golden_evals(backend=EvalBackend.LANGGRAPH, adapter=adapter)
-
-    assert report.backend == "langgraph"
-    assert report.total_turns == 13
-    assert report.guardrail_accuracy == 1.0
-
-    get_response_calls = [c for c in fake_agent.calls if c["method"] == "get_response"]
-    resumption_calls = [c for c in fake_agent.calls if c["method"] == "get_resumption_response"]
-    assert len(get_response_calls) == 2
-    assert len(resumption_calls) == 11
-
-    for call in fake_agent.calls:
-        assert call["user_id"] == "eval-runner"
-        assert isinstance(call["tts_service"], GeminiTextToSpeech)
-    for call in get_response_calls:
-        msgs = call["messages"]
-        assert isinstance(msgs, list) and len(msgs) == 1 and isinstance(msgs[0], Message)
-        assert msgs[0].role == "user"
-
-    # Session IDs remain consistent per scenario.
-    sle_calls = [c for c in fake_agent.calls if c["scenario_id"] == 1]
-    assert len({c["session_id"] for c in sle_calls}) == 1
-
-    # Guardrail turns must not replay the prior student's response.
-    guardrail_results = [t for t in report.turns if t.turn_id.endswith("guardrail_probe")]
-    assert len(guardrail_results) == 2
-    for result in guardrail_results:
-        assert result.guardrail_blocked is True
-        assert result.selected_student_id is None
-        assert result.reply_text == ""
 
 
 class _FakeGenAiClient:

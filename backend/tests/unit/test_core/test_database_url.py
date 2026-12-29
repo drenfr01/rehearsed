@@ -1,7 +1,8 @@
 """Unit tests for shared PostgreSQL URL construction helpers."""
 
+from urllib.parse import unquote, urlparse
+
 import pytest
-from psycopg.conninfo import conninfo_to_dict
 from sqlalchemy.engine import make_url
 
 from app.core.database_url import (
@@ -35,7 +36,7 @@ class TestBuildPostgresUrl:
 
         libpq_url = build_postgres_url(config, drivername="postgresql")
         assert libpq_url.startswith("postgresql://")
-        assert conninfo_to_dict(libpq_url)["dbname"] == "rehearsed_dev"
+        assert urlparse(libpq_url).path == "/rehearsed_dev"
 
     def test_staging_uses_cloud_sql_socket_and_configured_db(self):
         config = PostgresConnectionConfig(
@@ -95,7 +96,7 @@ class TestBuildPostgresUrl:
         assert make_url(sa_str).password == raw_password
 
         libpq_str = build_postgres_url(config, drivername="postgresql")
-        assert conninfo_to_dict(libpq_str)["password"] == raw_password
+        assert unquote(urlparse(libpq_str).password or "") == raw_password
 
 
 @pytest.mark.unit
@@ -114,7 +115,7 @@ class TestResolveDatabaseUrlFromEnv:
         assert resolved_pg.database == "rehearsed_staging"
 
         monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost:5432/from_database_url")
-        assert resolve_database_url_from_env() == "postgresql://user:pass@localhost:5432/from_database_url"
+        assert resolve_database_url_from_env() == "postgresql+psycopg2://user:pass@localhost:5432/from_database_url"
 
         monkeypatch.setenv("TEST_DATABASE_URL", "sqlite:///:memory:")
         assert resolve_database_url_from_env() == "sqlite:///:memory:"

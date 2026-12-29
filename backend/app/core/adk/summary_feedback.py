@@ -26,7 +26,7 @@ from app.core.logging import logger
 from app.core.prompts.feedback import format_feedback_instructions
 from app.models.agent_llm_config import AgentType, ThinkingLevel
 from app.models.feedback import FeedbackType
-from app.schemas.graph import SummaryFeedbackResponse
+from app.schemas.feedback import SummaryFeedbackResponse
 from app.services.database.base import DatabaseService
 
 NO_SUMMARY_CONFIG_MESSAGE = "No summary feedback configured for this scenario."
@@ -163,6 +163,18 @@ def _format_transcript(request: SessionSummaryRequest) -> str:
     return "\n".join(sections)
 
 
+@dataclass(frozen=True, slots=True)
+class SummaryGenerationParams:
+    """Prompt, model, and trace metadata for a single Gemini summary-feedback call."""
+
+    prompt: str
+    model_name: str
+    thinking_level: ThinkingLevel
+    run_id: str
+    research_subject_id: str = ""
+    trace_name: str = "summary_feedback"
+
+
 def _build_summary_config(thinking_level: ThinkingLevel) -> types.GenerateContentConfig:
     """Build Gemini structured-output generation config for summary feedback."""
     return types.GenerateContentConfig(
@@ -172,6 +184,36 @@ def _build_summary_config(thinking_level: ThinkingLevel) -> types.GenerateConten
         temperature=settings.DEFAULT_LLM_TEMPERATURE,
         thinking_config=build_thinking_config(thinking_level, include_thoughts=False),
     )
+
+
+async def generate_summary_from_prompt(
+    params: SummaryGenerationParams,
+    *,
+    client: genai.Client | None = None,
+) -> SummaryFeedbackResponse | str:
+    """Invoke async Gemini structured output to produce summary feedback."""
+    active_client = client if client is not None else build_vertex_client()
+    subject_id = params.research_subject_id or compute_research_subject_id(0)
+    try:
+        with adk_trace_context(
+            run_id=params.run_id,
+            research_subject_id=subject_id,
+            trace_name=params.trace_name,
+        ):
+            response = await active_client.aio.models.generate_content(
+                model=params.model_name,
+                contents=params.prompt,
+                config=_build_summary_config(params.thinking_level),
+            )
+        return parse_structured_json(getattr(response, "text", None), SummaryFeedbackResponse)
+    except (APIError, ValidationError, json.JSONDecodeError, ValueError, RuntimeError) as exc:
+        logger.warning(
+            "summary_feedback_generation_failed",
+            run_id=params.run_id,
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
+        return SUMMARY_GENERATION_FAILED_MESSAGE
 
 
 async def generate_adk_summary_feedback(
@@ -192,25 +234,13 @@ async def generate_adk_summary_feedback(
         return NO_SUMMARY_CONFIG_MESSAGE
 
     prompt = f"{config.system_instructions}\n\n{_format_transcript(request)}"
-    active_client = client if client is not None else build_vertex_client()
-    subject_id = request.research_subject_id or compute_research_subject_id(0)
-    try:
-        with adk_trace_context(
+    return await generate_summary_from_prompt(
+        SummaryGenerationParams(
+            prompt=prompt,
+            model_name=config.model_name,
+            thinking_level=config.thinking_level,
             run_id=request.run_id,
-            research_subject_id=subject_id,
-            trace_name="summary_feedback",
-        ):
-            response = await active_client.aio.models.generate_content(
-                model=config.model_name,
-                contents=prompt,
-                config=_build_summary_config(config.thinking_level),
-            )
-        return parse_structured_json(getattr(response, "text", None), SummaryFeedbackResponse)
-    except (APIError, ValidationError, json.JSONDecodeError, ValueError, RuntimeError) as exc:
-        logger.warning(
-            "adk_summary_feedback_generation_failed",
-            run_id=request.run_id,
-            error_type=type(exc).__name__,
-            error=str(exc),
-        )
-        return SUMMARY_GENERATION_FAILED_MESSAGE
+            research_subject_id=request.research_subject_id,
+        ),
+        client=client,
+    )

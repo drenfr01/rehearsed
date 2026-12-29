@@ -14,15 +14,16 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 from sqlalchemy.pool import AsyncAdaptedQueuePool
 from sqlmodel import Session
 
+from app.api.v1.deps import get_classroom_orchestrator
 from app.main import app
 from app.models.agent import Agent, AgentPersonality, AgentVoice
 from app.models.agent_llm_config import AgentLlmConfig, AgentType
 from app.models.llm_model import LlmModel
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
+from app.models.simulation import OrchestratorBackend, SimulationSession
 from app.models.user import User
-from app.schemas.chat import ChatResponse, Message
-from app.schemas.graph import SummaryFeedbackResponse
+from app.schemas.feedback import SummaryFeedbackResponse
 from app.services.database import build_database_url, database_service
 from app.utils.auth import create_access_token
 
@@ -73,8 +74,8 @@ def _make_small_pool_engine(test_database_url: str) -> AsyncEngine:
     return create_async_engine(async_url, **kwargs)
 
 
-def _seed_pool_test_context(sync_db_session: Session) -> tuple[Scenario, dict[str, str]]:
-    """Commit a user, session, and global scenario for concurrent HTTP pool tests."""
+def _seed_pool_test_context(sync_db_session: Session) -> tuple[Scenario, SimulationSession, dict[str, str]]:
+    """Commit a user, auth session, simulation run, and global scenario for pool tests."""
     user = User(
         email=f"pool-{uuid.uuid4().hex[:8]}@example.com",
         hashed_password=User.hash_password("ValidPassword123!"),
@@ -98,14 +99,23 @@ def _seed_pool_test_context(sync_db_session: Session) -> tuple[Scenario, dict[st
         id=str(uuid.uuid4()),
         user_id=user.id,
         name="Pool Guard Session",
-        scenario_id=scenario.id,
     )
-    sync_db_session.add(chat_session)
+    run = SimulationSession(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        scenario_id=scenario.id,
+        orchestrator_backend=OrchestratorBackend.ADK,
+        research_subject_id="subj_pool_guard",
+        app_version="test",
+        prompt_template_version="v1",
+    )
+    sync_db_session.add_all([chat_session, run])
     sync_db_session.commit()
     sync_db_session.refresh(scenario)
+    sync_db_session.refresh(run)
 
     token = create_access_token(str(chat_session.id), token_type="session").access_token
-    return scenario, {"Authorization": f"Bearer {token}"}
+    return scenario, run, {"Authorization": f"Bearer {token}"}
 
 
 @pytest.mark.integration
@@ -252,39 +262,35 @@ class TestQueryCountBudgets:
 class TestPoolReleaseAndConcurrency:
     """Verify slow AI routes release DB connections before external I/O and don't block the loop."""
 
-    async def test_chatbot_chat_does_not_deadlock_small_pool_under_concurrent_nested_uow(
+    async def test_session_messages_does_not_deadlock_small_pool_under_concurrent_nested_uow(
         self,
         sync_db_session: Session,
         test_database_url: str,
         async_test_engine: AsyncEngine,
     ):
-        """6 concurrent /chat calls (with nested UoW) + 2 /avatars succeed on a 2-connection pool."""
-        scenario, headers = _seed_pool_test_context(sync_db_session)
+        """6 concurrent /sessions/{id}/messages calls (with nested UoW) + 2 /avatars succeed on a 2-connection pool."""
+        scenario, run, headers = _seed_pool_test_context(sync_db_session)
         small_engine = _make_small_pool_engine(test_database_url)
         database_service.set_async_engine(small_engine)
 
-        async def _fake_get_response(*args, **kwargs) -> ChatResponse:
-            await asyncio.sleep(0.12)
-            async with database_service.unit_of_work() as uow:
-                await uow.scenarios.get_scenario(scenario.id)
-            return ChatResponse(messages=[Message(role="assistant", content="ok")])
+        class _SlowSnapshotOrchestrator:
+            async def get_session_snapshot(self, run_id: str, user_id: int) -> dict:
+                del run_id, user_id
+                await asyncio.sleep(0.12)
+                async with database_service.unit_of_work() as uow:
+                    await uow.scenarios.get_scenario(scenario.id)
+                return {"messages": [], "inline_feedback": []}
 
+        app.dependency_overrides[get_classroom_orchestrator] = lambda: _SlowSnapshotOrchestrator()
         try:
-            with patch("app.api.v1.chatbot.agent.get_response", new=AsyncMock(side_effect=_fake_get_response)):
-                async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-                    start = time.perf_counter()
-                    chat_tasks = [
-                        client.post(
-                            "/api/v1/chatbot/chat",
-                            headers=headers,
-                            json={"messages": [{"role": "user", "content": "Hi"}], "is_resumption": False},
-                        )
-                        for _ in range(6)
-                    ]
-                    avatar_tasks = [client.get("/api/v1/avatars") for _ in range(2)]
-                    responses = await asyncio.gather(*chat_tasks, *avatar_tasks)
-                    elapsed = time.perf_counter() - start
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                start = time.perf_counter()
+                msg_tasks = [client.get(f"/api/v1/sessions/{run.id}/messages", headers=headers) for _ in range(6)]
+                avatar_tasks = [client.get("/api/v1/avatars") for _ in range(2)]
+                responses = await asyncio.gather(*msg_tasks, *avatar_tasks)
+                elapsed = time.perf_counter() - start
         finally:
+            app.dependency_overrides.clear()
             database_service.set_async_engine(async_test_engine)
             await small_engine.dispose()
 
@@ -298,7 +304,7 @@ class TestPoolReleaseAndConcurrency:
         async_test_engine: AsyncEngine,
     ):
         """6 concurrent /summary-feedback calls (with nested UoW) succeed on a 2-connection pool."""
-        scenario, headers = _seed_pool_test_context(sync_db_session)
+        scenario, _run, headers = _seed_pool_test_context(sync_db_session)
         small_engine = _make_small_pool_engine(test_database_url)
         database_service.set_async_engine(small_engine)
 

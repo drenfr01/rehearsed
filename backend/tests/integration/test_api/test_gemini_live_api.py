@@ -16,7 +16,7 @@ from app.models.agent import Agent, AgentPersonality
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
 from app.models.user import User
-from app.schemas.graph import SummaryFeedbackResponse
+from app.schemas.feedback import SummaryFeedbackResponse
 from app.utils.auth import create_access_token
 from tests.integration.test_api.helpers import create_scenario, create_user_with_headers, unique_id
 

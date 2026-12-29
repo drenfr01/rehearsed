@@ -135,6 +135,11 @@ class SimulationSessionService:
     async def create_run(self, body: SimulationSessionCreateRequest, user: User) -> SimulationSessionResponse:
         """Create a new simulation run with frozen scenario and LLM configuration snapshots."""
         backend = body.orchestrator_backend or settings.ORCHESTRATOR_BACKEND
+        if backend == OrchestratorBackend.LANGGRAPH:
+            raise HTTPException(
+                status_code=400,
+                detail="LangGraph orchestrator backend has been retired; use 'adk'",
+            )
         if backend == OrchestratorBackend.ADK and not settings.ALLOW_ADK_ORCHESTRATOR:
             raise HTTPException(status_code=400, detail="ADK orchestrator backend is not enabled")
 

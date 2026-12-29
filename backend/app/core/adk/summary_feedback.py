@@ -112,16 +112,27 @@ async def _load_summary_prompt_config(
     )
 
 
+def _resolve_message_speaker(author: str, metadata: dict[str, Any] | None) -> str:
+    """Resolve display speaker from ADK message author and ``custom_metadata``."""
+    if author == "user":
+        return "user"
+    meta = metadata or {}
+    return str(meta.get("student_name") or meta.get("selected_student_id") or author)
+
+
 def _normalize_messages(messages: Sequence[SessionMessageEntry | dict[str, Any]]) -> list[HistorySummary]:
     """Convert typed or dict message entries into ``HistorySummary`` items."""
     items: list[HistorySummary] = []
     for msg in messages:
         if isinstance(msg, SessionMessageEntry):
-            author, text = msg.author, msg.text.strip()
+            author, text, metadata = msg.author, msg.text.strip(), msg.metadata
         else:
-            author, text = str(msg.get("author", "Student")), str(msg.get("text", "")).strip()
+            author = str(msg.get("author", "Student"))
+            text = str(msg.get("text", "")).strip()
+            raw_meta = msg.get("metadata")
+            metadata = raw_meta if isinstance(raw_meta, dict) else {}
         if text:
-            items.append(HistorySummary(speaker=author, text=text))
+            items.append(HistorySummary(speaker=_resolve_message_speaker(author, metadata), text=text))
     return items
 
 

@@ -46,6 +46,11 @@ MODEL_ALLOWED_THINKING_LEVELS: dict[str, tuple[ThinkingLevel, ...]] = {
         ThinkingLevel.HIGH,
         ThinkingLevel.XHIGH,
     ),
+    "gemini-decision-2": (ThinkingLevel.MINIMAL,),
+}
+
+MODEL_ALLOWED_AGENT_TYPES: dict[str, tuple[AgentType, ...]] = {
+    "gemini-decision-2": (AgentType.STUDENT_CHOICE_AGENT,),
 }
 
 DEFAULT_ALLOWED_THINKING_LEVELS: tuple[ThinkingLevel, ...] = (
@@ -58,6 +63,18 @@ DEFAULT_ALLOWED_THINKING_LEVELS: tuple[ThinkingLevel, ...] = (
 def get_allowed_thinking_levels(model_name: str) -> tuple[ThinkingLevel, ...]:
     """Return the allowed ThinkingLevel values for ``model_name``."""
     return MODEL_ALLOWED_THINKING_LEVELS.get(model_name, DEFAULT_ALLOWED_THINKING_LEVELS)
+
+
+def validate_model_for_agent_type(model_name: str, agent_type: AgentType) -> None:
+    """Reject models that are restricted to specific agent roles (e.g. Decisions-only models)."""
+    allowed_roles = MODEL_ALLOWED_AGENT_TYPES.get(model_name)
+    if allowed_roles is None and model_name.strip().lower().startswith("gemini-decision"):
+        allowed_roles = (AgentType.STUDENT_CHOICE_AGENT,)
+    if allowed_roles is not None and agent_type not in allowed_roles:
+        allowed_names = [role.value for role in allowed_roles]
+        raise ValueError(
+            f"Model '{model_name}' is only supported for agent types {allowed_names}, not '{agent_type.value}'."
+        )
 
 
 class AgentLlmConfig(BaseModel, table=True):

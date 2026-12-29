@@ -12,6 +12,7 @@ from app.models.agent_llm_config import (
     AgentType,
     ThinkingLevel,
     get_allowed_thinking_levels,
+    validate_model_for_agent_type,
 )
 from app.models.llm_model import LlmModel
 from app.services.database.exceptions import EntityNotFoundError
@@ -112,6 +113,7 @@ class AgentLlmConfigRepository:
         if not llm_model:
             raise EntityNotFoundError("LLM model not found")
 
+        validate_model_for_agent_type(llm_model.name, resolved_type)
         config = await self.get_config(resolved_type)
         resolved_level = _resolve_thinking_level(llm_model.name, thinking_level, config)
 

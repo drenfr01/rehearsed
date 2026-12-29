@@ -44,11 +44,7 @@ from app.services.session_turn import (
     stream_with_heartbeats,
 )
 from app.utils.auth import create_access_token
-from tests.helpers.adk_fakes import (
-    CallTracker,
-    FakeStudentLlm,
-    make_mock_model_armor_client,
-)
+from tests.helpers.adk_fakes import CallTracker, FakeStudentLlm
 
 _VALID_SUMMARY = json.dumps(
     {
@@ -250,8 +246,6 @@ class TestClassroomSseContract:
                 database_service=database_service,
                 session_service=session_service,
                 genai_client=genai_client,
-                model_armor_template="projects/test/locations/us/templates/guard",
-                model_armor_client=make_mock_model_armor_client(block_input=False),
                 task_registry=BackgroundTaskRegistry(),
                 model_factory=lambda name, _c: FakeStudentLlm(
                     model=name,
@@ -376,7 +370,6 @@ class TestClassroomSseContract:
                 database_service=database_service,
                 session_service=InMemorySessionService(),
                 genai_client=_mock_genai_client(raise_error=RuntimeError("feedback down")),
-                model_armor_template="",
                 model_factory=lambda name, _c: FakeStudentLlm(
                     model=name,
                     reply_chunks=["Hello!"],
@@ -477,22 +470,23 @@ class TestClassroomSseContract:
                     )
                 ).status_code == 200
 
-            # Model Armor block emits guardrail_blocked + done with zero deltas/audio
-            blocked_orch = ADKClassroomOrchestrator(
-                ADKOrchestratorDeps(
-                    database_service=database_service,
-                    session_service=InMemorySessionService(),
-                    genai_client=_mock_genai_client(),
-                    model_armor_template="projects/test/locations/us/templates/guard",
-                    model_armor_client=make_mock_model_armor_client(block_input=True),
-                    model_factory=lambda name, _c: FakeStudentLlm(
-                        model=name,
-                        reply_chunks=["NOPE"],
-                        tracker=CallTracker(),
-                    ),
-                )
-            )
-            app.dependency_overrides[get_classroom_orchestrator] = lambda: blocked_orch
+            # Guardrail block emits guardrail_blocked + done with zero deltas/audio
+            class _BlockedOrchestrator:
+                async def stream_turn(self, request):
+                    yield TurnStreamEvent(
+                        type=TurnStreamEventType.GUARDRAIL_BLOCKED,
+                        turn_id=request.turn_id,
+                        payload={"message": "Blocked by safety policy."},
+                    )
+
+                async def get_session_snapshot(self, run_id: str, user_id: int) -> dict:
+                    del run_id, user_id
+                    return {}
+
+                async def clear_session(self, run_id: str, user_id: int) -> None:
+                    del run_id, user_id
+
+            app.dependency_overrides[get_classroom_orchestrator] = lambda: _BlockedOrchestrator()
             blocked_resp = await async_client.post(
                 f"/api/v1/sessions/{run_id}/turn",
                 headers=authenticated_headers,

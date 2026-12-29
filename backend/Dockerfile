@@ -6,6 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
+    LOG_DIR=/tmp/logs \
     PATH="/app/.venv/bin:$PATH"
 
 WORKDIR /app
@@ -20,8 +21,7 @@ COPY alembic.ini ./
 COPY migrations ./migrations
 COPY app ./app
 
-RUN addgroup --system app && adduser --system --ingroup app app \
-    && chown -R app:app /app
+RUN addgroup --system app && adduser --system --ingroup app app
 
 USER app
 

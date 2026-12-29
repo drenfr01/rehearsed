@@ -20,33 +20,17 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import StaticPool
 from sqlmodel import create_engine
 
-from app.core.config import Environment, settings
+from app.core.config import settings
+from app.core.database_url import (
+    PostgresConnectionConfig,
+    build_postgres_sqlalchemy_url,
+    normalize_database_url,
+)
 from app.core.logging import logger
 from app.services.database.uow import UnitOfWork
 
 if TYPE_CHECKING:
     from app.models.scenario import Scenario
-
-
-def _normalize_url_driver(raw_url: str, *, async_driver: bool) -> str:
-    """Normalize a Postgres or SQLite URL string to the requested sync or async driver."""
-    normalized = raw_url.replace("postgres://", "postgresql://", 1) if raw_url.startswith("postgres://") else raw_url
-    if async_driver:
-        if normalized.startswith(("postgresql+asyncpg://", "sqlite+aiosqlite://")):
-            return normalized
-        if normalized.startswith("postgresql+psycopg2://"):
-            return normalized.replace("postgresql+psycopg2://", "postgresql+asyncpg://", 1)
-        if normalized.startswith("postgresql://"):
-            return normalized.replace("postgresql://", "postgresql+asyncpg://", 1)
-        if normalized.startswith("sqlite://"):
-            return normalized.replace("sqlite://", "sqlite+aiosqlite://", 1)
-        return normalized
-
-    if normalized.startswith("postgresql+asyncpg://"):
-        return normalized.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
-    if normalized.startswith("sqlite+aiosqlite://"):
-        return normalized.replace("sqlite+aiosqlite://", "sqlite://", 1)
-    return normalized
 
 
 def _build_engine_kwargs(url_str: str, *, is_async: bool) -> dict[str, object]:
@@ -70,26 +54,18 @@ def build_database_url(*, async_driver: bool) -> URL | str:
     """Build a SQLAlchemy database URL safely for sync or async drivers."""
     override = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
     if override:
-        return _normalize_url_driver(override, async_driver=async_driver)
+        return normalize_database_url(override, async_driver=async_driver)
 
     drivername = "postgresql+asyncpg" if async_driver else "postgresql+psycopg2"
-    if settings.ENVIRONMENT == Environment.PRODUCTION:
-        return URL.create(
-            drivername=drivername,
-            username=settings.POSTGRES_USER,
-            password=settings.POSTGRES_PASSWORD,
-            database=settings.POSTGRES_DB,
-            query={"host": f"/cloudsql/{settings.POSTGRES_HOST}"},
-        )
-
-    return URL.create(
-        drivername=drivername,
-        username=settings.POSTGRES_USER,
-        password=settings.POSTGRES_PASSWORD,
+    config = PostgresConnectionConfig(
         host=settings.POSTGRES_HOST,
         port=settings.POSTGRES_PORT,
         database=settings.POSTGRES_DB,
+        user=settings.POSTGRES_USER,
+        password=settings.POSTGRES_PASSWORD,
+        environment=settings.ENVIRONMENT.value,
     )
+    return build_postgres_sqlalchemy_url(config, drivername=drivername)
 
 
 class DatabaseService:

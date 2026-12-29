@@ -135,11 +135,16 @@ def async_test_engine(test_engine: Engine, test_database_url: str) -> Generator[
 
 @pytest.fixture(autouse=True)
 def reset_transitional_state() -> Generator[None]:
-    """Clear transitional current_scenario and test-connection bindings around every test."""
+    """Clear transitional current_scenario, in-memory caches, and test-connection bindings around every test."""
+    from app.services.feedback_cache import feedback_cache
+    from app.services.tts_audio_cache import tts_audio_cache
+
     database_service.current_scenario = None
     yield
     database_service.current_scenario = None
     database_service.bind_test_connection(None)
+    feedback_cache._entries.clear()
+    tts_audio_cache._entries.clear()
 
 
 @pytest.fixture

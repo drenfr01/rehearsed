@@ -27,6 +27,7 @@ from app.core.langgraph.graph_entry import LangGraphAgent
 from app.core.limiter import limiter
 from app.core.logging import logger
 from app.core.metrics import llm_stream_duration_seconds
+from app.models.scenario import Scenario
 from app.models.session import Session
 from app.schemas.chat import (
     ChatRequest,
@@ -42,6 +43,14 @@ from app.services.tts_audio_cache import generate_tts_and_store, tts_audio_cache
 router = APIRouter()
 agent = LangGraphAgent()
 speech_to_text_service = SpeechToTextService()
+
+
+def _require_current_scenario(db: DatabaseService, user_id: int) -> Scenario:
+    """Return the active scenario after verifying it is set and accessible to *user_id*."""
+    current_scenario = db.current_scenario
+    if current_scenario is None:
+        raise HTTPException(status_code=400, detail="No scenario is currently set. Please set a scenario first.")
+    return assert_scenario_access(current_scenario, user_id)
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -107,10 +116,7 @@ async def chat(
                 )
                 raise HTTPException(status_code=400, detail="Invalid audio data encoding")
 
-        current_scenario = db.current_scenario
-        if current_scenario is None:
-            raise HTTPException(status_code=400, detail="No scenario is currently set. Please set a scenario first.")
-        assert_scenario_access(current_scenario, session.user_id)
+        current_scenario = _require_current_scenario(db, session.user_id)
 
         if chat_request.is_resumption:
             result: ChatResponse = await agent.get_resumption_response(
@@ -215,10 +221,7 @@ async def chat_stream(
             message_count=len(chat_request.messages),
         )
 
-        current_scenario = db.current_scenario
-        if current_scenario is None:
-            raise HTTPException(status_code=400, detail="No scenario is currently set. Please set a scenario first.")
-        assert_scenario_access(current_scenario, session.user_id)
+        current_scenario = _require_current_scenario(db, session.user_id)
 
         async def event_generator():
             """Generate streaming events.
@@ -236,7 +239,7 @@ async def chat_stream(
                         chat_request.messages,
                         session.id,
                         user_id=session.user_id,
-                        scenario_id=chat_request.scenario_id,
+                        scenario_id=current_scenario.id,
                         tts_service=text_to_speech_service,
                     ):
                         full_response += chunk
@@ -294,11 +297,7 @@ async def get_session_messages(
         HTTPException: If there's an error retrieving the messages.
     """
     try:
-        # Get scenario_id from the current scenario and verify access
-        current_scenario = db.current_scenario
-        if current_scenario is None:
-            raise ValueError("No scenario is currently set. Please set a scenario before retrieving messages.")
-        assert_scenario_access(current_scenario, session.user_id)
+        current_scenario = _require_current_scenario(db, session.user_id)
         scenario_id = current_scenario.id
         messages = await agent.get_chat_history(
             session.id, scenario_id=scenario_id, tts_service=text_to_speech_service

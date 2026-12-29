@@ -1,11 +1,12 @@
 """Dependencies for API endpoints.
 
 This module provides dependency injection functions for request-scoped
-database sessions, Units of Work, shared services, and short-lived auth
-resolution across API routes.
+database sessions, Units of Work, shared services, ownership checks, and
+short-lived auth resolution across API routes.
 """
 
 from collections.abc import AsyncGenerator
+from typing import Protocol
 
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -30,6 +31,12 @@ bearer_security = HTTPBearer()
 optional_bearer_security = HTTPBearer(auto_error=False)
 
 
+class _OwnedResource(Protocol):
+    """Protocol for resources that may be global (owner_id=None) or user-owned."""
+
+    owner_id: int | None
+
+
 def unauthorized_exception() -> HTTPException:
     """Return a uniform 401 HTTPException for authentication failures."""
     return HTTPException(
@@ -39,17 +46,36 @@ def unauthorized_exception() -> HTTPException:
     )
 
 
+def can_access_owned_resource(owner_id: int | None, user_id: int | None) -> bool:
+    """Return True if a global or user-owned resource is accessible to *user_id*."""
+    return owner_id is None or (user_id is not None and owner_id == user_id)
+
+
+def can_access_scenario(scenario: Scenario, user_id: int | None) -> bool:
+    """Return True if *scenario* is accessible to *user_id*."""
+    return can_access_owned_resource(scenario.owner_id, user_id)
+
+
+def assert_owned_resource_access[T: _OwnedResource](
+    resource: T | None,
+    user_id: int | None,
+    resource_name: str = "Resource",
+) -> T:
+    """Ensure an owned resource exists and is accessible to the caller."""
+    if resource is None:
+        raise HTTPException(status_code=404, detail=f"{resource_name} not found")
+    if not can_access_owned_resource(resource.owner_id, user_id):
+        raise HTTPException(status_code=403, detail=f"Access denied to this {resource_name.lower()}")
+    return resource
+
+
 def assert_scenario_access(scenario: Scenario | None, user_id: int | None) -> Scenario:
     """Ensure a scenario exists and is accessible to the caller.
 
     Global scenarios (``owner_id is None``) are accessible to all callers.
     User-local scenarios are accessible only to their owner.
     """
-    if scenario is None:
-        raise HTTPException(status_code=404, detail="Scenario not found")
-    if scenario.owner_id is not None and (user_id is None or scenario.owner_id != user_id):
-        raise HTTPException(status_code=403, detail="Access denied to this scenario")
-    return scenario
+    return assert_owned_resource_access(scenario, user_id, "Scenario")
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession]:
@@ -102,11 +128,12 @@ async def _resolve_user_from_token(db: DatabaseService, raw_token: str) -> User 
         token = sanitize_string(raw_token)
         result = verify_token_any_type(token)
         if result is None:
+            logger.warning("invalid_token")
             return None
         subject, token_type = result
         return await _lookup_user_for_claim(db, subject, token_type)
     except (ValueError, TypeError) as err:
-        logger.error("token_validation_failed", error=str(err), exc_info=True)
+        logger.warning("token_validation_failed", error=str(err))
         return None
 
 
@@ -119,17 +146,17 @@ async def get_current_user(
         token = sanitize_string(credentials.credentials)
         user_id = verify_token(token, expected_type=TokenType.USER)
         if user_id is None:
-            logger.error("invalid_token", token_part=token[:10] + "...")
+            logger.warning("invalid_token")
             raise unauthorized_exception()
         user_id_int = int(user_id)
     except (ValueError, TypeError) as err:
-        logger.error("token_validation_failed", error=str(err), exc_info=True)
+        logger.warning("token_validation_failed", error=str(err))
         raise unauthorized_exception() from err
 
     async with db.session() as db_session:
         user = await UserRepository(db_session).get_user(user_id_int)
     if user is None:
-        logger.error("user_not_found", user_id=user_id_int)
+        logger.warning("user_not_found", user_id=user_id_int)
         raise unauthorized_exception()
     return user
 
@@ -143,17 +170,17 @@ async def get_current_session(
         token = sanitize_string(credentials.credentials)
         session_id = verify_token(token, expected_type=TokenType.SESSION)
         if session_id is None:
-            logger.error("session_id_not_found", token_part=token[:10] + "...")
+            logger.warning("session_id_not_found")
             raise unauthorized_exception()
         session_id = sanitize_string(session_id)
     except (ValueError, TypeError) as err:
-        logger.error("token_validation_failed", error=str(err), exc_info=True)
+        logger.warning("token_validation_failed", error=str(err))
         raise unauthorized_exception() from err
 
     async with db.session() as db_session:
         session = await SessionRepository(db_session).get_session(session_id)
     if session is None:
-        logger.error("session_not_found", session_id=session_id)
+        logger.warning("session_not_found", session_id=session_id)
         raise unauthorized_exception()
     return session
 
@@ -198,7 +225,10 @@ async def get_optional_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(optional_bearer_security),
     db: DatabaseService = Depends(get_database_service),
 ) -> User | None:
-    """Resolve a User if a valid Bearer token is provided, otherwise return None."""
+    """Return the authenticated user when Bearer credentials are provided, or None if anonymous.
+
+    Raises 401 when Bearer credentials are explicitly supplied but invalid or expired.
+    """
     if credentials is None:
         return None
-    return await _resolve_user_from_token(db, credentials.credentials)
+    return await get_current_user_from_any_token(credentials, db)

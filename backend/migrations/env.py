@@ -1,11 +1,9 @@
 """Alembic migration environment configuration."""
 
-import os
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import create_engine, pool
-from sqlalchemy.engine import URL
+from sqlalchemy import engine_from_config, pool
 from sqlmodel import SQLModel
 
 # Register all SQLModel table definitions on SQLModel.metadata.
@@ -34,22 +32,18 @@ def include_object(object_, name, type_, reflected, compare_to):
     return not (type_ == "table" and name in EXCLUDED_TABLES)
 
 
-def get_database_url():
-    """Resolve the sync database URL for migrations without eagerly loading app Settings."""
-    override = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
-    if override:
-        return override
-    from app.services.database import build_database_url
+def get_database_url() -> str:
+    """Resolve the database URL for migrations without eagerly loading app Settings."""
+    from app.core.database_url import resolve_database_url_from_env
 
-    return build_database_url(async_driver=False)
+    return resolve_database_url_from_env()
 
 
 def run_migrations_offline() -> None:
     """Run migrations in offline mode using SQL script output."""
     url = get_database_url()
-    url_str = url.render_as_string(hide_password=False) if isinstance(url, URL) else str(url)
     context.configure(
-        url=url_str,
+        url=url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -63,7 +57,14 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations in online mode against a live database connection."""
-    connectable = create_engine(get_database_url(), poolclass=pool.NullPool)
+    configuration = config.get_section(config.config_ini_section, {})
+    configuration["sqlalchemy.url"] = get_database_url()
+
+    connectable = engine_from_config(
+        configuration,
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+    )
 
     with connectable.connect() as connection:
         context.configure(

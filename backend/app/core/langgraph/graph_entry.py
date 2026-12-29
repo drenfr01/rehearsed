@@ -6,7 +6,6 @@ from collections.abc import AsyncGenerator
 from typing import (
     Literal,
 )
-from urllib.parse import quote_plus
 
 import psycopg
 from asgiref.sync import sync_to_async
@@ -27,6 +26,7 @@ from app.core.config import (
     Environment,
     settings,
 )
+from app.core.database_url import PostgresConnectionConfig, build_postgres_url
 from app.core.langgraph.graph import LangGraphBuilder
 from app.core.langgraph.tools import tools
 from app.core.llm import create_chat_llm
@@ -106,20 +106,18 @@ class LangGraphAgent:
                 # Configure pool size based on environment
                 max_size = settings.POSTGRES_POOL_SIZE
 
-                if settings.ENVIRONMENT == Environment.PRODUCTION:
-                    # Note: psycopg_pool uses libpq connection strings, NOT SQLAlchemy URLs
-                    # So we use 'postgresql://' here, not 'postgresql+psycopg2://'
-                    connection_url = (
-                        f"postgresql://{quote_plus(settings.POSTGRES_USER)}:{quote_plus(settings.POSTGRES_PASSWORD)}"
-                        f"@/{settings.POSTGRES_DB}?host=/cloudsql/{settings.POSTGRES_HOST}"
-                    )
-
-                else:
-                    connection_url = (
-                        "postgresql://"
-                        f"{quote_plus(settings.POSTGRES_USER)}:{quote_plus(settings.POSTGRES_PASSWORD)}"
-                        f"@{settings.POSTGRES_HOST}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
-                    )
+                # psycopg_pool uses libpq connection strings (postgresql://), not SQLAlchemy driver URLs.
+                connection_url = build_postgres_url(
+                    PostgresConnectionConfig(
+                        host=settings.POSTGRES_HOST,
+                        port=settings.POSTGRES_PORT,
+                        database=settings.POSTGRES_DB,
+                        user=settings.POSTGRES_USER,
+                        password=settings.POSTGRES_PASSWORD,
+                        environment=settings.ENVIRONMENT.value,
+                    ),
+                    drivername="postgresql",
+                )
 
                 self._connection_pool = AsyncConnectionPool(
                     connection_url,

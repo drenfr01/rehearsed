@@ -440,13 +440,19 @@ class ContentService:
         await self._uow.agents.delete_agent(agent_id)
 
     async def copy_agent(self, agent_id: str, target_scenario_id: int, *, actor: ContentActor) -> AgentResponse:
-        """Copy an accessible agent onto an accessible target scenario."""
+        """Copy an accessible agent onto a target scenario owned by the actor."""
         user_id = _require_actor_user_id(actor)
         original = await self._uow.agents.get_agent(agent_id)
         if not original:
             raise HTTPException(status_code=404, detail="Agent not found")
         self._assert_can_read(original.owner_id, actor, "agent")
-        await self._require_scenario(target_scenario_id, actor, label="Target scenario")
+
+        target_scenario = await self._uow.scenarios.get_scenario(target_scenario_id)
+        if not target_scenario:
+            raise HTTPException(status_code=404, detail="Target scenario not found")
+        if not actor.is_admin and target_scenario.owner_id != user_id:
+            raise HTTPException(status_code=403, detail="Target scenario must be owned by you")
+
         copied = await self._uow.agents.copy_agent_to_user(agent_id, user_id, target_scenario_id)
         return to_agent_response(copied)
 

@@ -174,6 +174,8 @@ class Settings:
         self.ADK_MAX_HISTORY_EVENTS = int(os.getenv("ADK_MAX_HISTORY_EVENTS", "80"))
         self.ADK_POSTGRES_POOL_SIZE = int(os.getenv("ADK_POSTGRES_POOL_SIZE", "5"))
         self.ADK_POSTGRES_MAX_OVERFLOW = int(os.getenv("ADK_POSTGRES_MAX_OVERFLOW", "5"))
+        self.TURN_LEASE_TTL_SECONDS = int(os.getenv("TURN_LEASE_TTL_SECONDS", "120"))
+        self.SSE_HEARTBEAT_INTERVAL_SECONDS = float(os.getenv("SSE_HEARTBEAT_INTERVAL_SECONDS", "15.0"))
 
         # Research, Versioning & Artifact Storage
         self.APP_VERSION = os.getenv("APP_VERSION", "dev")
@@ -224,6 +226,9 @@ class Settings:
             "list_simulation_sessions": ["60 per minute"],
             "get_simulation_session": ["60 per minute"],
             "delete_simulation_session": ["20 per minute"],
+            "stream_session_turn": ["30 per minute"],
+            "get_session_messages": ["60 per minute"],
+            "create_session_summary_feedback": ["15 per minute"],
             "get_all_agent_voices": ["10 per minute"],
             "get_all_agent_personalities": ["10 per minute"],
             "get_agent_personality_by_id": ["10 per minute"],

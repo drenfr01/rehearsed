@@ -49,6 +49,7 @@ from app.core.logging import logger
 from app.core.tasks import BackgroundTaskRegistry, background_task_registry
 from app.models.agent_llm_config import AgentType
 from app.services.database.base import DatabaseService
+from app.services.database.simulation_session import SimulationSessionRepository
 
 ADK_APP_NAME = "rehearsed_classroom"
 _INLINE_FEEDBACK_WAIT_SECONDS = 12.0
@@ -450,8 +451,8 @@ class ADKClassroomOrchestrator:
                             metadata=dict(event.custom_metadata or {}),
                         )
                     )
-        async with self._db.unit_of_work() as uow:
-            feedback_rows = await uow.simulation_sessions.list_inline_feedback(run_id)
+        async with self._db.session() as db_session:
+            feedback_rows = await SimulationSessionRepository(db_session).list_inline_feedback(run_id)
         feedback_entries = [
             InlineFeedbackEntry(turn_id=row.turn_id, status=str(row.status), items=list(row.feedback_items))
             for row in feedback_rows

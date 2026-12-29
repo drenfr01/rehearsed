@@ -47,6 +47,7 @@ from app.core.adk.routing import (
 )
 from app.core.adk.session_service import create_adk_session_service
 from app.core.adk.snapshot import load_turn_snapshot
+from app.core.adk.summary_feedback import SessionSummaryRequest, generate_adk_summary_feedback
 from app.core.adk.telemetry import adk_trace_context, setup_adk_telemetry
 from app.core.adk.types import (
     DEFAULT_THINKING_LEVELS,
@@ -82,6 +83,7 @@ __all__ = [
     "ScenarioTurnSnapshot",
     "SessionMessageEntry",
     "SessionSnapshot",
+    "SessionSummaryRequest",
     "StudentAgentBuildRequest",
     "StudentProfile",
     "adk_trace_context",
@@ -104,6 +106,7 @@ __all__ = [
     "format_conversation_history",
     "format_routing_context",
     "format_student_routing_profile",
+    "generate_adk_summary_feedback",
     "generate_and_persist_inline_feedback",
     "is_decision_model",
     "load_turn_snapshot",

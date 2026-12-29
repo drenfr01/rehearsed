@@ -5,20 +5,25 @@ database sessions, Units of Work, shared services, ownership checks, and
 short-lived auth resolution across API routes.
 """
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google.adk.artifacts import BaseArtifactService, GcsArtifactService, InMemoryArtifactService
+from google.adk.sessions import BaseSessionService, InMemorySessionService
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.adk.orchestrator import ADKClassroomOrchestrator, ADKOrchestratorDeps
+from app.core.adk.summary_feedback import generate_adk_summary_feedback
 from app.core.config import Environment, settings
 from app.core.logging import logger
+from app.core.protocols import ClassroomOrchestrator, TextToSpeech
 from app.models.scenario import Scenario
 from app.models.session import Session
 from app.models.user import User
+from app.schemas.graph import SummaryFeedbackResponse
 from app.services.content_service import ContentService
 from app.services.database import UnitOfWork, database_service
 from app.services.database.base import DatabaseService
@@ -28,6 +33,8 @@ from app.services.gemini_text_to_speech import GeminiTextToSpeech
 from app.services.simulation_session_service import SimulationSessionService
 from app.utils.auth import TokenType, verify_token, verify_token_any_type
 from app.utils.sanitization import sanitize_string
+
+SummaryFeedbackGenerator = Callable[..., Awaitable[SummaryFeedbackResponse | str]]
 
 # Create singleton instances
 text_to_speech_service = GeminiTextToSpeech()
@@ -140,6 +147,50 @@ def get_artifact_service(request: Request) -> BaseArtifactService:
         service = create_artifact_service()
         request.app.state.artifact_service = service
     return service
+
+
+def get_classroom_orchestrator(
+    request: Request,
+    db: DatabaseService = Depends(get_database_service),
+) -> ClassroomOrchestrator:
+    """Provide an ADK classroom orchestrator wired strictly from lifespan ``app.state`` singletons."""
+    session_service: BaseSessionService | None = getattr(request.app.state, "adk_session_service", None)
+    if session_service is None:
+        if settings.ENVIRONMENT == Environment.TEST:
+            session_service = InMemorySessionService()
+            request.app.state.adk_session_service = session_service
+        else:
+            raise HTTPException(status_code=503, detail="ADK session service is not initialized")
+
+    deps = ADKOrchestratorDeps(
+        database_service=db,
+        session_service=session_service,
+        genai_client=getattr(request.app.state, "genai_client", None),
+    )
+    return ADKClassroomOrchestrator(deps)
+
+
+@dataclass(frozen=True, slots=True)
+class TurnExecutionDeps:
+    """Bundled boundary dependencies required by ``POST /sessions/{run_id}/turn``."""
+
+    database_service: DatabaseService
+    orchestrator: ClassroomOrchestrator
+    tts_service: TextToSpeech
+
+
+def get_turn_execution_deps(
+    db: DatabaseService = Depends(get_database_service),
+    orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
+    tts_service: TextToSpeech = Depends(get_text_to_speech_service),
+) -> TurnExecutionDeps:
+    """Provide bundled database, orchestrator, and TTS dependencies for turn streaming."""
+    return TurnExecutionDeps(database_service=db, orchestrator=orchestrator, tts_service=tts_service)
+
+
+def get_summary_feedback_generator() -> SummaryFeedbackGenerator:
+    """Provide the server-side ADK summary feedback generator function."""
+    return generate_adk_summary_feedback
 
 
 async def _lookup_auth_context_for_claim(db: DatabaseService, subject: str, token_type: str) -> AuthContext | None:

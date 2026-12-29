@@ -134,7 +134,8 @@ class SimulationSessionService:
 
     async def create_run(self, body: SimulationSessionCreateRequest, user: User) -> SimulationSessionResponse:
         """Create a new simulation run with frozen scenario and LLM configuration snapshots."""
-        if body.orchestrator_backend == OrchestratorBackend.ADK and not settings.ALLOW_ADK_ORCHESTRATOR:
+        backend = body.orchestrator_backend or settings.ORCHESTRATOR_BACKEND
+        if backend == OrchestratorBackend.ADK and not settings.ALLOW_ADK_ORCHESTRATOR:
             raise HTTPException(status_code=400, detail="ADK orchestrator backend is not enabled")
 
         user_id = _require_id(user.id, "User")
@@ -150,7 +151,7 @@ class SimulationSessionService:
             scenario_id=scenario_id,
             mode=body.mode,
             scenario_snapshot=snapshot,
-            orchestrator_backend=body.orchestrator_backend,
+            orchestrator_backend=backend,
             research_subject_id=compute_research_subject_id(user_id),
             app_version=settings.APP_VERSION,
             prompt_template_version=settings.PROMPT_TEMPLATE_VERSION,

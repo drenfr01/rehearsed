@@ -1,9 +1,11 @@
 """SimulationSession database repository (async)."""
 
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import delete, desc
+from sqlalchemy import delete, desc, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,8 +16,40 @@ from app.models.simulation import (
     InlineFeedbackRecord,
     InlineFeedbackStatus,
     SimulationSession,
+    TurnIdempotency,
+    TurnStatus,
     WhiteboardState,
 )
+
+# Dedicated Postgres advisory lock namespace preventing collisions with other features.
+_TURN_LEASE_LOCK_NAMESPACE = 740_101
+
+
+class TurnLeaseState(StrEnum):
+    """Outcome of attempting to acquire an idempotent turn lease."""
+
+    ACQUIRED = "acquired"
+    REPLAY = "replay"
+    IN_PROGRESS = "in_progress"
+
+
+@dataclass(frozen=True, slots=True)
+class TurnLeaseResult:
+    """Result returned by ``SimulationSessionRepository.acquire_turn_lease``."""
+
+    state: TurnLeaseState
+    record: TurnIdempotency
+    replay_payload: dict[str, Any] | None = None
+    lease_expires_at: datetime | None = None
+
+
+def _ensure_utc(value: datetime | None) -> datetime | None:
+    """Normalize naive datetimes (returned by SQLite) to timezone-aware UTC."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
 
 
 class SimulationSessionRepository:
@@ -24,6 +58,15 @@ class SimulationSessionRepository:
     def __init__(self, session: AsyncSession) -> None:
         """Initialize repository with a request-scoped AsyncSession."""
         self._session = session
+
+    async def _lock_session_turn(self, session_id: str) -> None:
+        """Acquire a namespaced Postgres advisory lock for ``session_id``."""
+        bind = self._session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            await self._session.execute(
+                text("SELECT pg_advisory_xact_lock(:ns, hashtext(:sid))"),
+                {"ns": _TURN_LEASE_LOCK_NAMESPACE, "sid": session_id},
+            )
 
     async def create_run(self, run: SimulationSession) -> SimulationSession:
         """Persist a new SimulationSession record and flush."""
@@ -150,3 +193,123 @@ class SimulationSessionRepository:
         statement = delete(InlineFeedbackRecord).where(col(InlineFeedbackRecord.session_id) == session_id)
         await self._session.execute(statement)
         await self._session.flush()
+
+    async def get_whiteboard_version(self, session_id: str) -> int:
+        """Return the committed ``board_version`` for ``session_id``, or ``0`` if absent."""
+        state = await self._session.get(WhiteboardState, session_id)
+        return state.board_version if state is not None else 0
+
+    async def _get_turn_record(self, session_id: str, turn_id: str) -> TurnIdempotency | None:
+        """Fetch an existing ``TurnIdempotency`` row for ``(session_id, turn_id)``."""
+        statement = select(TurnIdempotency).where(
+            col(TurnIdempotency.session_id) == session_id,
+            col(TurnIdempotency.turn_id) == turn_id,
+        )
+        result = await self._session.execute(statement)
+        return result.scalars().first()
+
+    async def _create_turn_record(
+        self,
+        session_id: str,
+        turn_id: str,
+        now: datetime,
+        expires_at: datetime,
+    ) -> TurnLeaseResult:
+        """Insert a fresh ``IN_PROGRESS`` turn lease record."""
+        record = TurnIdempotency(
+            session_id=session_id,
+            turn_id=turn_id,
+            status=TurnStatus.IN_PROGRESS,
+            lease_expires_at=expires_at,
+            updated_at=now,
+        )
+        self._session.add(record)
+        await self._session.flush()
+        await self._session.refresh(record)
+        return TurnLeaseResult(
+            state=TurnLeaseState.ACQUIRED,
+            record=record,
+            lease_expires_at=_ensure_utc(record.lease_expires_at),
+        )
+
+    async def _reclaim_turn_record(
+        self,
+        existing: TurnIdempotency,
+        now: datetime,
+        expires_at: datetime,
+    ) -> TurnLeaseResult:
+        """Reclaim a failed, blocked, or expired turn lease."""
+        existing.status = TurnStatus.IN_PROGRESS
+        existing.lease_expires_at = expires_at
+        existing.updated_at = now
+        self._session.add(existing)
+        await self._session.flush()
+        await self._session.refresh(existing)
+        return TurnLeaseResult(
+            state=TurnLeaseState.ACQUIRED,
+            record=existing,
+            lease_expires_at=_ensure_utc(existing.lease_expires_at),
+        )
+
+    async def acquire_turn_lease(
+        self,
+        session_id: str,
+        turn_id: str,
+        *,
+        lease_seconds: int = 120,
+    ) -> TurnLeaseResult:
+        """Serialize on Postgres and acquire/replay/reject a ``(session_id, turn_id)`` lease."""
+        await self._lock_session_turn(session_id)
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(seconds=lease_seconds)
+        existing = await self._get_turn_record(session_id, turn_id)
+        if existing is None:
+            return await self._create_turn_record(session_id, turn_id, now, expires_at)
+
+        status_value = str(existing.status)
+        if status_value == TurnStatus.COMPLETED.value:
+            return TurnLeaseResult(
+                state=TurnLeaseState.REPLAY,
+                record=existing,
+                replay_payload=existing.response_payload,
+            )
+
+        lease_expiry = _ensure_utc(existing.lease_expires_at)
+        if status_value == TurnStatus.IN_PROGRESS.value and lease_expiry is not None and lease_expiry > now:
+            return TurnLeaseResult(state=TurnLeaseState.IN_PROGRESS, record=existing)
+
+        return await self._reclaim_turn_record(existing, now, expires_at)
+
+    async def finalize_turn_lease(
+        self,
+        session_id: str,
+        turn_id: str,
+        *,
+        status: TurnStatus,
+        response_payload: dict[str, Any] | None = None,
+        expected_lease_expires_at: datetime | None = None,
+    ) -> TurnIdempotency | None:
+        """Finalize a turn lease under lock, fencing against stale lease holders."""
+        await self._lock_session_turn(session_id)
+        record = await self._get_turn_record(session_id, turn_id)
+        if record is None:
+            return None
+        if expected_lease_expires_at is not None:
+            current_expiry = _ensure_utc(record.lease_expires_at)
+            if current_expiry != _ensure_utc(expected_lease_expires_at):
+                logger.warning(
+                    "turn_lease_finalize_fenced",
+                    session_id=session_id,
+                    turn_id=turn_id,
+                    status=str(status),
+                )
+                return None
+        record.status = status
+        record.lease_expires_at = None
+        record.updated_at = datetime.now(UTC)
+        if response_payload is not None:
+            record.response_payload = response_payload
+        self._session.add(record)
+        await self._session.flush()
+        await self._session.refresh(record)
+        return record

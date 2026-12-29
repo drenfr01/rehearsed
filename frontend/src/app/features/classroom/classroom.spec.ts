@@ -1,265 +1,215 @@
-import { provideHttpClient, withXhr } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
-import { provideAnimations } from '@angular/platform-browser/animations';
-import { provideRouter } from '@angular/router';
-import { EMPTY, of, throwError } from 'rxjs';
-import { Agent } from '../../core/models/agent.model';
-import { Scenario } from '../../core/models/scenario.model';
-import { ChatGraphService } from '../../core/services/chat-graph.service';
-import { PcmAudioPlayerService } from '../../core/services/pcm-audio-player.service';
-import { ScenarioService } from '../../core/services/scenario.service';
-import { SseClient } from '../../core/services/sse-client.service';
+import { AgentResponse, ScenarioWithOwnerResponse } from '@core/api';
+import { FeedbackStatus, Message } from '@core/models/chat-graph.model';
+import { ChatGraphService } from '@core/services/chat-graph.service';
+import { ClassroomAudioService } from '@core/services/classroom-audio.service';
+import { ScenarioService } from '@core/services/scenario.service';
+import { of } from 'rxjs';
 import { Classroom } from './classroom';
 
-function makeAgent(overrides: Partial<Agent> = {}): Agent {
-  return {
-    id: 'agent-1',
+describe('Classroom', () => {
+  let fixture: ComponentFixture<Classroom>;
+  let chatGraphSpy: jasmine.SpyObj<ChatGraphService>;
+  let dialogSpy: jasmine.SpyObj<MatDialog>;
+  let messagesSignal: ReturnType<typeof signal<Message[]>>;
+  let inlineFeedbackSignal: ReturnType<typeof signal<string[]>>;
+  let feedbackStatusSignal: ReturnType<typeof signal<FeedbackStatus | null>>;
+  let warningsSignal: ReturnType<typeof signal<string[]>>;
+
+  const mockScenario: ScenarioWithOwnerResponse = {
+    id: 1,
+    name: 'Fish Tank',
+    description: 'Desc',
+    overview: 'Overview',
+    system_instructions: 'Sys',
+    initial_prompt: 'Init',
+    teaching_objectives: 'Obj',
+    created_at: '2026-01-01T00:00:00Z',
+    owner_id: null,
+    is_global: true,
+  };
+
+  const mockAgent: AgentResponse = {
+    id: 'student_1_maya',
     name: 'Maya',
     scenario_id: 1,
     agent_personality_id: 1,
-    voice: 'Aoede',
-    display_text_color: 'Light Purple',
-    avatar_gcs_uri: 'Maya.jpg',
-    objective: 'Learn math',
-    instructions: 'Speak concisely',
-    constraints: 'Stay in character',
-    context: 'Grade 8',
-    created_at: new Date().toISOString(),
-    owner_id: null,
-    is_global: true,
-    ...overrides,
-  };
-}
-
-describe('Classroom', () => {
-  let component: Classroom;
-  let fixture: ComponentFixture<Classroom>;
-  let chatGraphSpy: jasmine.SpyObj<ChatGraphService>;
-  let scenarioServiceSpy: jasmine.SpyObj<ScenarioService>;
-  let sseClientSpy: jasmine.SpyObj<SseClient>;
-  let pcmPlayerSpy: jasmine.SpyObj<PcmAudioPlayerService>;
-  let dialogSpy: jasmine.SpyObj<MatDialog>;
-  let warningsSig: ReturnType<typeof signal<string[]>>;
-  let currentScenarioSig: ReturnType<typeof signal<Scenario | null>>;
-
-  beforeEach(async () => {
-    localStorage.clear();
-    warningsSig = signal<string[]>([]);
-    currentScenarioSig = signal<Scenario | null>({
+    agent_personality: {
       id: 1,
-      name: 'Fish Tank',
-      description: 'desc',
-      overview: 'overview',
-      system_instructions: 'inst',
-      initial_prompt: 'prompt',
-      teaching_objectives: 'obj',
-      created_at: new Date().toISOString(),
+      name: 'Curious',
+      personality_description: 'Asks why',
+      created_at: '2026-01-01T00:00:00Z',
       owner_id: null,
       is_global: true,
-    });
+    },
+    voice: 'Aoede',
+    display_text_color: 'teal',
+    avatar_gcs_uri: '',
+    objective: 'Obj',
+    instructions: 'Inst',
+    constraints: 'Cons',
+    context: 'Ctx',
+    created_at: '2026-01-01T00:00:00Z',
+    owner_id: null,
+    is_global: true,
+  };
+
+  beforeEach(async () => {
+    messagesSignal = signal<Message[]>([]);
+    inlineFeedbackSignal = signal<string[]>([]);
+    feedbackStatusSignal = signal<FeedbackStatus | null>(null);
+    warningsSignal = signal<string[]>([]);
 
     chatGraphSpy = jasmine.createSpyObj<ChatGraphService>(
       'ChatGraphService',
-      ['sendTurn', 'endSessionAndFetchSummary', 'sendAudioTurn'],
+      ['sendTurn', 'endSessionAndFetchSummary', 'consumePendingInitialPrompt', 'sendAudioTurn'],
       {
-        loadedGraphMessages: signal([]),
-        loadedInlineFeedback: signal([]),
-        loadedFeedbackStatus: signal(null),
-        loadedTranscribedText: signal(''),
-        loadedWarnings: warningsSig,
-        loadedIsStreaming: signal(false),
+        loadedGraphMessages: messagesSignal.asReadonly(),
+        loadedInlineFeedback: inlineFeedbackSignal.asReadonly(),
+        loadedFeedbackStatus: feedbackStatusSignal.asReadonly(),
+        loadedTranscribedText: signal('').asReadonly(),
+        loadedWarnings: warningsSignal.asReadonly(),
+        loadedIsStreaming: signal(false).asReadonly(),
       },
     );
-    chatGraphSpy.sendTurn.and.returnValue(EMPTY);
-    chatGraphSpy.endSessionAndFetchSummary.and.returnValue(of('Strong questioning!'));
-    chatGraphSpy.sendAudioTurn.and.returnValue(EMPTY);
-
-    sseClientSpy = jasmine.createSpyObj<SseClient>('SseClient', ['unlockAudioPlayback']);
-    pcmPlayerSpy = jasmine.createSpyObj<PcmAudioPlayerService>(
-      'PcmAudioPlayerService',
-      ['unlock', 'enqueueBase64Pcm', 'stop'],
-      { isPlaying: signal(false) },
-    );
-
-    scenarioServiceSpy = jasmine.createSpyObj<ScenarioService>(
-      'ScenarioService',
-      ['getAgentsByScenario'],
-      {
-        loadedCurrentScenario: currentScenarioSig,
-      },
-    );
-    scenarioServiceSpy.getAgentsByScenario.and.returnValue(
-      of([
-        makeAgent({ name: 'Maya', display_text_color: 'Light Purple', avatar_gcs_uri: 'Maya.jpg' }),
-        makeAgent({
-          id: 'agent-2',
-          name: 'Leo',
-          display_text_color: 'Coral',
-          avatar_gcs_uri: 'gs://my-bucket/avatars/leo.png',
-        }),
-      ]),
-    );
+    chatGraphSpy.consumePendingInitialPrompt.and.returnValue(null);
+    chatGraphSpy.sendTurn.and.returnValue(of());
 
     dialogSpy = jasmine.createSpyObj<MatDialog>('MatDialog', ['open']);
+
+    const mockAgentsResource = {
+      value: signal<AgentResponse[]>([mockAgent]),
+      isLoading: signal(false),
+      error: signal<unknown>(undefined),
+      hasValue: () => true,
+      reload: () => true,
+    };
+
+    const scenarioStub = {
+      loadedCurrentScenario: signal<ScenarioWithOwnerResponse | null>(mockScenario).asReadonly(),
+      createAgentsByScenarioResource: () => mockAgentsResource,
+    };
 
     await TestBed.configureTestingModule({
       imports: [Classroom],
       providers: [
-        provideHttpClient(withXhr()),
-        provideHttpClientTesting(),
-        provideAnimations(),
-        provideRouter([]),
         { provide: ChatGraphService, useValue: chatGraphSpy },
-        { provide: ScenarioService, useValue: scenarioServiceSpy },
-        { provide: SseClient, useValue: sseClientSpy },
-        { provide: PcmAudioPlayerService, useValue: pcmPlayerSpy },
+        { provide: ScenarioService, useValue: scenarioStub },
         { provide: MatDialog, useValue: dialogSpy },
       ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(Classroom);
-    component = fixture.componentInstance;
     fixture.detectChanges();
   });
 
-  afterEach(() => localStorage.clear());
+  it('sends teacher turn via SSE when Submit is clicked', () => {
+    const comp = fixture.componentInstance as unknown as {
+      userInput: { set: (v: string) => void };
+      onSubmit: () => void;
+    };
+    comp.userInput.set('Why 4 tanks?');
+    comp.onSubmit();
 
-  it('loads agent colors and avatars on init', () => {
-    expect(scenarioServiceSpy.getAgentsByScenario).toHaveBeenCalledWith(1);
-    expect(component.getAgentColorClass('Maya')).toBe('agent-light-purple');
-    expect(component.getAgentColorClass('Leo')).toBe('agent-coral');
-    expect(component.getAgentColorClass('Unknown')).toBe('agent-teal');
-    expect(component.getAgentColorClass(undefined)).toBe('agent-teal');
+    expect(chatGraphSpy.sendTurn).toHaveBeenCalledWith('Why 4 tanks?', null, 1);
   });
 
-  it('resolves student avatar URLs for public paths and GCS URIs', () => {
-    expect(component.getStudentAvatarUrl('Maya')).toBe('/Maya.jpg');
-    expect(component.getStudentAvatarUrl('Leo')).toContain('leo.png');
-    expect(component.getStudentAvatarUrl('Unknown')).toBe('');
-    expect(component.getStudentAvatarUrl(undefined)).toBe('');
-  });
-
-  it('maps audio state helpers accurately for inline SSE audio', () => {
-    expect(component.getAudioState({})).toBe('none');
-    expect(component.hasAudioForMessage({})).toBeFalse();
-
-    expect(component.getAudioState({ audio_base64: 'AAA=' })).toBe('ready');
-    expect(component.hasAudioForMessage({ audio_base64: 'AAA=' })).toBeTrue();
-    expect(component.getAudioIcon(0)).toBe('play_circle');
-    expect(component.getAudioTooltip(0)).toBe('Play');
-  });
-
-  it('unlocks audio playback, submits teacher turn over SSE, and clears input', () => {
-    chatGraphSpy.sendTurn.and.returnValue(of({ event: 'done', data: { status: 'completed' } }));
-    component['userInput'].set('  How many fish?  ');
-
-    component.onSubmit();
-
-    expect(sseClientSpy.unlockAudioPlayback).toHaveBeenCalledTimes(1);
-    expect(chatGraphSpy.sendTurn).toHaveBeenCalledWith('How many fish?', null, 1);
-    expect(component['isLoading']()).toBeFalse();
-    expect(component['userInput']()).toBe('');
-  });
-
-  it('surfaces error message when sendTurn fails', () => {
-    chatGraphSpy.sendTurn.and.returnValue(throwError(() => new Error('Stream down')));
-    component['userInput'].set('Hello');
-
-    component.onSubmit();
-
-    expect(component['error']()).toBe('Stream down');
-    expect(component['isLoading']()).toBeFalse();
-  });
-
-  it('renders non-fatal warning banner with aria-live', () => {
-    warningsSig.set(['Student audio could not be generated.']);
+  it('shows Student... placeholder instead of Unknown while streaming before student_response arrives', () => {
+    messagesSignal.set([{ role: 'assistant', content: 'Maybe...', turn_id: 't1' }]);
     fixture.detectChanges();
 
-    const banner = fixture.nativeElement.querySelector('.warning-banner') as HTMLElement | null;
-    expect(banner?.textContent).toContain('Student audio could not be generated.');
-    expect(banner?.getAttribute('aria-live')).toBe('polite');
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Student...');
+    expect(text).not.toContain('Unknown');
   });
 
-  it('ends session via summary-feedback endpoint and opens dialog immediately', () => {
-    chatGraphSpy.endSessionAndFetchSummary.and.returnValue(of('Strong questioning throughout!'));
+  it('renders warnings and opens SessionFeedbackDialog on End', () => {
+    warningsSignal.set(['Audio unavailable']);
+    chatGraphSpy.endSessionAndFetchSummary.and.returnValue(of('Great lesson summary!'));
+    fixture.detectChanges();
 
-    component.onEndScenario();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Audio unavailable');
 
+    (fixture.componentInstance as unknown as { onEndScenario: () => void }).onEndScenario();
     expect(chatGraphSpy.endSessionAndFetchSummary).toHaveBeenCalledTimes(1);
     expect(dialogSpy.open).toHaveBeenCalledTimes(1);
-    expect(component['isLoading']()).toBeFalse();
   });
 
-  it('handles onEndScenario error path', () => {
-    chatGraphSpy.endSessionAndFetchSummary.and.returnValue(
-      throwError(() => new Error('end failed')),
-    );
-    component.onEndScenario();
-    expect(component['error']()).toBe('end failed');
-    expect(component['isLoading']()).toBeFalse();
-  });
+  it('auto-scrolls classroom chat to bottom when a new student response appears', () => {
+    const messagesEl = (fixture.nativeElement as HTMLElement).querySelector(
+      '.messages-container',
+    ) as HTMLElement;
+    messagesEl.style.height = '80px';
+    messagesEl.style.overflowY = 'auto';
+    messagesEl.scrollTop = 0;
 
-  it('plays and pauses inline base64 audio messages', async () => {
-    const playSpy = spyOn(HTMLMediaElement.prototype, 'play').and.resolveTo();
-    spyOn(HTMLMediaElement.prototype, 'pause');
-
-    await component.togglePlayPauseForMessage(0, btoa('mp3-bytes'));
-    expect(playSpy).toHaveBeenCalledTimes(1);
-    expect(component.isMessagePlaying(0)).toBeTrue();
-
-    await component.togglePlayPauseForMessage(0, btoa('mp3-bytes'));
-    expect(component.isMessagePlaying(0)).toBeFalse();
-  });
-
-  it('replays PCM audio messages via shared PcmAudioPlayerService', async () => {
-    await component.togglePlayPauseForMessage(0, 'QUJDRA==', 'audio/pcm', 24000);
-    expect(pcmPlayerSpy.unlock).toHaveBeenCalledWith(24000);
-    expect(pcmPlayerSpy.enqueueBase64Pcm).toHaveBeenCalledWith('QUJDRA==', 24000);
-    expect(component.isMessagePlaying(0)).toBeTrue();
-  });
-
-  it('handles recorded audio playback, pause, and clear lifecycle', () => {
-    const playSpy = spyOn(HTMLMediaElement.prototype, 'play').and.resolveTo();
-    const pauseSpy = spyOn(HTMLMediaElement.prototype, 'pause');
-    spyOn(URL, 'revokeObjectURL');
-
-    component.togglePlayRecordedAudio();
-    expect(playSpy).not.toHaveBeenCalled();
-
-    component['recordedAudioUrl'].set('blob:http://localhost/rec-1');
-    component.togglePlayRecordedAudio();
-    expect(playSpy).toHaveBeenCalledTimes(1);
-    expect(component['isPlayingRecordedAudio']()).toBeTrue();
-
-    component.togglePlayRecordedAudio();
-    expect(pauseSpy).toHaveBeenCalledTimes(1);
-    expect(component['isPlayingRecordedAudio']()).toBeFalse();
-
-    component.clearRecordedAudio();
-    expect(component['recordedAudioUrl']()).toBeNull();
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:http://localhost/rec-1');
-  });
-
-  it('handles microphone permission errors cleanly during toggleRecording', async () => {
-    const origMediaDevices = navigator.mediaDevices;
-    Object.defineProperty(navigator, 'mediaDevices', {
-      configurable: true,
-      value: {
-        getUserMedia: jasmine.createSpy('getUserMedia').and.rejectWith(new Error('denied')),
+    messagesSignal.set([
+      { role: 'user', content: 'Why 4 tanks?', turn_id: 't1' },
+      { role: 'assistant', student_name: 'Maya', content: 'Because 12 / 3 = 4.', turn_id: 't1' },
+      { role: 'user', content: 'Can you explain what the 3 means?', turn_id: 't2' },
+      {
+        role: 'assistant',
+        student_name: 'Maya',
+        content: 'There are 3 fish in each of the 4 tanks.',
+        turn_id: 't2',
       },
-    });
-    try {
-      await component.toggleRecording();
-      expect(component['error']()).toContain('Could not access microphone');
-      expect(component['isRecording']()).toBeFalse();
-    } finally {
-      Object.defineProperty(navigator, 'mediaDevices', {
-        configurable: true,
-        value: origMediaDevices,
-      });
-    }
+    ]);
+    fixture.detectChanges();
+
+    expect(messagesEl.scrollHeight).toBeGreaterThan(messagesEl.clientHeight);
+    expect(messagesEl.scrollTop).toBeGreaterThan(0);
+    expect(messagesEl.scrollTop + messagesEl.clientHeight).toBeGreaterThanOrEqual(
+      messagesEl.scrollHeight - 2,
+    );
+  });
+
+  it('keeps prior immediate feedback visible while pending and auto-scrolls feedback downward', () => {
+    const feedbackEl = (fixture.nativeElement as HTMLElement).querySelector(
+      '.feedback-content',
+    ) as HTMLElement;
+    feedbackEl.style.height = '80px';
+    feedbackEl.style.overflowY = 'auto';
+    feedbackEl.scrollTop = 0;
+
+    inlineFeedbackSignal.set([
+      'Turn 1 feedback: Great open-ended question to launch the discussion.',
+      'Turn 2 feedback: Nice follow-up asking Maya to connect 3 to fish per tank.',
+    ]);
+    feedbackStatusSignal.set('pending');
+    fixture.detectChanges();
+
+    const text = feedbackEl.textContent ?? '';
+    expect(text).toContain('Turn 1 feedback');
+    expect(text).toContain('Turn 2 feedback');
+    expect(text).toContain('Generating feedback...');
+    expect(feedbackEl.scrollHeight).toBeGreaterThan(feedbackEl.clientHeight);
+    expect(feedbackEl.scrollTop).toBeGreaterThan(0);
+    expect(feedbackEl.scrollTop + feedbackEl.clientHeight).toBeGreaterThanOrEqual(
+      feedbackEl.scrollHeight - 2,
+    );
+  });
+
+  it('renders recorded voice playback inline inside the teacher bubble instead of a separate Recorded Text box', () => {
+    const audioService = TestBed.inject(ClassroomAudioService);
+    audioService.cacheBlob(
+      'user-t1',
+      new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/webm' }),
+    );
+    const toggleSpy = spyOn(audioService, 'togglePlay');
+
+    messagesSignal.set([{ role: 'user', content: 'How did you know?', turn_id: 't1' }]);
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('.recorded-audio-container')).toBeNull();
+    const userPlayBtn = root.querySelector(
+      '.user-bubble .inline-audio-button',
+    ) as HTMLButtonElement;
+    expect(userPlayBtn).not.toBeNull();
+
+    userPlayBtn.click();
+    expect(toggleSpy).toHaveBeenCalledWith('user-t1', undefined);
   });
 });

@@ -994,22 +994,6 @@ requests = [
 ]
 
 [[package]]
-name = "google-cloud-modelarmor"
-version = "0.7.5"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "google-api-core", extra = ["grpc"] },
-    { name = "google-auth" },
-    { name = "grpcio" },
-    { name = "proto-plus" },
-    { name = "protobuf" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/02/8e/2d5906ecead11480169879ad73c388a05a48ef283a1561f66898e051c785/google_cloud_modelarmor-0.7.5.tar.gz", hash = "sha256:a4d80b5d07c00af2b8a100ea75302fe37895ea338858b042b69fb5daa4f5f317", size = 173242 }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/bd/6fa6321af55823881ec8da0a312328bdf29bb3c7cb482eb74541496f819a/google_cloud_modelarmor-0.7.5-py3-none-any.whl", hash = "sha256:b32158c0b2b9cf300aa31e42f789e9c0d379623343d8ae8695508140471e5334", size = 148691 },
-]
-
-[[package]]
 name = "google-cloud-texttospeech"
 version = "2.38.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2405,7 +2389,6 @@ dependencies = [
     { name = "email-validator" },
     { name = "fastapi", extra = ["standard"] },
     { name = "google-adk" },
-    { name = "google-cloud-modelarmor" },
     { name = "google-cloud-texttospeech" },
     { name = "google-genai" },
     { name = "greenlet" },
@@ -2434,10 +2417,6 @@ dev = [
 ]
 
 [package.dev-dependencies]
-eval = [
-    { name = "colorama" },
-    { name = "tqdm" },
-]
 test = [
     { name = "aiosqlite" },
     { name = "httpx" },
@@ -2455,10 +2434,9 @@ requires-dist = [
     { name = "complexipy", marker = "extra == 'dev'" },
     { name = "email-validator", specifier = ">=2.2.0" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.115.12" },
-    { name = "google-adk", specifier = ">=1.0.0" },
-    { name = "google-cloud-modelarmor", specifier = ">=0.1.0" },
+    { name = "google-adk", specifier = ">=2.0.0" },
     { name = "google-cloud-texttospeech", specifier = ">=2.33.0" },
-    { name = "google-genai", specifier = ">=1.56.0" },
+    { name = "google-genai", specifier = ">=3.2.0" },
     { name = "greenlet", specifier = ">=3.1.0" },
     { name = "import-linter", marker = "extra == 'dev'" },
     { name = "langfuse", specifier = ">=3.10.0" },
@@ -2473,7 +2451,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "slowapi", specifier = ">=0.1.9" },
-    { name = "sqlmodel", specifier = ">=0.0.24" },
+    { name = "sqlmodel", specifier = ">=0.0.53" },
     { name = "structlog", specifier = ">=25.2.0" },
     { name = "ty", marker = "extra == 'dev'" },
     { name = "uvicorn", specifier = ">=0.34.0" },
@@ -2481,10 +2459,6 @@ requires-dist = [
 provides-extras = ["dev"]
 
 [package.metadata.requires-dev]
-eval = [
-    { name = "colorama", specifier = ">=0.4.6" },
-    { name = "tqdm", specifier = ">=4.67.1" },
-]
 test = [
     { name = "aiosqlite", specifier = ">=0.20.0" },
     { name = "httpx", specifier = ">=0.28.1" },
@@ -2957,18 +2931,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/19/75/241269d1da26b624c0d5e110e8149093c759b7a286138f4efd61a60e75fe/tomli_w-1.2.0.tar.gz", hash = "sha256:2dd14fac5a47c27be9cd4c976af5a12d87fb1f0b4512f81d69cce3b35ae25021", size = 7184 }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c7/18/c86eb8e0202e32dd3df50d43d7ff9854f8e0603945ff398974c1d91ac1ef/tomli_w-1.2.0-py3-none-any.whl", hash = "sha256:188306098d013b691fcadc011abd66727d3c414c571bb01b1a174ba8c983cf90", size = 6675 },
-]
-
-[[package]]
-name = "tqdm"
-version = "4.70.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/68/5d/76f17d96e65e5f163a14e16be5e52e6b86aab549c9fd36a016e731256081/tqdm-4.70.2.tar.gz", hash = "sha256:ade66c02b42aad5b97ae4ac56d6a3811e1bba404be081ae325e95d510f39079c", size = 167685 }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/62/3b/1be88874b4a3ba59026e1eb28bf3a1e9b56641162e86cbfd38baeb3282d9/tqdm-4.70.2-py3-none-any.whl", hash = "sha256:5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e", size = 80326 },
 ]
 
 [[package]]

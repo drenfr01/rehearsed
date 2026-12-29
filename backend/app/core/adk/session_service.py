@@ -32,8 +32,8 @@ def create_adk_session_service(
         pool_pre_ping=True,
         pool_size=settings.ADK_POSTGRES_POOL_SIZE,
         max_overflow=settings.ADK_POSTGRES_MAX_OVERFLOW,
-        pool_timeout=30,
-        pool_recycle=1800,
+        pool_timeout=settings.POSTGRES_POOL_TIMEOUT,
+        pool_recycle=settings.POSTGRES_POOL_RECYCLE,
         connect_args={"server_settings": {"search_path": "adk"}},
     )
     logger.info(

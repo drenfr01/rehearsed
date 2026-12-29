@@ -14,12 +14,13 @@ from fastapi import (
     HTTPException,
     Request,
 )
-from fastapi.security import (
-    HTTPAuthorizationCredentials,
-    HTTPBearer,
-)
 
-from app.api.v1.deps import get_uow, unauthorized_exception
+from app.api.v1.deps import (
+    get_current_session,
+    get_current_user,
+    get_current_user_from_any_token,
+    get_uow,
+)
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
@@ -32,13 +33,9 @@ from app.schemas.auth import (
     TokenResponse,
     UserCreate,
 )
+from app.services.database.exceptions import EntityNotFoundError
 from app.services.database.uow import UnitOfWork
-from app.utils.auth import (
-    TokenType,
-    create_access_token,
-    verify_token,
-    verify_token_any_type,
-)
+from app.utils.auth import TokenType, create_access_token
 from app.utils.sanitization import (
     sanitize_email,
     sanitize_string,
@@ -46,119 +43,13 @@ from app.utils.sanitization import (
 )
 
 router = APIRouter()
-security = HTTPBearer()
 
-
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    uow: UnitOfWork = Depends(get_uow),
-) -> User:
-    """Get the current user ID from the token.
-
-    Args:
-        credentials: The HTTP authorization credentials containing the JWT token.
-        uow: The request-scoped Unit of Work.
-
-    Returns:
-        User: The user extracted from the token.
-
-    Raises:
-        HTTPException: If the token is invalid or missing.
-    """
-    try:
-        token = sanitize_string(credentials.credentials)
-        user_id = verify_token(token, expected_type="user")
-        if user_id is None:
-            logger.error("invalid_token", token_part=token[:10] + "...")
-            raise unauthorized_exception()
-
-        user_id_int = int(user_id)
-    except ValueError as ve:
-        logger.error("token_validation_failed", error=str(ve), exc_info=True)
-        raise unauthorized_exception()
-
-    user = await uow.users.get_user(user_id_int)
-    if user is None:
-        logger.error("user_not_found", user_id=user_id_int)
-        raise unauthorized_exception()
-
-    return user
-
-
-async def get_current_session(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    uow: UnitOfWork = Depends(get_uow),
-) -> Session:
-    """Get the current session ID from the token.
-
-    Args:
-        credentials: The HTTP authorization credentials containing the JWT token.
-        uow: The request-scoped Unit of Work.
-
-    Returns:
-        Session: The session extracted from the token.
-
-    Raises:
-        HTTPException: If the token is invalid or missing.
-    """
-    try:
-        token = sanitize_string(credentials.credentials)
-        session_id = verify_token(token, expected_type="session")
-        if session_id is None:
-            logger.error("session_id_not_found", token_part=token[:10] + "...")
-            raise unauthorized_exception()
-        session_id = sanitize_string(session_id)
-    except ValueError as ve:
-        logger.error("token_validation_failed", error=str(ve), exc_info=True)
-        raise unauthorized_exception()
-
-    session = await uow.sessions.get_session(session_id)
-    if session is None:
-        logger.error("session_not_found", session_id=session_id)
-        raise unauthorized_exception()
-
-    return session
-
-
-async def get_current_user_from_any_token(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    uow: UnitOfWork = Depends(get_uow),
-) -> User:
-    """Resolve a User from either a user token or a session token.
-
-    Used by endpoints that may be called both right after login (user token)
-    and from within an active session (session token), e.g. POST /auth/session
-    and GET /auth/sessions.
-    """
-    try:
-        token = sanitize_string(credentials.credentials)
-        result = verify_token_any_type(token)
-    except ValueError as ve:
-        logger.error("token_validation_failed", error=str(ve), exc_info=True)
-        raise unauthorized_exception()
-
-    if result is None:
-        raise unauthorized_exception()
-
-    subject, token_type = result
-
-    if token_type == TokenType.USER:
-        try:
-            user_id = int(subject)
-        except (ValueError, TypeError):
-            raise unauthorized_exception()
-        user = await uow.users.get_user(user_id)
-    elif token_type == TokenType.SESSION:
-        session = await uow.sessions.get_session(subject)
-        if session is None:
-            raise unauthorized_exception()
-        user = await uow.users.get_user(session.user_id)
-    else:
-        raise unauthorized_exception()
-
-    if user is None:
-        raise unauthorized_exception()
-    return user
+__all__ = [
+    "get_current_session",
+    "get_current_user",
+    "get_current_user_from_any_token",
+    "router",
+]
 
 
 @router.post("/register", response_model=RegistrationResponse, status_code=201)
@@ -301,6 +192,8 @@ async def create_session(
     try:
         # Generate a unique session ID
         session_id = str(uuid.uuid4())
+        if user.id is None:
+            raise RuntimeError("User is missing primary key")
 
         # Create session in database
         session = await uow.sessions.create_session(session_id, user.id)
@@ -355,7 +248,10 @@ async def update_session_name(
             raise HTTPException(status_code=403, detail="Cannot modify other sessions")
 
         # Update the session name
-        session = await uow.sessions.update_session_name(sanitized_session_id, sanitized_name)
+        try:
+            session = await uow.sessions.update_session_name(sanitized_session_id, sanitized_name)
+        except EntityNotFoundError as err:
+            raise HTTPException(status_code=404, detail=str(err)) from err
 
         # Re-mint session token with is_admin claim
         user = await uow.users.get_user(current_session.user_id)
@@ -420,6 +316,8 @@ async def get_user_sessions(
         List[SessionListItem]: List of sessions (without tokens)
     """
     try:
+        if user.id is None:
+            raise RuntimeError("User is missing primary key")
         sessions = await uow.sessions.get_user_sessions(user.id)
         return [
             SessionListItem(

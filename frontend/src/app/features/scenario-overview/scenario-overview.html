@@ -59,8 +59,8 @@
           <div class="student-profiles-list">
             @for (agent of agents(); track agent.id) {
               <div class="student-profile">
-                @if (getAvatarUrl(agent)) {
-                  <img [src]="getAvatarUrl(agent)" [alt]="agent.name" class="student-avatar" />
+                @if (agent.avatar_gcs_uri | avatarUrl; as avatarUrl) {
+                  <img [src]="avatarUrl" [alt]="agent.name" class="student-avatar" />
                 } @else {
                   <div class="student-avatar-placeholder">
                     <mat-icon>person</mat-icon>

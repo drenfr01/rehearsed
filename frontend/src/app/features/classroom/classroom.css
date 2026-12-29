@@ -226,6 +226,30 @@ mat-card-content {
   height: 32px;
 }
 
+.user-inline-audio-button {
+  color: rgba(255, 255, 255, 0.9) !important;
+}
+
+.user-inline-audio-button:hover,
+.user-inline-audio-button.playing {
+  color: #ffffff !important;
+}
+
+.transcribing-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-style: italic;
+  opacity: 0.9;
+}
+
+.transcribing-icon {
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+  animation: pulseIcon 1.5s ease-in-out infinite;
+}
+
 .message-icon {
   flex-shrink: 0;
   width: 40px;
@@ -419,124 +443,14 @@ mat-card-content {
   }
 }
 
-/* Recorded Audio Display Styles */
-.recorded-audio-container {
-  background: linear-gradient(
-    135deg,
-    var(--mat-sys-tertiary-container) 0%,
-    var(--mat-sys-secondary-container) 100%
-  );
-  border-radius: 12px;
-  padding: 1rem;
-  margin-top: 0.5rem;
-  border-left: 4px solid var(--mat-sys-tertiary);
-  animation: slideInFromBottom 0.3s ease-out;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-}
-
-@keyframes slideInFromBottom {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.recorded-audio-header {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.75rem;
-}
-
-.recorded-icon {
-  color: var(--mat-sys-tertiary);
-  font-size: 20px;
-  width: 20px;
-  height: 20px;
-  animation: pulseIcon 1.5s ease-in-out infinite;
-}
-
 @keyframes pulseIcon {
   0%,
   100% {
     opacity: 1;
   }
   50% {
-    opacity: 0.6;
+    opacity: 0.5;
   }
-}
-
-.recorded-label {
-  font-weight: 600;
-  color: var(--mat-sys-on-tertiary-container);
-  font-size: 0.875rem;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  flex: 1;
-}
-
-.clear-audio-button {
-  width: 28px !important;
-  height: 28px !important;
-  min-width: 28px !important;
-  line-height: 28px !important;
-  padding: 0 !important;
-  color: var(--mat-sys-on-tertiary-container);
-  opacity: 0.7;
-  transition:
-    opacity 0.2s ease,
-    transform 0.2s ease;
-}
-
-.clear-audio-button:hover {
-  opacity: 1;
-  transform: scale(1.1);
-}
-
-.clear-audio-button mat-icon {
-  font-size: 18px;
-  width: 18px;
-  height: 18px;
-}
-
-.recorded-audio-content {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-.transcribed-text {
-  flex: 1;
-  margin: 0;
-  padding: 0.75rem 1rem;
-  background: var(--mat-sys-surface);
-  border-radius: 8px;
-  color: var(--mat-sys-on-surface);
-  font-size: 0.95rem;
-  line-height: 1.5;
-  font-style: italic;
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.08);
-}
-
-.play-recorded-button {
-  flex-shrink: 0;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-  transition:
-    transform 0.2s ease,
-    box-shadow 0.2s ease;
-}
-
-.play-recorded-button:hover {
-  transform: scale(1.1);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
-}
-
-.play-recorded-button:active {
-  transform: scale(0.95);
 }
 
 .submit-button {
@@ -699,6 +613,23 @@ mat-card-content {
   font-size: 0.875rem;
   line-height: 1.5;
   color: #1f2937;
+}
+
+.feedback-pending-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: #f3f4f6;
+  border-color: #e5e7eb;
+  color: #6b7280;
+}
+
+.feedback-pending-icon {
+  font-size: 18px;
+  width: 18px;
+  height: 18px;
+  color: var(--mat-sys-primary);
+  animation: pulse 1.5s ease-in-out infinite;
 }
 
 .no-feedback {

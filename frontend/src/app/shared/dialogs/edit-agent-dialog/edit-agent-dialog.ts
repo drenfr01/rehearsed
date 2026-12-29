@@ -7,23 +7,27 @@ import { MatInputModule } from '@angular/material/input';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSelectModule } from '@angular/material/select';
 import {
-  AGENT_DISPLAY_COLORS,
-  Agent,
-  AgentPersonality,
-  AgentVoice,
-  Avatar,
-} from '../../../core/models/agent.model';
-import { Scenario } from '../../../core/models/scenario.model';
+  AgentPersonalityResponse,
+  AgentResponse,
+  AgentUpdate,
+  AgentVoiceResponse,
+  AvatarResponse,
+  ScenarioAdminResponse,
+  ScenarioWithOwnerResponse,
+} from '@core/api';
+import { AGENT_DISPLAY_COLORS } from '@core/utils/agent-display-colors.util';
 
 export interface EditAgentDialogData {
-  agent: Agent;
-  scenarios: Scenario[];
-  personalities: AgentPersonality[];
-  voices: AgentVoice[];
-  avatars?: Avatar[];
+  agent: AgentResponse;
+  scenarios: readonly (ScenarioAdminResponse | ScenarioWithOwnerResponse)[];
+  personalities: readonly AgentPersonalityResponse[];
+  voices: readonly AgentVoiceResponse[];
+  avatars?: readonly AvatarResponse[];
 }
 
-export interface EditAgentDialogResult {
+export type EditAgentDialogResult = AgentUpdate;
+
+interface EditAgentFormModel {
   name: string;
   scenario_id: number;
   agent_personality_id: number;
@@ -51,11 +55,11 @@ export interface EditAgentDialogResult {
 })
 export class EditAgentDialog {
   private readonly dialogRef = inject(MatDialogRef<EditAgentDialog, EditAgentDialogResult>);
-  public readonly data: EditAgentDialogData = inject(MAT_DIALOG_DATA);
+  protected readonly data: EditAgentDialogData = inject(MAT_DIALOG_DATA);
 
   protected readonly displayColors = AGENT_DISPLAY_COLORS;
 
-  readonly model = signal<EditAgentDialogResult>({
+  private readonly model = signal<EditAgentFormModel>({
     name: this.data.agent.name,
     scenario_id: this.data.agent.scenario_id,
     agent_personality_id: this.data.agent.agent_personality_id,
@@ -68,18 +72,18 @@ export class EditAgentDialog {
     context: this.data.agent.context || '',
   });
 
-  readonly editForm = form(this.model, (s) => {
+  protected readonly editForm = form(this.model, (s) => {
     required(s.name, { message: 'Name is required' });
     minLength(s.name, 2, { message: 'Name must be at least 2 characters' });
     required(s.scenario_id, { message: 'Scenario is required' });
     required(s.agent_personality_id, { message: 'Personality is required' });
   });
 
-  onCancel(): void {
+  protected onCancel(): void {
     this.dialogRef.close();
   }
 
-  onSave(): void {
+  protected onSave(): void {
     if (this.editForm().valid()) {
       this.dialogRef.close(this.model());
     }

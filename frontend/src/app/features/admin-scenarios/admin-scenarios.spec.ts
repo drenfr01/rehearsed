@@ -1,10 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient, withXhr } from '@angular/common/http';
-import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { AdminScenarios } from './admin-scenarios';
 import { environment } from '../../../environments/environment';
+import { AdminScenarios } from './admin-scenarios';
 
 describe('AdminScenarios', () => {
   let component: AdminScenarios;
@@ -14,12 +13,7 @@ describe('AdminScenarios', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [AdminScenarios],
-      providers: [
-        provideHttpClient(withXhr()),
-        provideHttpClientTesting(),
-        provideAnimations(),
-        provideRouter([]),
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
 
     httpTesting = TestBed.inject(HttpTestingController);
@@ -31,17 +25,19 @@ describe('AdminScenarios', () => {
     httpTesting.verify();
   });
 
-  function flushInit() {
+  async function flushInit(mockScenarios: unknown[] = []) {
     fixture.detectChanges();
-    httpTesting.expectOne(`${environment.baseUrl}/api/v1/admin/scenarios`).flush([]);
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/admin/scenarios`).flush(mockScenarios);
+    await fixture.whenStable();
+    fixture.detectChanges();
   }
 
-  it('should create', () => {
-    flushInit();
+  it('should create', async () => {
+    await flushInit();
     expect(component).toBeTruthy();
   });
 
-  it('should load scenarios on init', () => {
+  it('should load scenarios on init', async () => {
     const mockScenarios = [
       {
         id: 1,
@@ -51,24 +47,24 @@ describe('AdminScenarios', () => {
         system_instructions: 'si',
         initial_prompt: 'ip',
         teaching_objectives: 'to',
+        created_at: '2026-01-01T00:00:00Z',
       },
     ];
-    fixture.detectChanges();
-    httpTesting.expectOne(`${environment.baseUrl}/api/v1/admin/scenarios`).flush(mockScenarios);
+    await flushInit(mockScenarios);
     expect(component.scenarios().length).toBe(1);
     expect(component.isLoading()).toBeFalse();
   });
 
-  it('should toggle create form', () => {
-    flushInit();
+  it('should toggle create form', async () => {
+    await flushInit();
     component.toggleCreateForm();
     expect(component.showCreateForm()).toBeTrue();
     component.toggleCreateForm();
     expect(component.showCreateForm()).toBeFalse();
   });
 
-  it('should have create form with required fields', () => {
-    flushInit();
+  it('should have create form with required fields', async () => {
+    await flushInit();
     const form = component.createScenarioForm;
     expect(form.controls['name']).toBeTruthy();
     expect(form.controls['description']).toBeTruthy();
@@ -76,18 +72,5 @@ describe('AdminScenarios', () => {
     expect(form.controls['system_instructions']).toBeTruthy();
     expect(form.controls['initial_prompt']).toBeTruthy();
     expect(form.controls['teaching_objectives']).toBeTruthy();
-  });
-
-  describe('formatDate', () => {
-    it('should return N/A for null/undefined', () => {
-      flushInit();
-      expect(component.formatDate(null)).toBe('N/A');
-      expect(component.formatDate(undefined)).toBe('N/A');
-    });
-
-    it('should format valid date', () => {
-      flushInit();
-      expect(component.formatDate('2025-06-01T00:00:00Z')).not.toBe('N/A');
-    });
   });
 });

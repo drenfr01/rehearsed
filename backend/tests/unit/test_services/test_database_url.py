@@ -75,11 +75,28 @@ class TestBuildDatabaseUrl:
             assert url.port == 5433
             assert url.database == "rehearsed_dev"
 
+    def test_sync_url_converts_asyncpg_and_aiosqlite_and_postgres_scheme(self):
+        with patch.dict(os.environ, {"TEST_DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5432/db"}):
+            assert build_database_url(async_driver=False) == "postgresql+psycopg2://u:p@localhost:5432/db"
+            assert build_database_url(async_driver=True) == "postgresql+asyncpg://u:p@localhost:5432/db"
+
+        with patch.dict(os.environ, {"TEST_DATABASE_URL": "sqlite+aiosqlite:///tmp/sample.db"}):
+            assert build_database_url(async_driver=False) == "sqlite:///tmp/sample.db"
+            assert build_database_url(async_driver=True) == "sqlite+aiosqlite:///tmp/sample.db"
+
+        with patch.dict(os.environ, {"TEST_DATABASE_URL": "postgres://u:p@localhost:5432/db"}):
+            assert build_database_url(async_driver=True) == "postgresql+asyncpg://u:p@localhost:5432/db"
+            assert build_database_url(async_driver=False) == "postgresql+psycopg2://u:p@localhost:5432/db"
+
     def test_default_pool_budget_is_sized_for_multi_engine_cloud_run(self):
         with patch.dict(os.environ, {"APP_ENV": "test"}, clear=False):
             os.environ.pop("POSTGRES_POOL_SIZE", None)
             os.environ.pop("POSTGRES_MAX_OVERFLOW", None)
+            os.environ.pop("POSTGRES_POOL_TIMEOUT", None)
+            os.environ.pop("POSTGRES_POOL_RECYCLE", None)
             s = Settings()
             assert s.POSTGRES_POOL_SIZE == 5
             assert s.POSTGRES_MAX_OVERFLOW == 5
+            assert s.POSTGRES_POOL_TIMEOUT == 30
+            assert s.POSTGRES_POOL_RECYCLE == 1800
             assert isinstance(DatabaseService(), DatabaseService)

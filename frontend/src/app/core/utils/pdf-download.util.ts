@@ -1,4 +1,4 @@
-import { SummaryFeedbackResponse } from '../models/chat-graph.model';
+import { SummaryFeedbackResponse } from '@core/api';
 
 const PAGE_MARGIN = 15;
 const TITLE_FONT_SIZE = 20;

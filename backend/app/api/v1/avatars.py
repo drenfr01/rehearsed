@@ -8,10 +8,6 @@ from fastapi import (
     Depends,
     Request,
 )
-from fastapi.security import (
-    HTTPAuthorizationCredentials,
-    HTTPBearer,
-)
 from pydantic import BaseModel
 
 from app.api.v1.deps import get_uow
@@ -19,7 +15,6 @@ from app.core.limiter import limiter
 from app.services.database.uow import UnitOfWork
 
 router = APIRouter()
-security = HTTPBearer()
 
 
 class AvatarResponse(BaseModel):

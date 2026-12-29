@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { Router } from '@angular/router';
@@ -21,7 +21,7 @@ describe('AuthService', () => {
   beforeEach(() => {
     localStorage.clear();
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     service = TestBed.inject(AuthService);
     httpTesting = TestBed.inject(HttpTestingController);
@@ -67,6 +67,8 @@ describe('AuthService', () => {
       });
 
       expect(service.isLoggedIn()).toBeTrue();
+      expect(localStorage.getItem('token')).toBe(sessionToken);
+      expect(localStorage.getItem('userToken')).toBeNull();
     });
 
     it('should derive admin status from session token JWT, not localStorage flag', () => {
@@ -137,7 +139,7 @@ describe('AuthService', () => {
       expect(service.token()).toBe(sessionToken);
     });
 
-    it('should propagate createSession errors to login subscribers', () => {
+    it('should propagate createSession errors and clear stored tokens', () => {
       let receivedError: unknown = null;
       service.login('user@test.com', 'pass').subscribe({
         error: (err) => {
@@ -157,6 +159,11 @@ describe('AuthService', () => {
         .flush({ detail: 'boom' }, { status: 500, statusText: 'Server Error' });
 
       expect(receivedError).toBeTruthy();
+      expect(service.isLoggedIn()).toBeFalse();
+      expect(service.token()).toBeNull();
+      expect(service.isAdmin()).toBeFalse();
+      expect(localStorage.getItem('token')).toBeNull();
+      expect(localStorage.getItem('userToken')).toBeNull();
     });
   });
 
@@ -205,6 +212,21 @@ describe('AuthService', () => {
 
       expect(service.isAdmin()).toBeTrue();
     });
+
+    it('should remove any legacy userToken when storing a new session token', () => {
+      localStorage.setItem('userToken', 'stale-user-token');
+      const sessionToken = fakeJwt({ sub: 'sess-3', type: 'session', is_admin: false });
+      service.createSession().subscribe();
+
+      httpTesting.expectOne(`${environment.baseUrl}/api/v1/auth/session`).flush({
+        session_id: 's3',
+        name: 'fresh-session',
+        token: { access_token: sessionToken, token_type: 'bearer', expires_at: '2026-12-31' },
+      });
+
+      expect(localStorage.getItem('token')).toBe(sessionToken);
+      expect(localStorage.getItem('userToken')).toBeNull();
+    });
   });
 
   describe('register', () => {
@@ -227,7 +249,7 @@ describe('AuthService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])],
+        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
       });
       const freshService = TestBed.inject(AuthService);
 
@@ -242,7 +264,7 @@ describe('AuthService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])],
+        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
       });
       const freshService = TestBed.inject(AuthService);
 
@@ -257,7 +279,7 @@ describe('AuthService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([])],
+        providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
       });
       const freshService = TestBed.inject(AuthService);
 

@@ -64,9 +64,17 @@ class MockAudioContext {
   static instances: MockAudioContext[] = [];
   state: AudioContextState = 'running';
   currentTime = 0;
+  sampleRate = 48000;
   destination = {};
   createdSources: MockAudioBufferSourceNode[] = [];
   resume = jasmine.createSpy('resume').and.resolveTo();
+  mediaStreamSource = {
+    connect: jasmine.createSpy('connect'),
+    disconnect: jasmine.createSpy('disconnect'),
+  };
+  audioWorklet = {
+    addModule: jasmine.createSpy('addModule').and.resolveTo(),
+  };
   close = jasmine.createSpy('close').and.callFake(() => {
     this.state = 'closed';
     return Promise.resolve();
@@ -89,6 +97,47 @@ class MockAudioContext {
     this.createdSources.push(src);
     return src as unknown as AudioBufferSourceNode;
   }
+
+  createMediaStreamSource(): MediaStreamAudioSourceNode {
+    return this.mediaStreamSource as unknown as MediaStreamAudioSourceNode;
+  }
+}
+
+function stubMediaDevices(getUserMedia: jasmine.Spy): () => void {
+  const original = navigator.mediaDevices;
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: { getUserMedia },
+  });
+  return () => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: original,
+    });
+  };
+}
+
+function stubAudioWorkletNode(
+  node: {
+    connect: jasmine.Spy;
+    disconnect: jasmine.Spy;
+    port: { onmessage: ((ev: MessageEvent) => void) | null };
+  },
+  onConstruct?: (name: string, options?: AudioWorkletNodeOptions) => void,
+): () => void {
+  const win = window as unknown as { AudioWorkletNode?: unknown };
+  const original = win.AudioWorkletNode;
+  win.AudioWorkletNode = function (
+    _ctx: AudioContext,
+    name: string,
+    options?: AudioWorkletNodeOptions,
+  ) {
+    onConstruct?.(name, options);
+    return node;
+  };
+  return () => {
+    win.AudioWorkletNode = original;
+  };
 }
 
 describe('GeminiLiveService', () => {
@@ -96,9 +145,11 @@ describe('GeminiLiveService', () => {
   let httpMock: HttpTestingController;
   let originalWebSocket: typeof WebSocket;
   let originalAudioContext: typeof AudioContext;
+  let cleanups: Array<() => void>;
 
   beforeEach(() => {
     localStorage.clear();
+    cleanups = [];
     MockWebSocket.instances = [];
     MockAudioContext.instances = [];
     originalWebSocket = window.WebSocket;
@@ -116,6 +167,7 @@ describe('GeminiLiveService', () => {
   afterEach(() => {
     httpMock.verify();
     service.disconnect();
+    cleanups.forEach((fn) => fn());
     (window as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
     (window as unknown as { AudioContext: unknown }).AudioContext = originalAudioContext;
     localStorage.clear();
@@ -211,6 +263,18 @@ describe('GeminiLiveService', () => {
       await expectAsync(p).toBeRejectedWithError('WebSocket connection failed');
       expect(service.connectionState()).toBe('error');
     });
+
+    it('rejects connect promise if socket closes before setup completes', async () => {
+      localStorage.setItem('token', 'tok');
+      const p = service.connect(1, 'agent-1');
+      const ws = MockWebSocket.instances[0];
+      ws.emitOpen();
+      ws.emitMessage({ type: 'error', message: 'Maximum concurrent live sessions reached' });
+      ws.close();
+
+      await expectAsync(p).toBeRejectedWithError('Maximum concurrent live sessions reached');
+      expect(service.connectionState()).toBe('error');
+    });
   });
 
   describe('generateSummaryFeedback', () => {
@@ -249,75 +313,85 @@ describe('GeminiLiveService', () => {
       ws.emitMessage({ type: 'setup_complete', run_id: 'r1' });
       await p;
 
-      let workletOnMessage: ((ev: MessageEvent<Float32Array>) => void) | null = null;
+      const mockTrack = { stop: jasmine.createSpy('stop') };
       const mockWorkletNode = {
         connect: jasmine.createSpy('connect'),
         disconnect: jasmine.createSpy('disconnect'),
-        port: {
-          set onmessage(fn: (ev: MessageEvent<Float32Array>) => void) {
-            workletOnMessage = fn;
-          },
-        },
+        port: { onmessage: null as ((ev: MessageEvent) => void) | null },
       };
-      const mockSource = {
-        connect: jasmine.createSpy('connect'),
-        disconnect: jasmine.createSpy('disconnect'),
-      };
+
+      let capturedProcessorName = '';
+      let capturedOptions: AudioWorkletNodeOptions | undefined;
+      cleanups.push(
+        stubMediaDevices(
+          jasmine.createSpy('getUserMedia').and.resolveTo({ getTracks: () => [mockTrack] }),
+        ),
+        stubAudioWorkletNode(mockWorkletNode, (name, options) => {
+          capturedProcessorName = name;
+          capturedOptions = options;
+        }),
+      );
+
+      await service.startRecording();
+      expect(service.isRecording()).toBeTrue();
+      const recordingCtx = MockAudioContext.instances[MockAudioContext.instances.length - 1];
+      expect(recordingCtx.audioWorklet.addModule).toHaveBeenCalledOnceWith(
+        new URL('worklets/pcm-processor.js', document.baseURI).href,
+      );
+      expect(capturedProcessorName).toBe('pcm-processor');
+      expect((capturedOptions?.processorOptions as { chunkMs?: number } | undefined)?.chunkMs).toBe(
+        30,
+      );
+
+      mockWorkletNode.port.onmessage!({
+        data: new Float32Array([0, 0.5, -0.5, 1, -1]),
+      } as MessageEvent);
+      const lastFrame = ws.sent[ws.sent.length - 1];
+      expect(lastFrame instanceof ArrayBuffer).toBeTrue();
+      expect((lastFrame as ArrayBuffer).byteLength).toBe(10);
+
+      service.stopRecording();
+      expect(mockTrack.stop).toHaveBeenCalled();
+      expect(service.isRecording()).toBeFalse();
+    });
+
+    it('sets error when microphone access is denied', async () => {
+      cleanups.push(
+        stubMediaDevices(jasmine.createSpy('getUserMedia').and.rejectWith(new Error('denied'))),
+      );
+
+      await expectAsync(service.startRecording()).toBeRejectedWithError('denied');
+      expect(service.error()).toBe('Microphone access denied');
+    });
+
+    it('stops media tracks and closes AudioContext when AudioWorklet loading fails', async () => {
       const mockTrack = { stop: jasmine.createSpy('stop') };
-      const origMediaDevices = navigator.mediaDevices;
-      const origAudioWorkletNode = (window as unknown as { AudioWorkletNode?: unknown })
-        .AudioWorkletNode;
+      cleanups.push(
+        stubMediaDevices(
+          jasmine.createSpy('getUserMedia').and.resolveTo({ getTracks: () => [mockTrack] }),
+        ),
+      );
 
-      Object.defineProperty(navigator, 'mediaDevices', {
-        configurable: true,
-        value: {
-          getUserMedia: jasmine.createSpy('getUserMedia').and.resolveTo({
-            getTracks: () => [mockTrack],
-          }),
-        },
-      });
-      const addModuleSpy = jasmine.createSpy('addModule').and.resolveTo();
-      let capturedOptions: { processorOptions?: { chunkMs?: number } } | undefined;
-      (MockAudioContext.prototype as unknown as Record<string, unknown>)['sampleRate'] = 48000;
-      (MockAudioContext.prototype as unknown as Record<string, unknown>)[
-        'createMediaStreamSource'
-      ] = () => mockSource;
-      (MockAudioContext.prototype as unknown as Record<string, unknown>)['audioWorklet'] = {
-        addModule: addModuleSpy,
-      };
-      (window as unknown as { AudioWorkletNode: unknown }).AudioWorkletNode = function (
-        _ctx: AudioContext,
-        _name: string,
-        opts: { processorOptions?: { chunkMs?: number } },
-      ) {
-        capturedOptions = opts;
-        return mockWorkletNode;
-      };
-
-      try {
-        await service.startRecording();
-        expect(service.isRecording()).toBeTrue();
-        expect(addModuleSpy).toHaveBeenCalledOnceWith('/worklets/pcm-processor.js');
-        expect(capturedOptions?.processorOptions?.chunkMs).toBe(30);
-
-        workletOnMessage!({
-          data: new Float32Array([0, 0.5, -0.5, 1, -1]),
-        } as MessageEvent<Float32Array>);
-        const lastFrame = ws.sent[ws.sent.length - 1];
-        expect(lastFrame instanceof ArrayBuffer).toBeTrue();
-        expect((lastFrame as ArrayBuffer).byteLength).toBe(10);
-
-        service.stopRecording();
-        expect(mockTrack.stop).toHaveBeenCalled();
-        expect(service.isRecording()).toBeFalse();
-      } finally {
-        Object.defineProperty(navigator, 'mediaDevices', {
-          configurable: true,
-          value: origMediaDevices,
-        });
-        (window as unknown as { AudioWorkletNode?: unknown }).AudioWorkletNode =
-          origAudioWorkletNode;
+      const originalAddModule = MockAudioContext.prototype;
+      void originalAddModule;
+      const OrigCtx = window.AudioContext;
+      class FailingWorkletAudioContext extends MockAudioContext {
+        override audioWorklet = {
+          addModule: jasmine.createSpy('addModule').and.rejectWith(new Error('worklet failed')),
+        };
       }
+      (window as unknown as { AudioContext: unknown }).AudioContext = FailingWorkletAudioContext;
+      try {
+        await expectAsync(service.startRecording()).toBeRejectedWithError('worklet failed');
+      } finally {
+        (window as unknown as { AudioContext: unknown }).AudioContext = OrigCtx;
+      }
+
+      expect(mockTrack.stop).toHaveBeenCalled();
+      expect(service.isRecording()).toBeFalse();
+      expect(
+        MockAudioContext.instances[MockAudioContext.instances.length - 1].close,
+      ).toHaveBeenCalled();
     });
   });
 });

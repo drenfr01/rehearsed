@@ -1,103 +1,82 @@
-import { Component, DestroyRef, inject, signal, OnInit } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  inject,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Router, RouterModule } from '@angular/router';
-import { finalize } from 'rxjs';
-import { ChatGraphService } from '../../core/services/chat-graph.service';
-import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatIconModule } from '@angular/material/icon';
-
-import { ScenarioService } from '../../core/services/scenario.service';
-import { Scenario } from '../../core/models/scenario.model';
-import { Agent } from '../../core/models/agent.model';
-import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
+import { Router, RouterModule } from '@angular/router';
+import { ChatGraphService } from '@core/services/chat-graph.service';
+import { ClassroomAudioService } from '@core/services/classroom-audio.service';
+import { ScenarioService } from '@core/services/scenario.service';
+import { extractHttpErrorMessage } from '@core/utils/http-error.util';
+import { safeResourceValue } from '@core/utils/resource.util';
+import { AvatarUrlPipe } from '@shared/pipes/avatar-url.pipe';
+import { finalize } from 'rxjs';
 
 @Component({
   selector: 'app-scenario-overview',
-  imports: [MatCardModule, MatButtonModule, MatChipsModule, MatIconModule, RouterModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [
+    MatCardModule,
+    MatButtonModule,
+    MatChipsModule,
+    MatIconModule,
+    RouterModule,
+    AvatarUrlPipe,
+  ],
   templateUrl: './scenario-overview.html',
   styleUrl: './scenario-overview.css',
 })
-export class ScenarioOverview implements OnInit {
-  private router = inject(Router);
-  private destroyRef = inject(DestroyRef);
-  private chatGraphService = inject(ChatGraphService);
-  protected isLoading = signal(false);
-  protected error = signal<string>('');
-  private scenarioService = inject(ScenarioService);
+export class ScenarioOverview {
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly chatGraphService = inject(ChatGraphService);
+  private readonly classroomAudio = inject(ClassroomAudioService);
+  private readonly scenarioService = inject(ScenarioService);
 
-  protected scenario = signal<Scenario | null>(null);
-  protected agents = signal<Agent[]>([]);
+  private readonly submitError = signal('');
+  protected readonly isLoading = signal(false);
+  protected readonly scenario = this.scenarioService.loadedCurrentScenario;
+  private readonly agentsResource = this.scenarioService.createAgentsByScenarioResource(
+    () => this.scenario()?.id ?? null,
+  );
+  protected readonly agents = computed(() => safeResourceValue(this.agentsResource, []));
+  protected readonly error = computed(() => {
+    const submitErr = this.submitError();
+    if (submitErr) return submitErr;
+    const loadErr = this.agentsResource.error();
+    return loadErr
+      ? `Failed to load students: ${extractHttpErrorMessage(loadErr, 'Unknown error')}`
+      : '';
+  });
 
-  ngOnInit() {
-    const currentScenario = this.scenarioService.loadedCurrentScenario();
-    if (currentScenario) {
-      this.scenario.set(currentScenario);
-      this.loadAgents(currentScenario.id);
-    }
-    console.log(this.scenario());
-  }
+  onBeginSimulation(): void {
+    const currentScenario = this.scenario();
+    if (!currentScenario) return;
 
-  private loadAgents(scenarioId: number) {
-    const subscription = this.scenarioService.getAgentsByScenario(scenarioId).subscribe({
-      next: (agents: Agent[]) => {
-        this.agents.set(agents);
-      },
-      error: (error: Error) => {
-        this.error.set(`Failed to load students: ${error.message}`);
-        this.agents.set([]);
-      },
-    });
-    this.destroyRef.onDestroy(() => {
-      subscription.unsubscribe();
-    });
-  }
-
-  getAvatarUrl(agent: Agent): string {
-    if (agent.avatar_gcs_uri) {
-      // If it's a GCS URI (starts with gs://), convert it to HTTP URL
-      if (agent.avatar_gcs_uri.startsWith('gs://')) {
-        return gcsUriToHttpUrl(agent.avatar_gcs_uri);
-      }
-      // Otherwise, treat it as a public filename and prepend /
-      return `/${agent.avatar_gcs_uri}`;
-    }
-    return '';
-  }
-
-  getDifficultyColor(difficulty: string): string {
-    switch (difficulty) {
-      case 'Beginner':
-        return 'difficulty-beginner';
-      case 'Intermediate':
-        return 'difficulty-intermediate';
-      case 'Advanced':
-        return 'difficulty-advanced';
-      default:
-        return 'difficulty-default';
-    }
-  }
-
-  onBeginSimulation() {
-    const activeScenario = this.scenario();
-    if (!activeScenario) return;
-
+    this.classroomAudio.unlockPlayback();
     this.isLoading.set(true);
-    this.error.set('');
+    this.submitError.set('');
 
     this.chatGraphService
-      .startClassroomRun(activeScenario.id, activeScenario.initial_prompt)
+      .startClassroomRun(currentScenario.id, currentScenario.initial_prompt)
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.isLoading.set(false)),
       )
       .subscribe({
-        error: (error: Error) => {
-          this.error.set(error.message);
-        },
-        complete: () => {
+        next: () => {
           void this.router.navigate(['/app/classroom']);
+        },
+        error: (error: unknown) => {
+          this.submitError.set(extractHttpErrorMessage(error, 'Failed to start simulation'));
         },
       });
   }

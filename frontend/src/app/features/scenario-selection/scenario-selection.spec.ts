@@ -113,4 +113,26 @@ describe('ScenarioSelection', () => {
     expect(userContentSpy.copyGlobalScenario).toHaveBeenCalledWith(1);
     expect(scenarioSpy.getScenarios).toHaveBeenCalledTimes(2);
   });
+
+  it('renders Copy to My Scenarios button only on global cards and triggers copy on click', () => {
+    const cards = Array.from(
+      fixture.nativeElement.querySelectorAll('.scenario-card'),
+    ) as HTMLElement[];
+    const globalCopyBtn = cards[0].querySelector(
+      '.copy-scenario-button',
+    ) as HTMLButtonElement | null;
+    const localCopyBtn = cards[1].querySelector(
+      '.copy-scenario-button',
+    ) as HTMLButtonElement | null;
+
+    expect(globalCopyBtn).not.toBeNull();
+    expect(globalCopyBtn?.textContent).toContain('Copy to My Scenarios');
+    expect(localCopyBtn).toBeNull();
+
+    globalCopyBtn?.click();
+    fixture.detectChanges();
+
+    expect(userContentSpy.copyGlobalScenario).toHaveBeenCalledWith(1);
+    expect(scenarioSpy.getScenarios).toHaveBeenCalledTimes(2);
+  });
 });

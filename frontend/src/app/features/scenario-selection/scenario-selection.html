@@ -35,17 +35,33 @@
               <!-- Description -->
               <p class="scenario-description">{{ scenario.description || scenario.overview }}</p>
 
-              <!-- Action Button -->
-              <button
-                mat-raised-button
-                color="primary"
-                type="button"
-                class="view-details-button"
-                [disabled]="isLoading()"
-                (click)="selectScenario(scenario)"
-              >
-                View Details
-              </button>
+              <!-- Action Buttons -->
+              <div class="scenario-card-actions">
+                <button
+                  mat-raised-button
+                  color="primary"
+                  type="button"
+                  class="view-details-button"
+                  [disabled]="isLoading()"
+                  (click)="selectScenario(scenario)"
+                >
+                  View Details
+                </button>
+                @if (scenario.is_global) {
+                  <button
+                    mat-stroked-button
+                    color="primary"
+                    type="button"
+                    class="copy-scenario-button"
+                    [disabled]="isCopying()"
+                    matTooltip="Create a personal copy of this scenario that you can customize"
+                    (click)="copyToMyScenarios(scenario)"
+                  >
+                    <mat-icon>content_copy</mat-icon>
+                    {{ isCopying() ? 'Copying...' : 'Copy to My Scenarios' }}
+                  </button>
+                }
+              </div>
             </mat-card-content>
           </mat-card>
         }

@@ -107,6 +107,10 @@ jobs:
         working-directory: frontend
         run: npm run api:generate
 
+      - name: Type-check Playwright E2E tests
+        working-directory: frontend
+        run: npm run e2e:typecheck
+
       - name: Generate environment files
         working-directory: frontend
         run: |

@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
@@ -135,5 +136,26 @@ describe('Login', () => {
 
     expect(authServiceSpy.login).toHaveBeenCalledTimes(1);
     pendingLogin.complete();
+  });
+
+  it('should surface backend detail message from HttpErrorResponse', () => {
+    authServiceSpy.login.and.returnValue(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 401,
+            error: { detail: 'Incorrect email or password' },
+          }),
+      ),
+    );
+
+    setInputValue(getInput('email'), 'user@test.com');
+    setInputValue(getInput('password'), 'password123');
+    getSubmitButton().click();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('.error-message')?.textContent?.trim()).toBe(
+      'Incorrect email or password',
+    );
   });
 });

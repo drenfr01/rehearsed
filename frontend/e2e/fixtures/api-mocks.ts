@@ -20,6 +20,10 @@ import type {
 
 const BASE_TIMESTAMP = '2026-01-01T00:00:00Z';
 const FAR_FUTURE_TIMESTAMP = '2099-01-01T00:00:00Z';
+const SEEDED_AUTH_FLAG = '__e2e_auth_seeded';
+
+export type MockTokenKind = 'user' | 'session';
+export type ResolvableList<T> = T[] | (() => T[]);
 
 function base64UrlEncode(value: string): string {
   return btoa(value).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -27,14 +31,21 @@ function base64UrlEncode(value: string): string {
 
 /**
  * Build a valid 3-part base64url JWT so AuthService.readAdminFromToken()
- * accurately derives isAdmin() from the payload.
+ * accurately derives isAdmin() from the payload and tests can distinguish
+ * user tokens from session tokens (and rotated session tokens).
  */
-export function createMockJwt(isAdmin: boolean): string {
+export function createMockJwt(
+  isAdmin: boolean,
+  tokenKind: MockTokenKind = 'session',
+  sessionIndex = 1,
+): string {
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const payload = base64UrlEncode(
     JSON.stringify({
       sub: isAdmin ? '1' : '2',
       is_admin: isAdmin,
+      token_kind: tokenKind,
+      jti: `${tokenKind}-${sessionIndex}`,
     }),
   );
   return `${header}.${payload}.mock-signature`;
@@ -48,9 +59,51 @@ export async function fulfillJson<T>(route: Route, body: T, status = 200): Promi
   });
 }
 
+/**
+ * Copy only defined, non-null properties from a partial update payload onto target.
+ */
+export function applyDefinedFields<T extends object>(
+  target: T,
+  patch: Record<string, unknown>,
+): void {
+  const definedEntries = Object.entries(patch).filter(
+    ([, value]) => value !== null && value !== undefined,
+  );
+  Object.assign(target, Object.fromEntries(definedEntries));
+}
+
+/**
+ * Register a catch-all abort for `/api/v1/**` so unmocked requests fail fast
+ * instead of silently hitting a locally running backend.
+ * Call this before registering specific route handlers (Playwright evaluates LIFO).
+ */
+export async function blockUnmockedApiRoutes(page: Page): Promise<void> {
+  await page.route('**/api/v1/**', async (route) => {
+    await route.abort();
+  });
+}
+
+/**
+ * Seed auth tokens into localStorage once per browser tab before app bootstrap
+ * so non-auth specs can navigate straight to protected routes.
+ */
+export async function seedAuthSession(page: Page, isAdmin: boolean): Promise<void> {
+  const userToken = createMockJwt(isAdmin, 'user');
+  const sessionToken = createMockJwt(isAdmin, 'session', 1);
+  await page.addInitScript(
+    ({ flag, userJwt, sessionJwt }) => {
+      if (sessionStorage.getItem(flag) === 'true') return;
+      localStorage.setItem('userToken', userJwt);
+      localStorage.setItem('token', sessionJwt);
+      sessionStorage.setItem(flag, 'true');
+    },
+    { flag: SEEDED_AUTH_FLAG, userJwt: userToken, sessionJwt: sessionToken },
+  );
+}
+
 export function makeTokenResponse(isAdmin: boolean): TokenResponse {
   return {
-    access_token: createMockJwt(isAdmin),
+    access_token: createMockJwt(isAdmin, 'user'),
     token_type: 'bearer',
     expires_at: FAR_FUTURE_TIMESTAMP,
     is_admin: isAdmin,
@@ -60,33 +113,16 @@ export function makeTokenResponse(isAdmin: boolean): TokenResponse {
 export function makeSessionResponse(
   isAdmin: boolean,
   sessionId = 'mock-session-1',
+  sessionIndex = 1,
 ): SessionResponse {
   return {
     session_id: sessionId,
     name: 'Test Session',
     token: {
-      access_token: createMockJwt(isAdmin),
+      access_token: createMockJwt(isAdmin, 'session', sessionIndex),
       token_type: 'bearer',
       expires_at: FAR_FUTURE_TIMESTAMP,
     },
-  };
-}
-
-export function makeScenario(
-  overrides: Partial<ScenarioWithOwnerResponse> = {},
-): ScenarioWithOwnerResponse {
-  return {
-    id: 1,
-    name: 'Fish Tank',
-    description: 'Equal groups division discussion.',
-    overview: 'Practice eliciting student thinking about equal groups.',
-    system_instructions: 'Simulate 3rd-grade math classroom.',
-    initial_prompt: 'How many fish go in each tank?',
-    teaching_objectives: 'Press students to explain their grouping.',
-    created_at: BASE_TIMESTAMP,
-    owner_id: null,
-    is_global: true,
-    ...overrides,
   };
 }
 
@@ -104,6 +140,15 @@ export function makeScenarioAdmin(
     created_at: BASE_TIMESTAMP,
     owner_id: null,
     is_global: true,
+    ...overrides,
+  };
+}
+
+export function makeScenario(
+  overrides: Partial<ScenarioWithOwnerResponse> = {},
+): ScenarioWithOwnerResponse {
+  return {
+    ...makeScenarioAdmin(),
     ...overrides,
   };
 }
@@ -249,35 +294,56 @@ export function makeDefaultAgentLlmConfigs(): AgentLlmConfigResponse[] {
 
 export interface MockAuthOptions {
   isAdmin?: boolean;
-  scenarios?: ScenarioWithOwnerResponse[];
-  agents?: AgentResponse[];
+  scenarios?: ResolvableList<ScenarioWithOwnerResponse>;
+  agents?: ResolvableList<AgentResponse>;
+  onSessionRequest?: (authHeader: string | undefined) => void;
+  onScenariosRequest?: (authHeader: string | undefined) => void;
+}
+
+function resolveList<T>(source: ResolvableList<T> | undefined, fallback: () => T[]): T[] {
+  if (!source) return fallback();
+  return typeof source === 'function' ? source() : source;
 }
 
 export async function mockAuthRoutes(page: Page, options: MockAuthOptions = {}): Promise<void> {
   const isAdmin = options.isAdmin ?? false;
-  const scenarios = options.scenarios ?? [makeScenario()];
-  const agents = options.agents ?? [makeAgent()];
+  let sessionCount = 0;
+
+  await blockUnmockedApiRoutes(page);
 
   await page.route('**/api/v1/auth/login', async (route) => {
     await fulfillJson(route, makeTokenResponse(isAdmin));
   });
 
   await page.route('**/api/v1/auth/session', async (route) => {
-    await fulfillJson(route, makeSessionResponse(isAdmin));
+    options.onSessionRequest?.(route.request().headers()['authorization']);
+    sessionCount += 1;
+    await fulfillJson(
+      route,
+      makeSessionResponse(isAdmin, `mock-session-${sessionCount}`, sessionCount),
+    );
   });
 
   await page.route('**/api/v1/scenario/get-all', async (route) => {
-    await fulfillJson(route, scenarios);
+    options.onScenariosRequest?.(route.request().headers()['authorization']);
+    await fulfillJson(
+      route,
+      resolveList(options.scenarios, () => [makeScenario()]),
+    );
   });
 
   await page.route('**/api/v1/scenario/set-current-by-id', async (route) => {
+    const scenarios = resolveList(options.scenarios, () => [makeScenario()]);
     const body = route.request().postDataJSON() as { scenario_id?: number };
     const found = scenarios.find((s) => s.id === body.scenario_id) ?? scenarios[0];
     await fulfillJson(route, found);
   });
 
   await page.route('**/api/v1/scenario/*/agents', async (route) => {
-    await fulfillJson(route, agents);
+    await fulfillJson(
+      route,
+      resolveList(options.agents, () => [makeAgent()]),
+    );
   });
 }
 

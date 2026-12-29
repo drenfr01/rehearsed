@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { RegistrationResponse } from '../src/app/core/api';
 import {
+  blockUnmockedApiRoutes,
   fulfillJson,
   loginThroughUi,
   makeScenario,
@@ -10,6 +11,10 @@ import {
 } from './fixtures/api-mocks';
 
 test.describe('Authentication, Registration & Guards', () => {
+  test.beforeEach(async ({ page }) => {
+    await blockUnmockedApiRoutes(page);
+  });
+
   test('validates login form inputs client-side before submission', async ({ page }) => {
     await page.goto('/');
 
@@ -33,7 +38,7 @@ test.describe('Authentication, Registration & Guards', () => {
     await expect(submitButton).toBeEnabled();
   });
 
-  test('shows error and keeps tokens unset on 401 invalid credentials without creating session', async ({
+  test('shows backend detail and keeps tokens unset on 401 invalid credentials without creating session', async ({
     page,
   }) => {
     let sessionCalled = false;
@@ -49,8 +54,7 @@ test.describe('Authentication, Registration & Guards', () => {
     await loginThroughUi(page, 'teacher@example.com', 'WrongPassword1!');
 
     await expect(page).toHaveURL(/\/$/);
-    await expect(page.locator('.error-message')).toBeVisible();
-    await expect(page.locator('.error-message')).toContainText('401');
+    await expect(page.locator('.error-message')).toContainText('Incorrect email or password');
     expect(sessionCalled).toBe(false);
 
     const tokens = await page.evaluate(() => ({
@@ -61,7 +65,9 @@ test.describe('Authentication, Registration & Guards', () => {
     expect(tokens.userToken).toBeNull();
   });
 
-  test('shows error and keeps tokens unset on 403 pending approval response', async ({ page }) => {
+  test('shows backend detail and keeps tokens unset on 403 pending approval response', async ({
+    page,
+  }) => {
     let sessionCalled = false;
 
     await page.route('**/api/v1/auth/login', async (route) => {
@@ -75,8 +81,7 @@ test.describe('Authentication, Registration & Guards', () => {
     await loginThroughUi(page, 'pending@example.com', 'ValidPassword123!');
 
     await expect(page).toHaveURL(/\/$/);
-    await expect(page.locator('.error-message')).toBeVisible();
-    await expect(page.locator('.error-message')).toContainText('403');
+    await expect(page.locator('.error-message')).toContainText('Account is pending admin approval');
     expect(sessionCalled).toBe(false);
 
     const tokens = await page.evaluate(() => ({
@@ -98,8 +103,7 @@ test.describe('Authentication, Registration & Guards', () => {
     await loginThroughUi(page, 'teacher@example.com', 'ValidPassword123!');
 
     await expect(page).toHaveURL(/\/$/);
-    await expect(page.locator('.error-message')).toBeVisible();
-    await expect(page.locator('.error-message')).toContainText('500');
+    await expect(page.locator('.error-message')).toContainText('Session creation failed');
 
     const tokens = await page.evaluate(() => ({
       token: localStorage.getItem('token'),
@@ -153,8 +157,7 @@ test.describe('Authentication, Registration & Guards', () => {
     await expect(submitButton).toBeEnabled();
 
     await submitButton.click();
-    await expect(page.locator('.error-message')).toBeVisible();
-    await expect(page.locator('.error-message')).toContainText('400');
+    await expect(page.locator('.error-message')).toContainText('Email already registered');
     await expect(emailInput).toHaveValue('newteacher@example.com');
 
     await submitButton.click();
@@ -190,9 +193,57 @@ test.describe('Authentication, Registration & Guards', () => {
     expect(tokens.userToken).toBeNull();
   });
 
-  test('hides Admin Dashboard link for non-admin and shows it for admin JWT', async ({ page }) => {
+  test('uses userToken for session creation, session token for API calls, and rotates token on New Session', async ({
+    page,
+  }) => {
+    const sessionAuthHeaders: Array<string | undefined> = [];
+    const scenariosAuthHeaders: Array<string | undefined> = [];
+
+    await mockAuthRoutes(page, {
+      isAdmin: false,
+      onSessionRequest: (header) => sessionAuthHeaders.push(header),
+      onScenariosRequest: (header) => scenariosAuthHeaders.push(header),
+    });
+
+    await loginThroughUi(page, 'teacher@example.com', 'ValidPassword123!');
+    await expect(page).toHaveURL(/\/app\/scenario-selection/);
+
+    const initialTokens = await page.evaluate(() => ({
+      userToken: localStorage.getItem('userToken'),
+      token: localStorage.getItem('token'),
+    }));
+    expect(initialTokens.userToken).toBeTruthy();
+    expect(initialTokens.token).toBeTruthy();
+    expect(initialTokens.token).not.toBe(initialTokens.userToken);
+    expect(sessionAuthHeaders[0]).toBe(`Bearer ${initialTokens.userToken}`);
+    expect(scenariosAuthHeaders[0]).toBe(`Bearer ${initialTokens.token}`);
+
+    await page.getByRole('link', { name: /my content/i }).click();
+    await expect(page).toHaveURL(/\/app\/my-content$/);
+
+    await page.getByRole('button', { name: /new session/i }).click();
+    await expect(page).toHaveURL(/\/app\/scenario-selection/);
+
+    const rotatedTokens = await page.evaluate(() => ({
+      userToken: localStorage.getItem('userToken'),
+      token: localStorage.getItem('token'),
+    }));
+    expect(rotatedTokens.userToken).toBe(initialTokens.userToken);
+    expect(rotatedTokens.token).toBeTruthy();
+    expect(rotatedTokens.token).not.toBe(initialTokens.token);
+    expect(sessionAuthHeaders[1]).toBe(`Bearer ${initialTokens.userToken}`);
+    expect(scenariosAuthHeaders[1]).toBe(`Bearer ${rotatedTokens.token}`);
+  });
+
+  test('hides Admin Dashboard link for non-admin, shows it for admin JWT, and preserves state across reload', async ({
+    page,
+  }) => {
     await mockAuthRoutes(page, { isAdmin: false });
     await loginThroughUi(page, 'teacher@example.com', 'ValidPassword123!');
+    await expect(page).toHaveURL(/\/app\/scenario-selection/);
+    await expect(page.getByRole('link', { name: /admin dashboard/i })).toBeHidden();
+
+    await page.reload();
     await expect(page).toHaveURL(/\/app\/scenario-selection/);
     await expect(page.getByRole('link', { name: /admin dashboard/i })).toBeHidden();
 
@@ -202,6 +253,10 @@ test.describe('Authentication, Registration & Guards', () => {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await mockAuthRoutes(page, { isAdmin: true });
     await loginThroughUi(page, 'admin@example.com', 'AdminPassword123!');
+    await expect(page).toHaveURL(/\/app\/scenario-selection/);
+    await expect(page.getByRole('link', { name: /admin dashboard/i })).toBeVisible();
+
+    await page.reload();
     await expect(page).toHaveURL(/\/app\/scenario-selection/);
     await expect(page.getByRole('link', { name: /admin dashboard/i })).toBeVisible();
   });

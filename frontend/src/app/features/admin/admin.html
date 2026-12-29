@@ -236,6 +236,7 @@
                   color="primary"
                   (click)="openEditDialog(user)"
                   matTooltip="Edit user"
+                  aria-label="Edit user"
                 >
                   <mat-icon>edit</mat-icon>
                 </button>
@@ -244,6 +245,7 @@
                   color="warn"
                   (click)="deleteUser(user.id, user.email)"
                   matTooltip="Delete user"
+                  aria-label="Delete user"
                 >
                   <mat-icon>delete</mat-icon>
                 </button>

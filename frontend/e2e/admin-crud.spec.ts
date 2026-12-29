@@ -1,28 +1,7 @@
 import { expect, Page, test } from '@playwright/test';
-import type {
-  AgentCreate,
-  AgentPersonalityCreate,
-  AgentPersonalityResponse,
-  AgentPersonalityUpdate,
-  AgentResponse,
-  AgentUpdate,
-  DeleteAgentPersonalityResponse,
-  DeleteAgentResponse,
-  DeleteFeedbackResponse,
-  DeleteScenarioResponse,
-  DeleteUserResponse,
-  FeedbackCreate,
-  FeedbackResponse,
-  FeedbackUpdate,
-  ScenarioAdminResponse,
-  ScenarioCreateRequest,
-  ScenarioUpdateRequest,
-  UserCreateWritable,
-  UserResponse,
-} from '../src/app/core/api';
+import type { DeleteUserResponse, UserCreateWritable, UserResponse } from '../src/app/core/api';
 import {
   fulfillJson,
-  loginThroughUi,
   makeAgent,
   makeAvatars,
   makeFeedback,
@@ -31,19 +10,19 @@ import {
   makeUser,
   makeVoices,
   mockAuthRoutes,
+  seedAuthSession,
 } from './fixtures/api-mocks';
+import {
+  type ContentCrudStore,
+  consumePlannedError,
+  registerContentCrudRoutes,
+} from './fixtures/content-crud-mocks';
+import { deleteRow, openRowEditDialog, selectMatOption } from './fixtures/ui-helpers';
 
-interface AdminStore {
+interface AdminStore extends ContentCrudStore {
   users: UserResponse[];
   pendingUsers: UserResponse[];
-  scenarios: ScenarioAdminResponse[];
-  personalities: AgentPersonalityResponse[];
-  agents: AgentResponse[];
-  feedbacks: FeedbackResponse[];
   nextUserId: number;
-  nextScenarioId: number;
-  nextPersonalityId: number;
-  nextFeedbackId: number;
   lastUserUpdateQuery: string;
 }
 
@@ -63,30 +42,29 @@ function createInitialStore(): AdminStore {
     nextPersonalityId: 2,
     nextFeedbackId: 2,
     lastUserUpdateQuery: '',
+    recordedRequests: [],
+    nextError: null,
   };
 }
 
-async function setupAdminMocks(page: Page, store: AdminStore): Promise<void> {
-  const voices = makeVoices();
-  const avatars = makeAvatars();
-
-  await mockAuthRoutes(page, { isAdmin: true, scenarios: store.scenarios, agents: store.agents });
-
-  await page.route('**/api/v1/user-content/agent-voices', async (route) => {
-    await fulfillJson(route, voices);
-  });
-
-  await page.route('**/api/v1/avatars', async (route) => {
-    await fulfillJson(route, avatars);
-  });
-
-  await page.route('**/api/v1/admin/**', async (route) => {
+async function registerAdminUserRoutes(page: Page, store: AdminStore): Promise<void> {
+  await page.route('**/api/v1/admin/users**', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname.replace(/^\/api\/v1\/admin/, '');
     const method = req.method();
 
-    // Users
+    const plannedError = consumePlannedError(store, method, path);
+    if (plannedError) {
+      store.recordedRequests.push({
+        method,
+        path,
+        body: req.postData() ? req.postDataJSON() : undefined,
+      });
+      await fulfillJson(route, { detail: plannedError.detail }, plannedError.status);
+      return;
+    }
+
     if (path === '/users/pending' && method === 'GET') {
       await fulfillJson(route, store.pendingUsers);
       return;
@@ -97,6 +75,7 @@ async function setupAdminMocks(page: Page, store: AdminStore): Promise<void> {
     }
     if (path === '/users' && method === 'POST') {
       const body = req.postDataJSON() as UserCreateWritable;
+      store.recordedRequests.push({ method, path, body });
       const created = makeUser({
         id: store.nextUserId++,
         email: body.email,
@@ -107,192 +86,107 @@ async function setupAdminMocks(page: Page, store: AdminStore): Promise<void> {
       await fulfillJson(route, created, 201);
       return;
     }
+
     const approveMatch = path.match(/^\/users\/(\d+)\/approve$/);
     if (approveMatch && method === 'POST') {
       const id = Number(approveMatch[1]);
       const idx = store.pendingUsers.findIndex((u) => u.id === id);
-      const user = store.pendingUsers.splice(idx, 1)[0];
+      if (idx === -1) {
+        await fulfillJson(route, { detail: `Pending user ${id} not found` }, 404);
+        return;
+      }
+      const [user] = store.pendingUsers.splice(idx, 1);
       const approved: UserResponse = { ...user, is_approved: true };
       store.users.push(approved);
       await fulfillJson(route, approved);
       return;
     }
+
     const rejectMatch = path.match(/^\/users\/(\d+)\/reject$/);
     if (rejectMatch && method === 'POST') {
       const id = Number(rejectMatch[1]);
-      store.pendingUsers = store.pendingUsers.filter((u) => u.id !== id);
+      const idx = store.pendingUsers.findIndex((u) => u.id === id);
+      if (idx === -1) {
+        await fulfillJson(route, { detail: `Pending user ${id} not found` }, 404);
+        return;
+      }
+      store.pendingUsers.splice(idx, 1);
+      store.recordedRequests.push({ method, path, body: undefined });
       const res: DeleteUserResponse = { message: 'User rejected' };
       await fulfillJson(route, res);
       return;
     }
+
     const userMatch = path.match(/^\/users\/(\d+)$/);
     if (userMatch && method === 'PUT') {
       const id = Number(userMatch[1]);
+      const user = store.users.find((u) => u.id === id);
+      if (!user) {
+        await fulfillJson(route, { detail: `User ${id} not found` }, 404);
+        return;
+      }
       store.lastUserUpdateQuery = url.search;
+      store.recordedRequests.push({ method, path, body: Object.fromEntries(url.searchParams) });
       const email = url.searchParams.get('email');
       const isAdminParam = url.searchParams.get('is_admin');
-      const user = store.users.find((u) => u.id === id)!;
       if (email !== null) user.email = email;
       if (isAdminParam !== null) user.is_admin = isAdminParam === 'true';
       await fulfillJson(route, user);
       return;
     }
+
     if (userMatch && method === 'DELETE') {
       const id = Number(userMatch[1]);
-      store.users = store.users.filter((u) => u.id !== id);
+      const idx = store.users.findIndex((u) => u.id === id);
+      if (idx === -1) {
+        await fulfillJson(route, { detail: `User ${id} not found` }, 404);
+        return;
+      }
+      store.users.splice(idx, 1);
+      store.recordedRequests.push({ method, path, body: undefined });
       const res: DeleteUserResponse = { message: 'User deleted' };
       await fulfillJson(route, res);
       return;
     }
 
-    // Scenarios
-    if (path === '/scenarios' && method === 'GET') {
-      await fulfillJson(route, store.scenarios);
-      return;
-    }
-    if (path === '/scenarios' && method === 'POST') {
-      const body = req.postDataJSON() as ScenarioCreateRequest;
-      const created = makeScenarioAdmin({ ...body, id: store.nextScenarioId++ });
-      store.scenarios.push(created);
-      await fulfillJson(route, created, 201);
-      return;
-    }
-    const scenarioMatch = path.match(/^\/scenarios\/(\d+)$/);
-    if (scenarioMatch && method === 'PUT') {
-      const id = Number(scenarioMatch[1]);
-      const body = req.postDataJSON() as ScenarioUpdateRequest;
-      const scenario = store.scenarios.find((s) => s.id === id)!;
-      Object.assign(
-        scenario,
-        Object.fromEntries(Object.entries(body).filter(([, v]) => v !== null && v !== undefined)),
-      );
-      await fulfillJson(route, scenario);
-      return;
-    }
-    if (scenarioMatch && method === 'DELETE') {
-      const id = Number(scenarioMatch[1]);
-      store.scenarios = store.scenarios.filter((s) => s.id !== id);
-      const res: DeleteScenarioResponse = { message: 'Scenario deleted' };
-      await fulfillJson(route, res);
-      return;
-    }
-
-    // Personalities
-    if (path === '/agent-personalities' && method === 'GET') {
-      await fulfillJson(route, store.personalities);
-      return;
-    }
-    if (path === '/agent-personalities' && method === 'POST') {
-      const body = req.postDataJSON() as AgentPersonalityCreate;
-      const created = makePersonality({ ...body, id: store.nextPersonalityId++ });
-      store.personalities.push(created);
-      await fulfillJson(route, created, 201);
-      return;
-    }
-    const personalityMatch = path.match(/^\/agent-personalities\/(\d+)$/);
-    if (personalityMatch && method === 'PUT') {
-      const id = Number(personalityMatch[1]);
-      const body = req.postDataJSON() as AgentPersonalityUpdate;
-      const personality = store.personalities.find((p) => p.id === id)!;
-      if (body.name) personality.name = body.name;
-      if (body.personality_description) {
-        personality.personality_description = body.personality_description;
-      }
-      await fulfillJson(route, personality);
-      return;
-    }
-    if (personalityMatch && method === 'DELETE') {
-      const id = Number(personalityMatch[1]);
-      store.personalities = store.personalities.filter((p) => p.id !== id);
-      const res: DeleteAgentPersonalityResponse = { message: 'Personality deleted' };
-      await fulfillJson(route, res);
-      return;
-    }
-
-    // Agents
-    if (path === '/agents' && method === 'GET') {
-      await fulfillJson(route, store.agents);
-      return;
-    }
-    if (path === '/agents' && method === 'POST') {
-      const body = req.postDataJSON() as AgentCreate;
-      const created = makeAgent({ ...body });
-      store.agents.push(created);
-      await fulfillJson(route, created, 201);
-      return;
-    }
-    const agentMatch = path.match(/^\/agents\/([^/]+)$/);
-    if (agentMatch && method === 'PUT') {
-      const id = decodeURIComponent(agentMatch[1]);
-      const body = req.postDataJSON() as AgentUpdate;
-      const agent = store.agents.find((a) => a.id === id)!;
-      Object.assign(
-        agent,
-        Object.fromEntries(Object.entries(body).filter(([, v]) => v !== null && v !== undefined)),
-      );
-      await fulfillJson(route, agent);
-      return;
-    }
-    if (agentMatch && method === 'DELETE') {
-      const id = decodeURIComponent(agentMatch[1]);
-      store.agents = store.agents.filter((a) => a.id !== id);
-      const res: DeleteAgentResponse = { message: 'Agent deleted' };
-      await fulfillJson(route, res);
-      return;
-    }
-
-    // Feedback
-    if (path === '/feedback' && method === 'GET') {
-      await fulfillJson(route, store.feedbacks);
-      return;
-    }
-    if (path === '/feedback' && method === 'POST') {
-      const body = req.postDataJSON() as FeedbackCreate;
-      const created = makeFeedback({
-        ...body,
-        output_format: body.output_format ?? '',
-        id: store.nextFeedbackId++,
-      });
-      store.feedbacks.push(created);
-      await fulfillJson(route, created, 201);
-      return;
-    }
-    const feedbackMatch = path.match(/^\/feedback\/(\d+)$/);
-    if (feedbackMatch && method === 'PUT') {
-      const id = Number(feedbackMatch[1]);
-      const body = req.postDataJSON() as FeedbackUpdate;
-      const feedback = store.feedbacks.find((f) => f.id === id)!;
-      Object.assign(
-        feedback,
-        Object.fromEntries(Object.entries(body).filter(([, v]) => v !== null && v !== undefined)),
-      );
-      await fulfillJson(route, feedback);
-      return;
-    }
-    if (feedbackMatch && method === 'DELETE') {
-      const id = Number(feedbackMatch[1]);
-      store.feedbacks = store.feedbacks.filter((f) => f.id !== id);
-      const res: DeleteFeedbackResponse = { message: 'Feedback deleted' };
-      await fulfillJson(route, res);
-      return;
-    }
-
-    await route.abort();
+    await route.fallback();
   });
 }
 
+async function setupAdminMocks(page: Page, store: AdminStore): Promise<void> {
+  const voices = makeVoices();
+  const avatars = makeAvatars();
+
+  await seedAuthSession(page, true);
+  // Register catch-all abort via mockAuthRoutes first, then CRUD routes, then specialized user routes.
+  await mockAuthRoutes(page, {
+    isAdmin: true,
+    scenarios: () => store.scenarios,
+    agents: () => store.agents,
+  });
+
+  await page.route('**/api/v1/user-content/agent-voices', async (route) => {
+    await fulfillJson(route, voices);
+  });
+  await page.route('**/api/v1/avatars', async (route) => {
+    await fulfillJson(route, avatars);
+  });
+
+  await registerContentCrudRoutes(page, '/api/v1/admin', store, {
+    ownerId: null,
+    isGlobal: true,
+  });
+  await registerAdminUserRoutes(page, store);
+}
+
 test.describe('Admin User Approval & CRUD Dialogs', () => {
-  test('approves and rejects pending users, creates, edits via dialog, and deletes users', async ({
+  test('approves/rejects pending users, validates EditUserDialog, handles errors, and deletes users', async ({
     page,
   }) => {
     const store = createInitialStore();
     await setupAdminMocks(page, store);
 
-    await loginThroughUi(page, 'admin@example.com', 'AdminPassword123!');
-    await expect(page).toHaveURL(/\/app\/scenario-selection/);
-
-    await page.getByRole('link', { name: /admin dashboard/i }).click();
-    await expect(page).toHaveURL(/\/app\/admin$/);
+    await page.goto('/app/admin');
 
     // Approve Alice
     const pendingCard = page.locator('.pending-card');
@@ -310,32 +204,52 @@ test.describe('Admin User Approval & CRUD Dialogs', () => {
       page.locator('.users-table tr').filter({ hasText: 'alice.pending@example.com' }),
     ).toContainText('Approved');
 
-    // Reject Bob
-    page.once('dialog', (dialog) => dialog.accept());
-    await pendingCard
-      .locator('tr')
-      .filter({ hasText: 'bob.pending@example.com' })
-      .getByRole('button', { name: /reject/i })
-      .click();
+    // Dismiss reject confirmation for Bob -> row remains and no reject request fired
+    const bobRow = pendingCard.locator('tr').filter({ hasText: 'bob.pending@example.com' });
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await bobRow.getByRole('button', { name: /reject/i }).click();
+    await expect(bobRow).toBeVisible();
+    expect(store.recordedRequests.some((r) => r.path === '/users/11/reject')).toBe(false);
 
+    // Accept reject for Bob -> pending card hides
+    page.once('dialog', (dialog) => dialog.accept());
+    await bobRow.getByRole('button', { name: /reject/i }).click();
     await expect(page.getByText('User bob.pending@example.com rejected and deleted')).toBeVisible();
     await expect(pendingCard).toBeHidden();
 
-    // Create new user
+    // Surface 400 error on duplicate user create without corrupting table
+    store.nextError = {
+      method: 'POST',
+      path: '/users',
+      status: 400,
+      detail: 'Email already exists',
+    };
     await page.getByRole('button', { name: /create new user/i }).click();
     const createForm = page.locator('form.create-form');
-    await createForm.getByLabel('Email').fill('charlie@example.com');
+    await createForm.getByLabel('Email').fill('admin@example.com');
     await createForm.getByLabel('Password').fill('CharliePass1!');
     await createForm.getByRole('button', { name: /create user/i }).click();
+    await expect(page.getByText('Email already exists')).toBeVisible();
+    await expect(page.locator('.users-table tbody tr')).toHaveCount(2);
 
+    // Create Charlie successfully
+    await createForm.getByLabel('Email').fill('charlie@example.com');
+    await createForm.getByRole('button', { name: /create user/i }).click();
     await expect(page.getByText('User created successfully')).toBeVisible();
     const charlieRow = page.locator('.users-table tr').filter({ hasText: 'charlie@example.com' });
     await expect(charlieRow).toBeVisible();
 
-    // Edit user via EditUserDialog (assert query params)
-    await charlieRow.getByRole('button').filter({ hasText: 'edit' }).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
+    // EditUserDialog validation + Cancel sends no PUT
+    let dialog = await openRowEditDialog(page, charlieRow);
+    await dialog.getByLabel('Email').fill('not-an-email');
+    await dialog.getByLabel('Email').blur();
+    await expect(dialog.getByRole('button', { name: /save changes/i })).toBeDisabled();
+    await dialog.getByRole('button', { name: /cancel/i }).click();
+    await expect(dialog).toBeHidden();
+    expect(store.recordedRequests.some((r) => r.method === 'PUT')).toBe(false);
+
+    // EditUserDialog save asserts query params
+    dialog = await openRowEditDialog(page, charlieRow);
     await dialog.getByLabel('Email').fill('charlie.admin@example.com');
     await dialog.getByRole('switch', { name: /administrator/i }).click();
     await dialog.getByRole('button', { name: /save changes/i }).click();
@@ -349,158 +263,217 @@ test.describe('Admin User Approval & CRUD Dialogs', () => {
       .filter({ hasText: 'charlie.admin@example.com' });
     await expect(updatedRow).toContainText('admin_panel_settings');
 
-    // Delete user
-    page.once('dialog', (d) => d.accept());
-    await updatedRow.getByRole('button').filter({ hasText: 'delete' }).click();
+    // Delete user and verify row removed
+    await deleteRow(page, updatedRow);
     await expect(page.getByText('User deleted successfully')).toBeVisible();
     await expect(updatedRow).toHaveCount(0);
   });
 
-  test('manages scenarios, personalities, agents, and feedback via admin CRUD dialogs', async ({
+  test('manages scenarios CRUD and asserts request payloads and row removal', async ({ page }) => {
+    const store = createInitialStore();
+    await setupAdminMocks(page, store);
+
+    await page.goto('/app/admin/scenarios');
+
+    await page.getByRole('button', { name: /create new scenario/i }).click();
+    const form = page.locator('form.create-form');
+    await form.getByLabel('Name').fill('Linear Systems');
+    await form.getByLabel('Description').fill('Compare substitution and elimination methods.');
+    await form.getByLabel('Overview').fill('Practice pressing students on equivalent equations.');
+    await form.getByLabel('System Instructions').fill('Simulate an 8th-grade algebra classroom.');
+    await form.getByLabel('Initial Prompt').fill('How can we solve this system?');
+    await form.getByLabel('Teaching Objectives').fill('Surface algebraic misconceptions.');
+    await form.getByRole('button', { name: /create scenario/i }).click();
+
+    await expect(page.getByText('Scenario created successfully')).toBeVisible();
+    expect(store.recordedRequests.at(-1)).toEqual({
+      method: 'POST',
+      path: '/scenarios',
+      body: {
+        name: 'Linear Systems',
+        description: 'Compare substitution and elimination methods.',
+        overview: 'Practice pressing students on equivalent equations.',
+        system_instructions: 'Simulate an 8th-grade algebra classroom.',
+        initial_prompt: 'How can we solve this system?',
+        teaching_objectives: 'Surface algebraic misconceptions.',
+      },
+    });
+
+    const row = page.locator('.scenarios-table tr').filter({ hasText: 'Linear Systems' });
+    let dialog = await openRowEditDialog(page, row);
+    await dialog.getByLabel('Name').fill('Discarded Edit');
+    await dialog.getByRole('button', { name: /cancel/i }).click();
+    expect(store.recordedRequests.some((r) => r.method === 'PUT')).toBe(false);
+
+    dialog = await openRowEditDialog(page, row);
+    await dialog.getByLabel('Name').fill('Linear Systems v2');
+    await dialog.getByRole('button', { name: /save changes/i }).click();
+    await expect(page.getByText('Scenario updated successfully')).toBeVisible();
+    expect(store.recordedRequests.at(-1)).toMatchObject({
+      method: 'PUT',
+      path: '/scenarios/2',
+      body: { name: 'Linear Systems v2' },
+    });
+
+    const updatedRow = page.locator('.scenarios-table tr').filter({ hasText: 'Linear Systems v2' });
+    await expect(updatedRow).toBeVisible();
+
+    await deleteRow(page, updatedRow);
+    await expect(page.getByText('Scenario deleted successfully')).toBeVisible();
+    await expect(updatedRow).toHaveCount(0);
+  });
+
+  test('manages personalities CRUD and asserts request payloads and row removal', async ({
     page,
   }) => {
     const store = createInitialStore();
     await setupAdminMocks(page, store);
 
-    await loginThroughUi(page, 'admin@example.com', 'AdminPassword123!');
-    await expect(page).toHaveURL(/\/app\/scenario-selection/);
-    await page.getByRole('link', { name: /admin dashboard/i }).click();
+    await page.goto('/app/admin/agent-personalities');
 
-    // Scenarios CRUD
-    await page.getByRole('link', { name: /scenarios/i }).click();
-    await expect(page).toHaveURL(/\/app\/admin\/scenarios$/);
-    await page.getByRole('button', { name: /create new scenario/i }).click();
-    const scenarioForm = page.locator('form.create-form');
-    await scenarioForm.getByLabel('Name').fill('Linear Systems');
-    await scenarioForm
-      .getByLabel('Description')
-      .fill('Compare substitution and elimination methods.');
-    await scenarioForm
-      .getByLabel('Overview')
-      .fill('Practice pressing students on equivalent equations.');
-    await scenarioForm
-      .getByLabel('System Instructions')
-      .fill('Simulate an 8th-grade algebra classroom.');
-    await scenarioForm.getByLabel('Initial Prompt').fill('How can we solve this system?');
-    await scenarioForm.getByLabel('Teaching Objectives').fill('Surface algebraic misconceptions.');
-    await scenarioForm.getByRole('button', { name: /create scenario/i }).click();
-    await expect(page.getByText('Scenario created successfully')).toBeVisible();
-
-    const scenarioRow = page.locator('.scenarios-table tr').filter({ hasText: 'Linear Systems' });
-    await scenarioRow.getByRole('button').filter({ hasText: 'edit' }).click();
-    const scenarioDialog = page.getByRole('dialog');
-    await scenarioDialog.getByLabel('Name').fill('Linear Systems v2');
-    await scenarioDialog.getByRole('button', { name: /save changes/i }).click();
-    await expect(page.getByText('Scenario updated successfully')).toBeVisible();
-    await expect(
-      page.locator('.scenarios-table tr').filter({ hasText: 'Linear Systems v2' }),
-    ).toBeVisible();
-
-    page.once('dialog', (d) => d.accept());
-    await page
-      .locator('.scenarios-table tr')
-      .filter({ hasText: 'Linear Systems v2' })
-      .getByRole('button')
-      .filter({ hasText: 'delete' })
-      .click();
-    await expect(page.getByText('Scenario deleted successfully')).toBeVisible();
-
-    // Personalities CRUD
-    await page.getByRole('link', { name: /personalities/i }).click();
-    await expect(page).toHaveURL(/\/app\/admin\/agent-personalities$/);
     await page.getByRole('button', { name: /create new personality/i }).click();
-    const personalityForm = page.locator('form.create-form');
-    await personalityForm.getByLabel('Name').fill('Reflective');
-    await personalityForm
+    const form = page.locator('form.create-form');
+    await form.getByLabel('Name').fill('Reflective');
+    await form
       .getByLabel('Personality Description')
       .fill('Thinks carefully before responding to peers.');
-    await personalityForm.getByRole('button', { name: /create personality/i }).click();
+    await form.getByRole('button', { name: /create personality/i }).click();
+
     await expect(page.getByText('Agent personality created successfully')).toBeVisible();
+    expect(store.recordedRequests.at(-1)).toEqual({
+      method: 'POST',
+      path: '/agent-personalities',
+      body: {
+        name: 'Reflective',
+        personality_description: 'Thinks carefully before responding to peers.',
+      },
+    });
 
-    const personalityRow = page
-      .locator('.personalities-table tr')
-      .filter({ hasText: 'Reflective' });
-    await personalityRow.getByRole('button').filter({ hasText: 'edit' }).click();
-    const personalityDialog = page.getByRole('dialog');
-    await personalityDialog.getByLabel('Name').fill('Reflective Thinker');
-    await personalityDialog.getByRole('button', { name: /save changes/i }).click();
+    const row = page.locator('.personalities-table tr').filter({ hasText: 'Reflective' });
+    const dialog = await openRowEditDialog(page, row);
+    await dialog.getByLabel('Name').fill('Reflective Thinker');
+    await dialog.getByRole('button', { name: /save changes/i }).click();
+
     await expect(page.getByText('Agent personality updated successfully')).toBeVisible();
+    expect(store.recordedRequests.at(-1)).toMatchObject({
+      method: 'PUT',
+      path: '/agent-personalities/2',
+      body: { name: 'Reflective Thinker' },
+    });
 
-    page.once('dialog', (d) => d.accept());
-    await page
+    const updatedRow = page
       .locator('.personalities-table tr')
-      .filter({ hasText: 'Reflective Thinker' })
-      .getByRole('button')
-      .filter({ hasText: 'delete' })
-      .click();
+      .filter({ hasText: 'Reflective Thinker' });
+    await expect(updatedRow).toBeVisible();
+
+    await deleteRow(page, updatedRow);
     await expect(page.getByText('Agent personality deleted successfully')).toBeVisible();
+    await expect(updatedRow).toHaveCount(0);
+  });
 
-    // Agents CRUD
-    await page.getByRole('link', { name: /agents/i }).click();
-    await expect(page).toHaveURL(/\/app\/admin\/agents$/);
+  test('manages agents CRUD and asserts selected scenario, personality, voice, and avatar payloads', async ({
+    page,
+  }) => {
+    const store = createInitialStore();
+    await setupAdminMocks(page, store);
+
+    await page.goto('/app/admin/agents');
+
     await page.getByRole('button', { name: /create new agent/i }).click();
-    const agentForm = page.locator('form.create-form');
-    await agentForm.getByLabel('Agent ID').fill('agent-leo');
-    await agentForm.getByLabel('Name').fill('Leo');
-    await agentForm.getByRole('combobox', { name: 'Scenario' }).click();
-    await page.getByRole('option', { name: 'Fish Tank' }).click();
-    await agentForm.getByRole('combobox', { name: 'Personality' }).click();
-    await page.getByRole('option', { name: 'Curious' }).click();
-    await agentForm.getByRole('combobox', { name: 'Voice' }).click();
-    await page.getByRole('option', { name: 'Puck' }).click();
-    await agentForm.getByRole('combobox', { name: 'Avatar' }).click();
-    await page.getByRole('option', { name: 'Student 1' }).click();
-    await agentForm.getByRole('button', { name: /create agent/i }).click();
+    const form = page.locator('form.create-form');
+    await form.getByLabel('Agent ID').fill('agent-leo');
+    await form.getByLabel('Name').fill('Leo');
+    await selectMatOption(page, form, 'Scenario', 'Fish Tank');
+    await selectMatOption(page, form, 'Personality', 'Curious');
+    await selectMatOption(page, form, 'Voice', 'Puck');
+    await selectMatOption(page, form, 'Avatar', 'Student 1');
+    await form.getByRole('button', { name: /create agent/i }).click();
+
     await expect(page.getByText('Agent created successfully')).toBeVisible();
+    expect(store.recordedRequests.at(-1)).toMatchObject({
+      method: 'POST',
+      path: '/agents',
+      body: {
+        id: 'agent-leo',
+        name: 'Leo',
+        scenario_id: 1,
+        agent_personality_id: 1,
+        voice: 'Puck',
+        avatar_gcs_uri: 'avatars/student-1.png',
+      },
+    });
 
-    const agentRow = page.locator('.agents-table tr').filter({ hasText: 'Leo' });
-    await agentRow.getByRole('button').filter({ hasText: 'edit' }).click();
-    const agentDialog = page.getByRole('dialog');
-    await agentDialog.getByLabel('Name').fill('Leo Updated');
-    await agentDialog.getByRole('button', { name: /save changes/i }).click();
+    const row = page.locator('.agents-table tr').filter({ hasText: 'Leo' });
+    const dialog = await openRowEditDialog(page, row);
+    await dialog.getByLabel('Name').fill('Leo Updated');
+    await dialog.getByRole('button', { name: /save changes/i }).click();
+
     await expect(page.getByText('Agent updated successfully')).toBeVisible();
+    expect(store.recordedRequests.at(-1)).toMatchObject({
+      method: 'PUT',
+      path: '/agents/agent-leo',
+      body: { name: 'Leo Updated', voice: 'Puck' },
+    });
 
-    page.once('dialog', (d) => d.accept());
-    await page
-      .locator('.agents-table tr')
-      .filter({ hasText: 'Leo Updated' })
-      .getByRole('button')
-      .filter({ hasText: 'delete' })
-      .click();
+    const updatedRow = page.locator('.agents-table tr').filter({ hasText: 'Leo Updated' });
+    await expect(updatedRow).toBeVisible();
+
+    await deleteRow(page, updatedRow);
     await expect(page.getByText('Agent deleted successfully')).toBeVisible();
+    await expect(updatedRow).toHaveCount(0);
+  });
 
-    // Feedback CRUD
-    await page.getByRole('link', { name: /^feedback$/i }).click();
-    await expect(page).toHaveURL(/\/app\/admin\/feedback$/);
+  test('manages feedback CRUD and asserts request payloads and row removal', async ({ page }) => {
+    const store = createInitialStore();
+    await setupAdminMocks(page, store);
+
+    await page.goto('/app/admin/feedback');
+
     await page.getByRole('button', { name: /create new feedback/i }).click();
-    const feedbackForm = page.locator('form.create-form');
-    await feedbackForm.getByRole('combobox', { name: 'Feedback Type' }).click();
-    await page.getByRole('option', { name: 'Summary' }).click();
-    await feedbackForm.getByRole('combobox', { name: 'Scenario' }).click();
-    await page.getByRole('option', { name: 'Fish Tank' }).click();
-    await feedbackForm.getByLabel('Objective').fill('Summarize teacher questioning moves.');
-    await feedbackForm.getByLabel('Instructions').fill('Highlight key moments.');
-    await feedbackForm.getByLabel('Constraints').fill('Stay constructive.');
-    await feedbackForm.getByLabel('Context').fill('Grade 3 rehearsal.');
-    await feedbackForm.getByRole('button', { name: /create feedback/i }).click();
-    await expect(page.getByText('Feedback created successfully')).toBeVisible();
+    const form = page.locator('form.create-form');
+    await selectMatOption(page, form, 'Feedback Type', 'Summary');
+    await selectMatOption(page, form, 'Scenario', 'Fish Tank');
+    await form.getByLabel('Objective').fill('Summarize teacher questioning moves.');
+    await form.getByLabel('Instructions').fill('Highlight key moments.');
+    await form.getByLabel('Constraints').fill('Stay constructive.');
+    await form.getByLabel('Context').fill('Grade 3 rehearsal.');
+    await form.getByRole('button', { name: /create feedback/i }).click();
 
-    const feedbackRow = page
+    await expect(page.getByText('Feedback created successfully')).toBeVisible();
+    expect(store.recordedRequests.at(-1)).toMatchObject({
+      method: 'POST',
+      path: '/feedback',
+      body: {
+        feedback_type: 'summary',
+        scenario_id: 1,
+        objective: 'Summarize teacher questioning moves.',
+        instructions: 'Highlight key moments.',
+        constraints: 'Stay constructive.',
+        context: 'Grade 3 rehearsal.',
+      },
+    });
+
+    const row = page
       .locator('.feedback-table tr')
       .filter({ hasText: 'Summarize teacher questioning moves.' });
-    await feedbackRow.getByRole('button').filter({ hasText: 'edit' }).click();
-    const feedbackDialog = page.getByRole('dialog');
-    await feedbackDialog.getByLabel('Objective').fill('Summarize key discourse moves.');
-    await feedbackDialog.getByRole('button', { name: /save changes/i }).click();
-    await expect(page.getByText('Feedback updated successfully')).toBeVisible();
+    const dialog = await openRowEditDialog(page, row);
+    await dialog.getByLabel('Objective').fill('Summarize key discourse moves.');
+    await dialog.getByRole('button', { name: /save changes/i }).click();
 
-    page.once('dialog', (d) => d.accept());
-    await page
+    await expect(page.getByText('Feedback updated successfully')).toBeVisible();
+    expect(store.recordedRequests.at(-1)).toMatchObject({
+      method: 'PUT',
+      path: '/feedback/2',
+      body: { objective: 'Summarize key discourse moves.' },
+    });
+
+    const updatedRow = page
       .locator('.feedback-table tr')
-      .filter({ hasText: 'Summarize key discourse moves.' })
-      .getByRole('button')
-      .filter({ hasText: 'delete' })
-      .click();
+      .filter({ hasText: 'Summarize key discourse moves.' });
+    await expect(updatedRow).toBeVisible();
+
+    await deleteRow(page, updatedRow);
     await expect(page.getByText('Feedback deleted successfully')).toBeVisible();
+    await expect(updatedRow).toHaveCount(0);
   });
 });

@@ -53,12 +53,14 @@
                     color="primary"
                     type="button"
                     class="copy-scenario-button"
-                    [disabled]="isCopying()"
+                    [disabled]="copyingScenarioId() !== null"
                     matTooltip="Create a personal copy of this scenario that you can customize"
                     (click)="copyToMyScenarios(scenario)"
                   >
                     <mat-icon>content_copy</mat-icon>
-                    {{ isCopying() ? 'Copying...' : 'Copy to My Scenarios' }}
+                    {{
+                      copyingScenarioId() === scenario.id ? 'Copying...' : 'Copy to My Scenarios'
+                    }}
                   </button>
                 }
               </div>

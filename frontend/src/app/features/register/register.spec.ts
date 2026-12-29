@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
@@ -168,6 +169,28 @@ describe('Register', () => {
       expect(fixture.nativeElement.querySelector('.error-message')).toBeNull();
       expect(authServiceSpy.register).toHaveBeenCalledTimes(2);
       pendingRegister.complete();
+    });
+
+    it('surfaces backend detail message from HttpErrorResponse', () => {
+      authServiceSpy.register.and.returnValue(
+        throwError(
+          () =>
+            new HttpErrorResponse({
+              status: 400,
+              error: { detail: 'Email already registered' },
+            }),
+        ),
+      );
+
+      setInputValue(getEmailInput(), 'teacher@example.com');
+      setInputValue(getPasswordInput(), 'Password1!');
+      setInputValue(getConfirmInput(), 'Password1!');
+      getSubmitButton().click();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.querySelector('.error-message')?.textContent?.trim()).toBe(
+        'Email already registered',
+      );
     });
   });
 });

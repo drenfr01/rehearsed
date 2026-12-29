@@ -99,6 +99,51 @@ class TestUserContentScenarios:
             await async_client.delete(f"/api/v1/user-content/scenarios/{sid}", headers=headers_a)
         ).status_code == 200
 
+    async def test_delete_scenario_cascades_child_agents_and_feedback(
+        self,
+        async_client: AsyncClient,
+        db_session: AsyncSession,
+    ):
+        """Deleting a scenario removes its child agents and feedback instead of nulling FKs."""
+        user_a, headers_a = await create_user_with_headers(db_session, "ua-cascade")
+        scenario = await create_scenario(db_session, "Scenario With Children", owner_id=user_a.id)
+        personality = AgentPersonality(
+            name="Cascade Pers",
+            personality_description="Desc",
+            owner_id=user_a.id,
+        )
+        db_session.add(personality)
+        await db_session.flush()
+        agent_id = unique_id("cascade_agent")
+        agent = Agent(
+            id=agent_id,
+            name="Child Student",
+            scenario_id=scenario.id,
+            agent_personality_id=personality.id,
+            owner_id=user_a.id,
+        )
+        db_session.add(agent)
+        feedback = await create_feedback(
+            db_session,
+            scenario.id,
+            feedback_type=FeedbackType.INLINE,
+            owner_id=user_a.id,
+        )
+        await db_session.commit()
+
+        scenario_id = scenario.id
+        feedback_id = feedback.id
+
+        resp = await async_client.delete(
+            f"/api/v1/user-content/scenarios/{scenario_id}",
+            headers=headers_a,
+        )
+        assert resp.status_code == 200
+        db_session.expire_all()
+        assert await db_session.get(Scenario, scenario_id) is None
+        assert await db_session.get(Agent, agent_id) is None
+        assert await db_session.get(Feedback, feedback_id) is None
+
     async def test_cross_tenant_scenario_mutation_blocked(
         self,
         async_client: AsyncClient,

@@ -243,8 +243,13 @@ describe('ChatGraphService', () => {
 
     const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/webm;codecs=opus' });
     const p = lastValueFrom(service.sendAudioTurn(blob, null, 1));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    httpMock.expectOne(`${environment.baseUrl}/api/v1/sessions`).flush({ id: 'run-aud' });
+    let matched = httpMock.match(`${environment.baseUrl}/api/v1/sessions`);
+    for (let attempt = 0; attempt < 50 && matched.length === 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      matched = httpMock.match(`${environment.baseUrl}/api/v1/sessions`);
+    }
+    expect(matched.length).toBe(1);
+    matched[0].flush({ id: 'run-aud' });
     await p;
 
     expect(service.loadedTranscribedText()).toBe('Sage, why parallel?');

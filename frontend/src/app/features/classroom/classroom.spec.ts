@@ -1,7 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
@@ -154,9 +153,8 @@ describe('Classroom', () => {
     await TestBed.configureTestingModule({
       imports: [Classroom],
       providers: [
-        provideHttpClient(withXhr()),
+        provideHttpClient(),
         provideHttpClientTesting(),
-        provideAnimations(),
         provideRouter([]),
         { provide: ChatGraphService, useValue: chatGraphSpy },
         { provide: ScenarioService, useValue: scenarioServiceSpy },
@@ -308,11 +306,9 @@ describe('Classroom', () => {
     const revokeSpy = spyOn(URL, 'revokeObjectURL');
     const createUrlSpy = spyOn(URL, 'createObjectURL').and.returnValue('blob:http://localhost/rec');
 
-    const stub: RecordingStub = stubRecordingBrowserApis(
-      jasmine
-        .createSpy('getUserMedia')
-        .and.callFake(() => Promise.resolve({ getTracks: () => [stub.mockTrack] })),
-    );
+    const getUserMedia = jasmine.createSpy('getUserMedia');
+    const stub = stubRecordingBrowserApis(getUserMedia);
+    getUserMedia.and.callFake(() => Promise.resolve({ getTracks: () => [stub.mockTrack] }));
     cleanups.push(stub.restore);
     chatGraphSpy.sendGraphRequest.and.returnValue(of({} as ChatResponse));
 

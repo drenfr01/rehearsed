@@ -1,12 +1,4 @@
-import {
-  Component,
-  DestroyRef,
-  inject,
-  OnInit,
-  signal,
-  ChangeDetectionStrategy,
-} from '@angular/core';
-
+import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
@@ -37,8 +29,6 @@ import {
 } from '../../shared/dialogs/edit-agent-dialog/edit-agent-dialog';
 import { forkJoin } from 'rxjs';
 
-export { AGENT_DISPLAY_COLORS };
-
 @Component({
   selector: 'app-user-agents',
   imports: [
@@ -57,7 +47,6 @@ export { AGENT_DISPLAY_COLORS };
     LoadingSpinner,
   ],
   templateUrl: './user-agents.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './user-agents.css',
 })
 export class UserAgents implements OnInit {

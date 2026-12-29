@@ -1,7 +1,6 @@
 {
-  "$schema": "https://unpkg.com/knip@5/schema.json",
-  "entry": ["src/app/app.routes.ts", "src/**/*.spec.ts", "e2e/**/*.ts"],
-  "project": ["src/**/*.ts", "e2e/**/*.ts"],
-  "ignore": ["src/environments/environment-example.ts"],
-  "ignoreDependencies": ["tslib", "zone.js"]
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/app/app.routes.ts!"],
+  "project": ["src/**/*.ts!"],
+  "ignore": ["src/environments/environment-example.ts"]
 }

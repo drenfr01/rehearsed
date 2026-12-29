@@ -82,11 +82,7 @@ export class ChatGraphService {
   }
 
   private stripAudioForStorage(messages: Message[]): Message[] {
-    return messages.map((msg) => {
-      const rest: Message = { ...msg };
-      delete rest.audio_base64;
-      return rest;
-    });
+    return messages.map(({ audio_base64: _audio, ...rest }) => rest);
   }
 
   private cacheAudio(audioId: string, audioBase64: string): void {

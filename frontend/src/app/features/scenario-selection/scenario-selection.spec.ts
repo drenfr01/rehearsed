@@ -1,7 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { provideRouter, Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { ScenarioSelection } from './scenario-selection';
@@ -56,9 +55,8 @@ describe('ScenarioSelection', () => {
     await TestBed.configureTestingModule({
       imports: [ScenarioSelection],
       providers: [
-        provideHttpClient(withXhr()),
+        provideHttpClient(),
         provideHttpClientTesting(),
-        provideAnimations(),
         provideRouter([]),
         { provide: ScenarioService, useValue: scenarioSpy },
         { provide: UserContentService, useValue: userContentSpy },

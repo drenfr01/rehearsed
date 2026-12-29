@@ -51,7 +51,7 @@
           [disabled]="form.invalid || isLoading()"
         >
           @if (isLoading()) {
-            <mat-spinner diameter="20" class="inline-spinner"></mat-spinner>
+            <mat-spinner diameter="20" class="inline-spinner" />
             <span class="button-text">Signing in...</span>
           } @else {
             <span class="button-text">Sign In</span>

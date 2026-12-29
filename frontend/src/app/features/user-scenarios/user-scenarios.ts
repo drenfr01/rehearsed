@@ -1,12 +1,4 @@
-import {
-  Component,
-  DestroyRef,
-  inject,
-  OnInit,
-  signal,
-  ChangeDetectionStrategy,
-} from '@angular/core';
-
+import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
@@ -44,7 +36,6 @@ import {
     LoadingSpinner,
   ],
   templateUrl: './user-scenarios.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './user-scenarios.css',
 })
 export class UserScenarios implements OnInit {

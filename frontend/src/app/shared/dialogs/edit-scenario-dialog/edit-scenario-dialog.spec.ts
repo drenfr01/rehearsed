@@ -1,5 +1,4 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { EditScenarioDialog, EditScenarioDialogData } from './edit-scenario-dialog';
 
@@ -26,7 +25,6 @@ describe('EditScenarioDialog', () => {
     await TestBed.configureTestingModule({
       imports: [EditScenarioDialog],
       providers: [
-        provideAnimations(),
         { provide: MatDialogRef, useValue: dialogRefSpy },
         { provide: MAT_DIALOG_DATA, useValue: mockData },
       ],

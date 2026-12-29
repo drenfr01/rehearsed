@@ -175,7 +175,9 @@ export class GeminiLiveService {
 
       this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
 
-      await this.audioContext.audioWorklet.addModule('/worklets/pcm-processor.js');
+      await this.audioContext.audioWorklet.addModule(
+        new URL('worklets/pcm-processor.js', document.baseURI).href,
+      );
 
       this.audioWorkletNode = new AudioWorkletNode(this.audioContext, 'pcm-processor', {
         processorOptions: {

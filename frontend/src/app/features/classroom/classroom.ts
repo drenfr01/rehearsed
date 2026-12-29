@@ -1,12 +1,4 @@
-import {
-  Component,
-  DestroyRef,
-  inject,
-  signal,
-  OnInit,
-  NgZone,
-  ChangeDetectionStrategy,
-} from '@angular/core';
+import { Component, DestroyRef, inject, signal, OnInit, NgZone } from '@angular/core';
 import { Router } from '@angular/router';
 import { ChatGraphService } from '../../core/services/chat-graph.service';
 import { ScenarioService } from '../../core/services/scenario.service';
@@ -24,7 +16,10 @@ import { MatDialog } from '@angular/material/dialog';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ClassroomStatus } from './classroom-status/classroom-status';
-import { ScenarioFeedbackDialog } from './scenario-feedback-dialog/scenario-feedback-dialog';
+import {
+  SessionFeedbackDialog,
+  SessionFeedbackDialogData,
+} from '../../shared/dialogs/session-feedback-dialog/session-feedback-dialog';
 import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
 
 @Component({
@@ -42,7 +37,6 @@ import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
     ClassroomStatus,
   ],
   templateUrl: './classroom.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './classroom.css',
 })
 export class Classroom implements OnInit {
@@ -524,7 +518,13 @@ export class Classroom implements OnInit {
   }
 
   private openFeedbackDialog() {
-    this.dialog.open(ScenarioFeedbackDialog, {
+    const data: SessionFeedbackDialogData = {
+      feedback: this.chatGraphService.loadedSummaryFeedback(),
+      newSessionRoute: '/app/scenario-selection',
+      onBeforeNavigate: () => this.chatGraphService.resetGraphMessages(),
+    };
+    this.dialog.open(SessionFeedbackDialog, {
+      data,
       width: '90vw',
       maxWidth: '1200px',
       height: '90vh',

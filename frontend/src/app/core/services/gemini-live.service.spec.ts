@@ -355,7 +355,7 @@ describe('GeminiLiveService', () => {
       expect(service.isRecording()).toBeTrue();
       const recordingCtx = MockAudioContext.instances[MockAudioContext.instances.length - 1];
       expect(recordingCtx.audioWorklet.addModule).toHaveBeenCalledOnceWith(
-        '/worklets/pcm-processor.js',
+        new URL('worklets/pcm-processor.js', document.baseURI).href,
       );
       expect(capturedProcessorName).toBe('pcm-processor');
 

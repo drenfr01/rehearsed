@@ -1,5 +1,5 @@
 import { fakeAsync, TestBed, tick } from '@angular/core/testing';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { ChatGraphService } from './chat-graph.service';
 import { environment } from '../../../environments/environment';
@@ -12,7 +12,7 @@ describe('ChatGraphService', () => {
   beforeEach(() => {
     localStorage.clear();
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(withXhr()), provideHttpClientTesting()],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
     });
     service = TestBed.inject(ChatGraphService);
     httpTesting = TestBed.inject(HttpTestingController);
@@ -208,7 +208,7 @@ describe('ChatGraphService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(withXhr()), provideHttpClientTesting()],
+        providers: [provideHttpClient(), provideHttpClientTesting()],
       });
       const freshService = TestBed.inject(ChatGraphService);
 
@@ -220,7 +220,7 @@ describe('ChatGraphService', () => {
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
-        providers: [provideHttpClient(withXhr()), provideHttpClientTesting()],
+        providers: [provideHttpClient(), provideHttpClientTesting()],
       });
       const freshService = TestBed.inject(ChatGraphService);
 

@@ -1,12 +1,4 @@
-import {
-  Component,
-  DestroyRef,
-  inject,
-  OnInit,
-  signal,
-  ChangeDetectionStrategy,
-} from '@angular/core';
-
+import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
@@ -46,7 +38,6 @@ import {
     LoadingSpinner,
   ],
   templateUrl: './admin.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './admin.css',
 })
 export class Admin implements OnInit {

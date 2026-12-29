@@ -2,11 +2,11 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
-import { AuthService } from '../../core/services/auth.service';
-import { LoginResponse } from '../../core/models/login-session.model';
+import { TokenResponse } from '@core/api';
+import { AuthService } from '@core/services/auth.service';
 import { Login } from './login.component';
 
-const MOCK_LOGIN_RESPONSE: LoginResponse = {
+const MOCK_LOGIN_RESPONSE: TokenResponse = {
   access_token: 'mock-token',
   token_type: 'bearer',
   expires_at: '2027-01-01T00:00:00Z',
@@ -97,7 +97,7 @@ describe('Login', () => {
   });
 
   it('should display error on failed login and clear it on retry', () => {
-    const retrySubject = new Subject<LoginResponse>();
+    const retrySubject = new Subject<TokenResponse>();
     authServiceSpy.login.and.returnValues(
       throwError(() => new Error('Invalid credentials')),
       retrySubject.asObservable(),
@@ -122,7 +122,7 @@ describe('Login', () => {
   });
 
   it('should ignore duplicate submits while loading', () => {
-    const pendingLogin = new Subject<LoginResponse>();
+    const pendingLogin = new Subject<TokenResponse>();
     authServiceSpy.login.and.returnValue(pendingLogin.asObservable());
 
     setInputValue(getInput('email'), 'user@test.com');

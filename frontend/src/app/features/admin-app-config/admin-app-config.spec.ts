@@ -1,9 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { AdminAppConfig } from './admin-app-config';
 import { environment } from '../../../environments/environment';
+import { AdminAppConfig } from './admin-app-config';
 
 describe('AdminAppConfig', () => {
   let component: AdminAppConfig;
@@ -73,19 +73,21 @@ describe('AdminAppConfig', () => {
     localStorage.clear();
   });
 
-  function flushInit() {
+  async function flushInit() {
     fixture.detectChanges();
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-models`).flush(mockModels);
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-config`).flush(mockConfigs);
+    await fixture.whenStable();
+    fixture.detectChanges();
   }
 
-  it('should create', () => {
-    flushInit();
+  it('should create', async () => {
+    await flushInit();
     expect(component).toBeTruthy();
   });
 
-  it('should load models and all 5 agent configs including voice_ingress', () => {
-    flushInit();
+  it('should load models and all 5 agent configs including voice_ingress', async () => {
+    await flushInit();
     expect(component.llmModels().length).toBe(2);
     expect(component.agentRows().length).toBe(5);
     expect(component.agentRows().map((r) => r.agent_type)).toEqual([
@@ -98,8 +100,8 @@ describe('AdminAppConfig', () => {
     expect(component.isLoading()).toBeFalse();
   });
 
-  it('should clamp thinking level when switching to a model that disallows minimal', () => {
-    flushInit();
+  it('should clamp thinking level when switching to a model that disallows minimal', async () => {
+    await flushInit();
     const voiceRow = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
     expect(voiceRow.selectedThinkingLevel).toBe('minimal');
 
@@ -123,8 +125,8 @@ describe('AdminAppConfig', () => {
     expect(updatedRow.selectedThinkingLevel).toBe('low');
   });
 
-  it('should persist thinking level change for the active model', () => {
-    flushInit();
+  it('should persist thinking level change for the active model', async () => {
+    await flushInit();
     const summaryRow = component.agentRows().find((r) => r.agent_type === 'summary_feedback')!;
     component.onThinkingLevelChange(summaryRow, 'xhigh');
 
@@ -144,8 +146,8 @@ describe('AdminAppConfig', () => {
     expect(updatedRow.selectedThinkingLevel).toBe('xhigh');
   });
 
-  it('should expose allowedThinkingLevels via displayRows computed signal', () => {
-    flushInit();
+  it('should expose allowedThinkingLevels via displayRows computed signal', async () => {
+    await flushInit();
     const summaryDisplay = component
       .displayRows()
       .find((r) => r.agent_type === 'summary_feedback')!;
@@ -154,8 +156,8 @@ describe('AdminAppConfig', () => {
     expect(voiceDisplay.allowedThinkingLevels).toEqual(['minimal', 'low', 'medium', 'high']);
   });
 
-  it('should roll back model and thinking level when update fails', () => {
-    flushInit();
+  it('should roll back model and thinking level when update fails', async () => {
+    await flushInit();
     const voiceRow = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
     component.onModelChange(voiceRow, 2);
 
@@ -173,8 +175,8 @@ describe('AdminAppConfig', () => {
     expect(component.savingAgentType()).toBeNull();
   });
 
-  it('should set savingAgentType during update', () => {
-    flushInit();
+  it('should set savingAgentType during update', async () => {
+    await flushInit();
     const row = component.agentRows()[0];
     component.onModelChange(row, 2);
     expect(component.savingAgentType()).toBe('student_agent');
@@ -188,12 +190,19 @@ describe('AdminAppConfig', () => {
     expect(component.savingAgentType()).toBeNull();
   });
 
-  it('should handle load error gracefully', () => {
+  it('should handle load error gracefully', async () => {
     fixture.detectChanges();
     httpTesting
       .expectOne(`${environment.baseUrl}/api/v1/llm-models`)
       .error(new ProgressEvent('error'));
-    httpTesting.match(`${environment.baseUrl}/api/v1/llm-config`);
+    httpTesting
+      .expectOne(`${environment.baseUrl}/api/v1/llm-config`)
+      .flush({ detail: 'Offline' }, { status: 500, statusText: 'Server Error' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
     expect(component.isLoading()).toBeFalse();
+    expect(component.llmModels()).toEqual([]);
+    expect(component.agentRows()).toEqual([]);
   });
 });

@@ -1,4 +1,5 @@
-import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
@@ -11,14 +12,16 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatDialogModule, MatDialog } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
-import { AdminService } from '../../core/services/admin.service';
-import { User, UserCreate } from '../../core/models/user.model';
+import { UserCreateWritable, UserResponse } from '@core/api';
+import { AdminService } from '@core/services/admin.service';
+import { extractHttpErrorMessage } from '@core/utils/http-error.util';
+import { safeResourceValue, updateResourceValue } from '@core/utils/resource.util';
+import { LoadingSpinner } from '@shared/loading-spinner/loading-spinner';
 import {
   EditUserDialog,
   EditUserDialogData,
   EditUserDialogResult,
-} from '../../shared/dialogs/edit-user-dialog/edit-user-dialog';
+} from '@shared/dialogs/edit-user-dialog/edit-user-dialog';
 
 @Component({
   selector: 'app-admin',
@@ -40,20 +43,31 @@ import {
   templateUrl: './admin.html',
   styleUrl: './admin.css',
 })
-export class Admin implements OnInit {
-  private adminService = inject(AdminService);
-  private destroyRef = inject(DestroyRef);
-  private fb = inject(FormBuilder);
-  private snackBar = inject(MatSnackBar);
-  private dialog = inject(MatDialog);
+export class Admin {
+  private readonly adminService = inject(AdminService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly fb = inject(FormBuilder);
+  private readonly snackBar = inject(MatSnackBar);
+  private readonly dialog = inject(MatDialog);
 
-  users = signal<User[]>([]);
-  pendingUsers = signal<User[]>([]);
-  displayedColumns: string[] = ['id', 'email', 'is_admin', 'is_approved', 'created_at', 'actions'];
-  pendingDisplayedColumns: string[] = ['id', 'email', 'created_at', 'actions'];
-  isLoading = signal(false);
-  isPendingLoading = signal(false);
-  showCreateForm = signal(false);
+  private readonly usersResource = this.adminService.createUsersResource();
+  private readonly pendingUsersResource = this.adminService.createPendingUsersResource();
+
+  readonly users = computed(() => safeResourceValue(this.usersResource, []));
+  readonly pendingUsers = computed(() => safeResourceValue(this.pendingUsersResource, []));
+  readonly isLoading = this.usersResource.isLoading;
+  readonly isPendingLoading = this.pendingUsersResource.isLoading;
+  readonly showCreateForm = signal(false);
+
+  readonly displayedColumns: string[] = [
+    'id',
+    'email',
+    'is_admin',
+    'is_approved',
+    'created_at',
+    'actions',
+  ];
+  readonly pendingDisplayedColumns: string[] = ['id', 'email', 'created_at', 'actions'];
 
   createUserForm: FormGroup;
 
@@ -62,76 +76,64 @@ export class Admin implements OnInit {
       email: ['', [Validators.required, Validators.email]],
       password: ['', [Validators.required, Validators.minLength(8)]],
     });
-  }
 
-  ngOnInit() {
-    this.loadUsers();
-    this.loadPendingUsers();
-  }
-
-  loadUsers() {
-    this.isLoading.set(true);
-    const subscription = this.adminService.getAllUsers().subscribe({
-      next: (users) => {
-        this.users.set(users);
-        this.isLoading.set(false);
-      },
-      error: (error) => {
+    effect(() => {
+      const error = this.usersResource.error();
+      if (error) {
         console.error('Failed to load users', error);
         this.snackBar.open('Failed to load users', 'Close', { duration: 3000 });
-        this.isLoading.set(false);
-      },
+      }
     });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
-  }
 
-  loadPendingUsers() {
-    this.isPendingLoading.set(true);
-    const subscription = this.adminService.getPendingUsers().subscribe({
-      next: (users) => {
-        this.pendingUsers.set(users);
-        this.isPendingLoading.set(false);
-      },
-      error: (error) => {
+    effect(() => {
+      const error = this.pendingUsersResource.error();
+      if (error) {
         console.error('Failed to load pending users', error);
         this.snackBar.open('Failed to load pending users', 'Close', { duration: 3000 });
-        this.isPendingLoading.set(false);
-      },
+      }
     });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
   }
 
   approveUser(userId: number, email: string) {
-    const subscription = this.adminService.approveUser(userId).subscribe({
-      next: (user) => {
-        this.pendingUsers.update((users) => users.filter((u) => u.id !== userId));
-        this.users.update((users) => [...users, user]);
-        this.snackBar.open(`User ${email} approved successfully`, 'Close', { duration: 3000 });
-      },
-      error: (error) => {
-        console.error('Failed to approve user', error);
-        const errorMessage = error.error?.detail || 'Failed to approve user';
-        this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-      },
-    });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
+    this.adminService
+      .approveUser(userId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (user) => {
+          updateResourceValue(this.pendingUsersResource, [], (users) =>
+            users.filter((u) => u.id !== userId),
+          );
+          updateResourceValue(this.usersResource, [], (users) => [...users, user]);
+          this.snackBar.open(`User ${email} approved successfully`, 'Close', { duration: 3000 });
+        },
+        error: (error: unknown) => {
+          console.error('Failed to approve user', error);
+          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to approve user'), 'Close', {
+            duration: 5000,
+          });
+        },
+      });
   }
 
   rejectUser(userId: number, email: string) {
-    if (confirm(`Are you sure you want to reject and delete the pending user ${email}?`)) {
-      const subscription = this.adminService.rejectUser(userId).subscribe({
+    if (!confirm(`Are you sure you want to reject and delete the pending user ${email}?`)) return;
+    this.adminService
+      .rejectUser(userId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
         next: () => {
-          this.pendingUsers.update((users) => users.filter((u) => u.id !== userId));
+          updateResourceValue(this.pendingUsersResource, [], (users) =>
+            users.filter((u) => u.id !== userId),
+          );
           this.snackBar.open(`User ${email} rejected and deleted`, 'Close', { duration: 3000 });
         },
-        error: (error) => {
+        error: (error: unknown) => {
           console.error('Failed to reject user', error);
-          const errorMessage = error.error?.detail || 'Failed to reject user';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
+          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to reject user'), 'Close', {
+            duration: 5000,
+          });
         },
       });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
   }
 
   toggleCreateForm() {
@@ -142,69 +144,83 @@ export class Admin implements OnInit {
   }
 
   createUser() {
-    if (this.createUserForm.valid) {
-      const userData: UserCreate = this.createUserForm.value;
-      const subscription = this.adminService.createUser(userData).subscribe({
+    if (!this.createUserForm.valid) return;
+    const userData: UserCreateWritable = this.createUserForm.value;
+    this.adminService
+      .createUser(userData)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
         next: (user) => {
-          this.users.update((users) => [...users, user]);
+          updateResourceValue(this.usersResource, [], (users) => [...users, user]);
           this.snackBar.open('User created successfully', 'Close', { duration: 3000 });
           this.createUserForm.reset();
           this.showCreateForm.set(false);
         },
-        error: (error) => {
+        error: (error: unknown) => {
           console.error('Failed to create user', error);
-          const errorMessage = error.error?.detail || 'Failed to create user';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
+          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to create user'), 'Close', {
+            duration: 5000,
+          });
         },
       });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
   }
 
-  openEditDialog(user: User) {
+  openEditDialog(user: UserResponse) {
     const dialogData: EditUserDialogData = { user };
     const dialogRef = this.dialog.open(EditUserDialog, {
       width: '500px',
       data: dialogData,
     });
 
-    dialogRef.afterClosed().subscribe((result: EditUserDialogResult | undefined) => {
-      if (result) {
-        this.saveEdit(user.id, result);
-      }
-    });
+    dialogRef
+      .afterClosed()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: EditUserDialogResult | undefined) => {
+        if (result) {
+          this.saveEdit(user.id, result);
+        }
+      });
   }
 
   private saveEdit(userId: number, data: EditUserDialogResult) {
-    const subscription = this.adminService.updateUser(userId, data.email, data.is_admin).subscribe({
-      next: (updatedUser) => {
-        this.users.update((users) => users.map((u) => (u.id === userId ? updatedUser : u)));
-        this.snackBar.open('User updated successfully', 'Close', { duration: 3000 });
-      },
-      error: (error) => {
-        console.error('Failed to update user', error);
-        const errorMessage = error.error?.detail || 'Failed to update user';
-        this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-      },
-    });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
+    this.adminService
+      .updateUser(userId, data.email, data.is_admin)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (updatedUser) => {
+          updateResourceValue(this.usersResource, [], (users) =>
+            users.map((u) => (u.id === userId ? updatedUser : u)),
+          );
+          this.snackBar.open('User updated successfully', 'Close', { duration: 3000 });
+        },
+        error: (error: unknown) => {
+          console.error('Failed to update user', error);
+          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to update user'), 'Close', {
+            duration: 5000,
+          });
+        },
+      });
   }
 
   deleteUser(userId: number, email: string) {
-    if (confirm(`Are you sure you want to delete user ${email}?`)) {
-      const subscription = this.adminService.deleteUser(userId).subscribe({
+    if (!confirm(`Are you sure you want to delete user ${email}?`)) return;
+    this.adminService
+      .deleteUser(userId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
         next: () => {
-          this.users.update((users) => users.filter((u) => u.id !== userId));
+          updateResourceValue(this.usersResource, [], (users) =>
+            users.filter((u) => u.id !== userId),
+          );
           this.snackBar.open('User deleted successfully', 'Close', { duration: 3000 });
         },
-        error: (error) => {
+        error: (error: unknown) => {
           console.error('Failed to delete user', error);
-          const errorMessage = error.error?.detail || 'Failed to delete user';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
+          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to delete user'), 'Close', {
+            duration: 5000,
+          });
         },
       });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
   }
 
   formatDate(dateString: string | null): string {

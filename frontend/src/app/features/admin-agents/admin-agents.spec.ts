@@ -1,9 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { AdminAgents } from './admin-agents';
 import { environment } from '../../../environments/environment';
+import { AdminAgents } from './admin-agents';
 
 describe('AdminAgents', () => {
   let component: AdminAgents;
@@ -26,22 +26,24 @@ describe('AdminAgents', () => {
     httpTesting.verify();
   });
 
-  function flushInit() {
+  async function flushInit() {
     fixture.detectChanges();
     httpTesting.expectOne(`${adminUrl}/agents`).flush([]);
     httpTesting.expectOne(`${adminUrl}/scenarios`).flush([]);
     httpTesting.expectOne(`${adminUrl}/agent-personalities`).flush([]);
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/user-content/agent-voices`).flush([]);
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/avatars`).flush([]);
+    await fixture.whenStable();
+    fixture.detectChanges();
   }
 
-  it('should create', () => {
-    flushInit();
+  it('should create', async () => {
+    await flushInit();
     expect(component).toBeTruthy();
   });
 
-  it('should load all data on init', () => {
-    flushInit();
+  it('should load all data on init', async () => {
+    await flushInit();
     expect(component.agents()).toEqual([]);
     expect(component.scenarios()).toEqual([]);
     expect(component.personalities()).toEqual([]);
@@ -50,15 +52,15 @@ describe('AdminAgents', () => {
     expect(component.isLoading()).toBeFalse();
   });
 
-  it('should toggle create form', () => {
-    flushInit();
+  it('should toggle create form', async () => {
+    await flushInit();
     expect(component.showCreateForm()).toBeFalse();
     component.toggleCreateForm();
     expect(component.showCreateForm()).toBeTrue();
   });
 
-  it('should have create form with required fields', () => {
-    flushInit();
+  it('should have create form with required fields', async () => {
+    await flushInit();
     expect(component.createAgentForm.controls['id']).toBeTruthy();
     expect(component.createAgentForm.controls['name']).toBeTruthy();
     expect(component.createAgentForm.controls['scenario_id']).toBeTruthy();
@@ -67,22 +69,22 @@ describe('AdminAgents', () => {
   });
 
   describe('getScenarioName', () => {
-    it('should return Unknown for missing scenario', () => {
-      flushInit();
+    it('should return Unknown for missing scenario', async () => {
+      await flushInit();
       expect(component.getScenarioName(999)).toBe('Unknown');
     });
   });
 
   describe('getPersonalityName', () => {
-    it('should return Unknown for missing personality', () => {
-      flushInit();
+    it('should return Unknown for missing personality', async () => {
+      await flushInit();
       expect(component.getPersonalityName(999)).toBe('Unknown');
     });
   });
 
   describe('formatDate', () => {
-    it('should return N/A for null', () => {
-      flushInit();
+    it('should return N/A for null', async () => {
+      await flushInit();
       expect(component.formatDate(null)).toBe('N/A');
     });
   });

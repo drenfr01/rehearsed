@@ -1,4 +1,12 @@
-import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  DestroyRef,
+  effect,
+  inject,
+  linkedSignal,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterModule } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -9,15 +17,11 @@ import { MatDividerModule } from '@angular/material/divider';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
-import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
-import { LlmConfigService } from '../../core/services/llm-config.service';
-import {
-  AgentLlmConfig,
-  AgentType,
-  LlmModel,
-  ThinkingLevel,
-} from '../../core/models/llm-config.model';
-import { forkJoin } from 'rxjs';
+import { AgentLlmConfigResponse, AgentType, ThinkingLevel } from '@core/api';
+import { LlmConfigService } from '@core/services/llm-config.service';
+import { extractHttpErrorMessage } from '@core/utils/http-error.util';
+import { safeResourceValue } from '@core/utils/resource.util';
+import { LoadingSpinner } from '@shared/loading-spinner/loading-spinner';
 
 interface AgentConfigRow {
   agent_type: AgentType;
@@ -33,6 +37,14 @@ interface AgentConfigDisplayRow extends AgentConfigRow {
 }
 
 const DEFAULT_THINKING_LEVELS: readonly ThinkingLevel[] = ['low'];
+
+const AGENT_TYPES: readonly AgentType[] = [
+  'student_agent',
+  'student_choice_agent',
+  'voice_ingress',
+  'inline_feedback',
+  'summary_feedback',
+];
 
 const AGENT_LABELS: Record<AgentType, { label: string; description: string; icon: string }> = {
   student_agent: {
@@ -79,15 +91,26 @@ const AGENT_LABELS: Record<AgentType, { label: string; description: string; icon
   templateUrl: './admin-app-config.html',
   styleUrl: './admin-app-config.css',
 })
-export class AdminAppConfig implements OnInit {
-  private llmConfigService = inject(LlmConfigService);
-  private destroyRef = inject(DestroyRef);
-  private snackBar = inject(MatSnackBar);
+export class AdminAppConfig {
+  private readonly llmConfigService = inject(LlmConfigService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly snackBar = inject(MatSnackBar);
 
-  llmModels = signal<LlmModel[]>([]);
-  agentRows = signal<AgentConfigRow[]>([]);
-  isLoading = signal(false);
-  savingAgentType = signal<AgentType | null>(null);
+  private readonly modelsResource = this.llmConfigService.createLlmModelsResource();
+  private readonly configsResource = this.llmConfigService.createAgentLlmConfigsResource();
+  private loadErrorShown = false;
+
+  readonly llmModels = computed(() => safeResourceValue(this.modelsResource, []));
+  readonly isLoading = computed(
+    () => this.modelsResource.isLoading() || this.configsResource.isLoading(),
+  );
+  readonly savingAgentType = signal<AgentType | null>(null);
+
+  readonly agentRows = linkedSignal<AgentLlmConfigResponse[] | null, AgentConfigRow[]>({
+    source: () =>
+      this.configsResource.status() === 'resolved' ? this.configsResource.value() : null,
+    computation: (configs) => (configs === null ? [] : this.buildRows(configs)),
+  });
 
   readonly allowedThinkingLevelsByModel = computed<ReadonlyMap<number, readonly ThinkingLevel[]>>(
     () => new Map(this.llmModels().map((m) => [m.id, m.allowed_thinking_levels])),
@@ -104,50 +127,29 @@ export class AdminAppConfig implements OnInit {
     }));
   });
 
-  ngOnInit() {
-    this.loadData();
+  constructor() {
+    effect(() => {
+      const error = this.modelsResource.error() ?? this.configsResource.error();
+      if (error && !this.loadErrorShown) {
+        this.loadErrorShown = true;
+        console.error('Failed to load LLM config', error);
+        this.snackBar.open('Failed to load LLM configuration', 'Close', { duration: 3000 });
+      } else if (!error) {
+        this.loadErrorShown = false;
+      }
+    });
   }
 
-  loadData() {
-    this.isLoading.set(true);
-    forkJoin({
-      models: this.llmConfigService.getLlmModels(),
-      configs: this.llmConfigService.getAgentLlmConfigs(),
-    })
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: ({ models, configs }) => {
-          this.llmModels.set(models);
-          this.buildRows(configs);
-          this.isLoading.set(false);
-        },
-        error: (error) => {
-          console.error('Failed to load LLM config', error);
-          this.snackBar.open('Failed to load LLM configuration', 'Close', { duration: 3000 });
-          this.isLoading.set(false);
-        },
-      });
-  }
-
-  private buildRows(configs: AgentLlmConfig[]) {
+  private buildRows(configs: AgentLlmConfigResponse[]): AgentConfigRow[] {
     const configMap = new Map(configs.map((c) => [c.agent_type, c]));
-    const agentTypes: AgentType[] = [
-      'student_agent',
-      'student_choice_agent',
-      'voice_ingress',
-      'inline_feedback',
-      'summary_feedback',
-    ];
-    this.agentRows.set(
-      agentTypes.map((t) => ({
-        agent_type: t,
-        label: AGENT_LABELS[t].label,
-        description: AGENT_LABELS[t].description,
-        icon: AGENT_LABELS[t].icon,
-        selectedModelId: configMap.get(t)?.llm_model_id ?? null,
-        selectedThinkingLevel: configMap.get(t)?.thinking_level ?? 'low',
-      })),
-    );
+    return AGENT_TYPES.map((t) => ({
+      agent_type: t,
+      label: AGENT_LABELS[t].label,
+      description: AGENT_LABELS[t].description,
+      icon: AGENT_LABELS[t].icon,
+      selectedModelId: configMap.get(t)?.llm_model_id ?? null,
+      selectedThinkingLevel: configMap.get(t)?.thinking_level ?? 'low',
+    }));
   }
 
   private updateRow(agentType: AgentType, modelId: number | null, thinkingLevel: ThinkingLevel) {
@@ -184,10 +186,10 @@ export class AdminAppConfig implements OnInit {
           );
           this.savingAgentType.set(null);
         },
-        error: (error) => {
+        error: (error: unknown) => {
           console.error('Failed to update LLM config', error);
           this.updateRow(row.agent_type, previousModelId, previousThinkingLevel);
-          const errorMessage = error.error?.detail || 'Failed to update LLM configuration';
+          const errorMessage = extractHttpErrorMessage(error, 'Failed to update LLM configuration');
           this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
           this.savingAgentType.set(null);
         },

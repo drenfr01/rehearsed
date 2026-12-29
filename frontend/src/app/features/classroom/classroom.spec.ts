@@ -1,18 +1,17 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpResourceRef, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { EMPTY, of, throwError } from 'rxjs';
+import { AgentResponse, ScenarioWithOwnerResponse } from '@core/api';
+import { ChatGraphService } from '@core/services/chat-graph.service';
+import { ScenarioService } from '@core/services/scenario.service';
+import { ChatResponse } from '@core/models/chat-graph.model';
 import { Classroom } from './classroom';
-import { ChatGraphService } from '../../core/services/chat-graph.service';
-import { ScenarioService } from '../../core/services/scenario.service';
-import { ChatResponse } from '../../core/models/chat-graph.model';
-import { Agent } from '../../core/models/agent.model';
-import { Scenario } from '../../core/models/scenario.model';
 
-function makeAgent(overrides: Partial<Agent> = {}): Agent {
+function makeAgent(overrides: Partial<AgentResponse> = {}): AgentResponse {
   return {
     id: 'agent-1',
     name: 'Maya',
@@ -30,6 +29,26 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     is_global: true,
     ...overrides,
   };
+}
+
+function makeFakeAgentsResource(agents: AgentResponse[]): HttpResourceRef<AgentResponse[]> {
+  const value = signal(agents);
+  return {
+    value,
+    status: signal('resolved'),
+    error: signal(undefined),
+    isLoading: signal(false),
+    headers: signal(undefined),
+    statusCode: signal(200),
+    progress: signal(undefined),
+    snapshot: signal({ status: 'resolved', value: agents }),
+    hasValue: () => true,
+    reload: () => true,
+    set: (v: AgentResponse[]) => value.set(v),
+    update: (fn: (v: AgentResponse[]) => AgentResponse[]) => value.update(fn),
+    asReadonly: () => value.asReadonly(),
+    destroy: () => undefined,
+  } as unknown as HttpResourceRef<AgentResponse[]>;
 }
 
 interface RecordingStub {
@@ -87,7 +106,7 @@ describe('Classroom', () => {
   let scenarioServiceSpy: jasmine.SpyObj<ScenarioService>;
   let dialogSpy: jasmine.SpyObj<MatDialog>;
   let summaryFeedbackSig: ReturnType<typeof signal<string>>;
-  let currentScenarioSig: ReturnType<typeof signal<Scenario | null>>;
+  let currentScenarioSig: ReturnType<typeof signal<ScenarioWithOwnerResponse | null>>;
   let cleanups: Array<() => void>;
 
   function setTextareaValue(value: string) {
@@ -101,7 +120,7 @@ describe('Classroom', () => {
     localStorage.clear();
     cleanups = [];
     summaryFeedbackSig = signal<string>('');
-    currentScenarioSig = signal<Scenario | null>({
+    currentScenarioSig = signal<ScenarioWithOwnerResponse | null>({
       id: 1,
       name: 'Fish Tank',
       description: 'desc',
@@ -131,13 +150,14 @@ describe('Classroom', () => {
 
     scenarioServiceSpy = jasmine.createSpyObj<ScenarioService>(
       'ScenarioService',
-      ['getAgentsByScenario'],
+      ['createAgentsByScenarioResource'],
       {
         loadedCurrentScenario: currentScenarioSig,
       },
     );
-    scenarioServiceSpy.getAgentsByScenario.and.returnValue(
-      of([
+    scenarioServiceSpy.createAgentsByScenarioResource.and.callFake((scenarioId) => {
+      scenarioId();
+      return makeFakeAgentsResource([
         makeAgent({ name: 'Maya', display_text_color: 'Light Purple', avatar_gcs_uri: 'Maya.jpg' }),
         makeAgent({
           id: 'agent-2',
@@ -145,8 +165,8 @@ describe('Classroom', () => {
           display_text_color: 'Coral',
           avatar_gcs_uri: 'gs://my-bucket/avatars/leo.png',
         }),
-      ]),
-    );
+      ]);
+    });
 
     dialogSpy = jasmine.createSpyObj<MatDialog>('MatDialog', ['open']);
 
@@ -173,7 +193,7 @@ describe('Classroom', () => {
   });
 
   it('loads agent colors and avatars on init', () => {
-    expect(scenarioServiceSpy.getAgentsByScenario).toHaveBeenCalledWith(1);
+    expect(scenarioServiceSpy.createAgentsByScenarioResource).toHaveBeenCalled();
     expect(component.getAgentColorClass('Maya')).toBe('agent-light-purple');
     expect(component.getAgentColorClass('Leo')).toBe('agent-coral');
     expect(component.getAgentColorClass('Unknown')).toBe('agent-teal');
@@ -181,8 +201,8 @@ describe('Classroom', () => {
   });
 
   it('maps remaining agent palette colors and falls back to agent-teal', () => {
-    scenarioServiceSpy.getAgentsByScenario.and.returnValue(
-      of([
+    scenarioServiceSpy.createAgentsByScenarioResource.and.returnValue(
+      makeFakeAgentsResource([
         makeAgent({ id: 'a1', name: 'A', display_text_color: 'teal' }),
         makeAgent({ id: 'a2', name: 'B', display_text_color: 'dark purple' }),
         makeAgent({ id: 'a3', name: 'C', display_text_color: 'mustard' }),

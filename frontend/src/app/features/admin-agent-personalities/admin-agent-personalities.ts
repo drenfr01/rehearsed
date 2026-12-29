@@ -1,4 +1,5 @@
-import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
@@ -10,14 +11,16 @@ import { MatInputModule } from '@angular/material/input';
 import { MatDialogModule, MatDialog } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
-import { AdminService } from '../../core/services/admin.service';
-import { AgentPersonality, AgentPersonalityCreate } from '../../core/models/agent.model';
+import { AgentPersonalityCreate, AgentPersonalityResponse } from '@core/api';
+import { AdminService } from '@core/services/admin.service';
+import { extractHttpErrorMessage } from '@core/utils/http-error.util';
+import { safeResourceValue, updateResourceValue } from '@core/utils/resource.util';
+import { LoadingSpinner } from '@shared/loading-spinner/loading-spinner';
 import {
   EditPersonalityDialog,
   EditPersonalityDialogData,
   EditPersonalityDialogResult,
-} from '../../shared/dialogs/edit-personality-dialog/edit-personality-dialog';
+} from '@shared/dialogs/edit-personality-dialog/edit-personality-dialog';
 
 @Component({
   selector: 'app-admin-agent-personalities',
@@ -38,17 +41,25 @@ import {
   templateUrl: './admin-agent-personalities.html',
   styleUrl: './admin-agent-personalities.css',
 })
-export class AdminAgentPersonalities implements OnInit {
-  private adminService = inject(AdminService);
-  private destroyRef = inject(DestroyRef);
-  private fb = inject(FormBuilder);
-  private snackBar = inject(MatSnackBar);
-  private dialog = inject(MatDialog);
+export class AdminAgentPersonalities {
+  private readonly adminService = inject(AdminService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly fb = inject(FormBuilder);
+  private readonly snackBar = inject(MatSnackBar);
+  private readonly dialog = inject(MatDialog);
 
-  personalities = signal<AgentPersonality[]>([]);
-  displayedColumns: string[] = ['id', 'name', 'personality_description', 'created_at', 'actions'];
-  isLoading = signal(false);
-  showCreateForm = signal(false);
+  private readonly personalitiesResource = this.adminService.createAgentPersonalitiesResource();
+
+  readonly personalities = computed(() => safeResourceValue(this.personalitiesResource, []));
+  readonly isLoading = this.personalitiesResource.isLoading;
+  readonly showCreateForm = signal(false);
+  readonly displayedColumns: string[] = [
+    'id',
+    'name',
+    'personality_description',
+    'created_at',
+    'actions',
+  ];
 
   createPersonalityForm: FormGroup;
 
@@ -57,26 +68,14 @@ export class AdminAgentPersonalities implements OnInit {
       name: ['', [Validators.required, Validators.minLength(2)]],
       personality_description: ['', [Validators.required, Validators.minLength(10)]],
     });
-  }
 
-  ngOnInit() {
-    this.loadPersonalities();
-  }
-
-  loadPersonalities() {
-    this.isLoading.set(true);
-    const subscription = this.adminService.getAllAgentPersonalities().subscribe({
-      next: (personalities) => {
-        this.personalities.set(personalities);
-        this.isLoading.set(false);
-      },
-      error: (error) => {
+    effect(() => {
+      const error = this.personalitiesResource.error();
+      if (error) {
         console.error('Failed to load agent personalities', error);
         this.snackBar.open('Failed to load agent personalities', 'Close', { duration: 3000 });
-        this.isLoading.set(false);
-      },
+      }
     });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
   }
 
   toggleCreateForm() {
@@ -87,73 +86,92 @@ export class AdminAgentPersonalities implements OnInit {
   }
 
   createPersonality() {
-    if (this.createPersonalityForm.valid) {
-      const personalityData: AgentPersonalityCreate = this.createPersonalityForm.value;
-      const subscription = this.adminService.createAgentPersonality(personalityData).subscribe({
+    if (!this.createPersonalityForm.valid) return;
+    const personalityData: AgentPersonalityCreate = this.createPersonalityForm.value;
+    this.adminService
+      .createAgentPersonality(personalityData)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
         next: (personality) => {
-          this.personalities.update((personalities) => [...personalities, personality]);
+          updateResourceValue(this.personalitiesResource, [], (personalities) => [
+            ...personalities,
+            personality,
+          ]);
           this.snackBar.open('Agent personality created successfully', 'Close', { duration: 3000 });
           this.createPersonalityForm.reset();
           this.showCreateForm.set(false);
         },
-        error: (error) => {
+        error: (error: unknown) => {
           console.error('Failed to create agent personality', error);
-          const errorMessage = error.error?.detail || 'Failed to create agent personality';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
+          this.snackBar.open(
+            extractHttpErrorMessage(error, 'Failed to create agent personality'),
+            'Close',
+            { duration: 5000 },
+          );
         },
       });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
   }
 
-  openEditDialog(personality: AgentPersonality) {
+  openEditDialog(personality: AgentPersonalityResponse) {
     const dialogData: EditPersonalityDialogData = { personality };
     const dialogRef = this.dialog.open(EditPersonalityDialog, {
       width: '600px',
       data: dialogData,
     });
 
-    dialogRef.afterClosed().subscribe((result: EditPersonalityDialogResult | undefined) => {
-      if (result) {
-        this.saveEdit(personality.id, result);
-      }
-    });
+    dialogRef
+      .afterClosed()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: EditPersonalityDialogResult | undefined) => {
+        if (result) {
+          this.saveEdit(personality.id, result);
+        }
+      });
   }
 
   private saveEdit(personalityId: number, data: EditPersonalityDialogResult) {
-    const subscription = this.adminService.updateAgentPersonality(personalityId, data).subscribe({
-      next: (updatedPersonality) => {
-        this.personalities.update((personalities) =>
-          personalities.map((p) => (p.id === personalityId ? updatedPersonality : p)),
-        );
-        this.snackBar.open('Agent personality updated successfully', 'Close', { duration: 3000 });
-      },
-      error: (error) => {
-        console.error('Failed to update agent personality', error);
-        const errorMessage = error.error?.detail || 'Failed to update agent personality';
-        this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-      },
-    });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
+    this.adminService
+      .updateAgentPersonality(personalityId, data)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (updatedPersonality) => {
+          updateResourceValue(this.personalitiesResource, [], (personalities) =>
+            personalities.map((p) => (p.id === personalityId ? updatedPersonality : p)),
+          );
+          this.snackBar.open('Agent personality updated successfully', 'Close', { duration: 3000 });
+        },
+        error: (error: unknown) => {
+          console.error('Failed to update agent personality', error);
+          this.snackBar.open(
+            extractHttpErrorMessage(error, 'Failed to update agent personality'),
+            'Close',
+            { duration: 5000 },
+          );
+        },
+      });
   }
 
   deletePersonality(personalityId: number, name: string) {
-    if (confirm(`Are you sure you want to delete agent personality "${name}"?`)) {
-      const subscription = this.adminService.deleteAgentPersonality(personalityId).subscribe({
+    if (!confirm(`Are you sure you want to delete agent personality "${name}"?`)) return;
+    this.adminService
+      .deleteAgentPersonality(personalityId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
         next: () => {
-          this.personalities.update((personalities) =>
+          updateResourceValue(this.personalitiesResource, [], (personalities) =>
             personalities.filter((p) => p.id !== personalityId),
           );
           this.snackBar.open('Agent personality deleted successfully', 'Close', { duration: 3000 });
         },
-        error: (error) => {
+        error: (error: unknown) => {
           console.error('Failed to delete agent personality', error);
-          const errorMessage = error.error?.detail || 'Failed to delete agent personality';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
+          this.snackBar.open(
+            extractHttpErrorMessage(error, 'Failed to delete agent personality'),
+            'Close',
+            { duration: 5000 },
+          );
         },
       });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
   }
 
   formatDate(dateString: string | null | undefined): string {

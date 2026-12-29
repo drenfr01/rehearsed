@@ -1,4 +1,5 @@
-import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
@@ -11,23 +12,18 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatDialogModule, MatDialog } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
-import { UserContentService } from '../../core/services/user-content.service';
-import { ScenarioService } from '../../core/services/scenario.service';
-import {
-  AGENT_DISPLAY_COLORS,
-  Agent,
-  AgentCreate,
-  AgentPersonality,
-  AgentVoice,
-} from '../../core/models/agent.model';
-import { Scenario } from '../../core/models/scenario.model';
+import { AgentCreate, AgentResponse } from '@core/api';
+import { ScenarioService } from '@core/services/scenario.service';
+import { UserContentService } from '@core/services/user-content.service';
+import { AGENT_DISPLAY_COLORS } from '@core/utils/agent-display-colors.util';
+import { extractHttpErrorMessage } from '@core/utils/http-error.util';
+import { safeResourceValue, updateResourceValue } from '@core/utils/resource.util';
+import { LoadingSpinner } from '@shared/loading-spinner/loading-spinner';
 import {
   EditAgentDialog,
   EditAgentDialogData,
   EditAgentDialogResult,
-} from '../../shared/dialogs/edit-agent-dialog/edit-agent-dialog';
-import { forkJoin } from 'rxjs';
+} from '@shared/dialogs/edit-agent-dialog/edit-agent-dialog';
 
 @Component({
   selector: 'app-user-agents',
@@ -49,20 +45,35 @@ import { forkJoin } from 'rxjs';
   templateUrl: './user-agents.html',
   styleUrl: './user-agents.css',
 })
-export class UserAgents implements OnInit {
-  private userContentService = inject(UserContentService);
-  private scenarioService = inject(ScenarioService);
-  private destroyRef = inject(DestroyRef);
-  private fb = inject(FormBuilder);
-  private snackBar = inject(MatSnackBar);
-  private dialog = inject(MatDialog);
+export class UserAgents {
+  private readonly userContentService = inject(UserContentService);
+  private readonly scenarioService = inject(ScenarioService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly fb = inject(FormBuilder);
+  private readonly snackBar = inject(MatSnackBar);
+  private readonly dialog = inject(MatDialog);
 
-  agents = signal<Agent[]>([]);
-  scenarios = signal<Scenario[]>([]);
-  personalities = signal<AgentPersonality[]>([]);
-  voices = signal<AgentVoice[]>([]);
-  displayColors = AGENT_DISPLAY_COLORS;
-  displayedColumns: string[] = [
+  private readonly agentsResource = this.userContentService.createMyAgentsResource();
+  private readonly scenariosResource = this.scenarioService.createScenariosResource();
+  private readonly personalitiesResource =
+    this.userContentService.createMyAgentPersonalitiesResource();
+  private readonly voicesResource = this.userContentService.createAgentVoicesResource();
+  private loadErrorShown = false;
+
+  readonly agents = computed(() => safeResourceValue(this.agentsResource, []));
+  readonly scenarios = computed(() => safeResourceValue(this.scenariosResource, []));
+  readonly personalities = computed(() => safeResourceValue(this.personalitiesResource, []));
+  readonly voices = computed(() => safeResourceValue(this.voicesResource, []));
+  readonly isLoading = computed(
+    () =>
+      this.agentsResource.isLoading() ||
+      this.scenariosResource.isLoading() ||
+      this.personalitiesResource.isLoading() ||
+      this.voicesResource.isLoading(),
+  );
+  readonly displayColors = AGENT_DISPLAY_COLORS;
+  readonly showCreateForm = signal(false);
+  readonly displayedColumns: string[] = [
     'id',
     'name',
     'scenario',
@@ -71,8 +82,6 @@ export class UserAgents implements OnInit {
     'created_at',
     'actions',
   ];
-  isLoading = signal(false);
-  showCreateForm = signal(false);
 
   createAgentForm: FormGroup;
 
@@ -89,33 +98,20 @@ export class UserAgents implements OnInit {
       constraints: [''],
       context: [''],
     });
-  }
 
-  ngOnInit() {
-    this.loadData();
-  }
-
-  loadData() {
-    this.isLoading.set(true);
-
-    forkJoin({
-      agents: this.userContentService.getMyAgents(),
-      scenarios: this.scenarioService.getScenarios(),
-      personalities: this.userContentService.getMyAgentPersonalities(),
-      voices: this.userContentService.getAgentVoices(),
-    }).subscribe({
-      next: (data) => {
-        this.agents.set(data.agents);
-        this.scenarios.set(data.scenarios);
-        this.personalities.set(data.personalities);
-        this.voices.set(data.voices);
-        this.isLoading.set(false);
-      },
-      error: (error) => {
+    effect(() => {
+      const error =
+        this.agentsResource.error() ??
+        this.scenariosResource.error() ??
+        this.personalitiesResource.error() ??
+        this.voicesResource.error();
+      if (error && !this.loadErrorShown) {
+        this.loadErrorShown = true;
         console.error('Failed to load data', error);
         this.snackBar.open('Failed to load data', 'Close', { duration: 3000 });
-        this.isLoading.set(false);
-      },
+      } else if (!error) {
+        this.loadErrorShown = false;
+      }
     });
   }
 
@@ -127,26 +123,28 @@ export class UserAgents implements OnInit {
   }
 
   createAgent() {
-    if (this.createAgentForm.valid) {
-      const agentData: AgentCreate = this.createAgentForm.value;
-      const subscription = this.userContentService.createAgent(agentData).subscribe({
+    if (!this.createAgentForm.valid) return;
+    const agentData: AgentCreate = this.createAgentForm.value;
+    this.userContentService
+      .createAgent(agentData)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
         next: (agent) => {
-          this.agents.update((agents) => [...agents, agent]);
+          updateResourceValue(this.agentsResource, [], (agents) => [...agents, agent]);
           this.snackBar.open('Agent created successfully', 'Close', { duration: 3000 });
           this.createAgentForm.reset();
           this.showCreateForm.set(false);
         },
-        error: (error) => {
+        error: (error: unknown) => {
           console.error('Failed to create agent', error);
-          const errorMessage = error.error?.detail || 'Failed to create agent';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
+          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to create agent'), 'Close', {
+            duration: 5000,
+          });
         },
       });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
   }
 
-  openEditDialog(agent: Agent) {
+  openEditDialog(agent: AgentResponse) {
     const dialogData: EditAgentDialogData = {
       agent,
       scenarios: this.scenarios(),
@@ -159,43 +157,55 @@ export class UserAgents implements OnInit {
       data: dialogData,
     });
 
-    dialogRef.afterClosed().subscribe((result: EditAgentDialogResult | undefined) => {
-      if (result) {
-        this.saveEdit(agent.id, result);
-      }
-    });
+    dialogRef
+      .afterClosed()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: EditAgentDialogResult | undefined) => {
+        if (result) {
+          this.saveEdit(agent.id, result);
+        }
+      });
   }
 
   private saveEdit(agentId: string, data: EditAgentDialogResult) {
-    const subscription = this.userContentService.updateAgent(agentId, data).subscribe({
-      next: (updatedAgent) => {
-        this.agents.update((agents) => agents.map((a) => (a.id === agentId ? updatedAgent : a)));
-        this.snackBar.open('Agent updated successfully', 'Close', { duration: 3000 });
-      },
-      error: (error) => {
-        console.error('Failed to update agent', error);
-        const errorMessage = error.error?.detail || 'Failed to update agent';
-        this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-      },
-    });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
+    this.userContentService
+      .updateAgent(agentId, data)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (updatedAgent) => {
+          updateResourceValue(this.agentsResource, [], (agents) =>
+            agents.map((a) => (a.id === agentId ? updatedAgent : a)),
+          );
+          this.snackBar.open('Agent updated successfully', 'Close', { duration: 3000 });
+        },
+        error: (error: unknown) => {
+          console.error('Failed to update agent', error);
+          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to update agent'), 'Close', {
+            duration: 5000,
+          });
+        },
+      });
   }
 
   deleteAgent(agentId: string, name: string) {
-    if (confirm(`Are you sure you want to delete agent "${name}"?`)) {
-      const subscription = this.userContentService.deleteAgent(agentId).subscribe({
+    if (!confirm(`Are you sure you want to delete agent "${name}"?`)) return;
+    this.userContentService
+      .deleteAgent(agentId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
         next: () => {
-          this.agents.update((agents) => agents.filter((a) => a.id !== agentId));
+          updateResourceValue(this.agentsResource, [], (agents) =>
+            agents.filter((a) => a.id !== agentId),
+          );
           this.snackBar.open('Agent deleted successfully', 'Close', { duration: 3000 });
         },
-        error: (error) => {
+        error: (error: unknown) => {
           console.error('Failed to delete agent', error);
-          const errorMessage = error.error?.detail || 'Failed to delete agent';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
+          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to delete agent'), 'Close', {
+            duration: 5000,
+          });
         },
       });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
   }
 
   getScenarioName(scenarioId: number): string {

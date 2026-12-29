@@ -1,15 +1,16 @@
-import { TestBed } from '@angular/core/testing';
+import { ApplicationRef, signal } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { ScenarioService } from './scenario.service';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { AgentResponse, ScenarioWithOwnerResponse } from '@core/api';
 import { environment } from '../../../environments/environment';
-import { Scenario } from '../models/scenario.model';
+import { ScenarioService } from './scenario.service';
 
 describe('ScenarioService', () => {
   let service: ScenarioService;
   let httpTesting: HttpTestingController;
 
-  const mockScenario: Scenario = {
+  const mockScenario: ScenarioWithOwnerResponse = {
     id: 1,
     name: 'Test Scenario',
     description: 'A test scenario',
@@ -37,27 +38,69 @@ describe('ScenarioService', () => {
     expect(service).toBeTruthy();
   });
 
-  it('should start with empty scenarios', () => {
-    expect(service.loadedScenarios()).toEqual([]);
-  });
-
   it('should start with null current scenario when nothing stored', () => {
     expect(service.loadedCurrentScenario()).toBeNull();
   });
 
-  describe('getScenarios', () => {
-    it('should fetch scenarios and update signal', () => {
+  describe('createScenariosResource', () => {
+    it('should fetch scenarios reactively from /scenario/get-all', async () => {
       const mockScenarios = [mockScenario];
 
-      service.getScenarios().subscribe((scenarios) => {
-        expect(scenarios).toEqual(mockScenarios);
-      });
+      const resource = TestBed.runInInjectionContext(() => service.createScenariosResource());
+      TestBed.tick();
 
       const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/get-all`);
       expect(req.request.method).toBe('GET');
       req.flush(mockScenarios);
+      await TestBed.inject(ApplicationRef).whenStable();
 
-      expect(service.loadedScenarios()).toEqual(mockScenarios);
+      expect(resource.value()).toEqual(mockScenarios);
+    });
+  });
+
+  describe('createAgentsByScenarioResource', () => {
+    it('should stay idle when scenarioId is null and fetch reactively on id changes', async () => {
+      const scenarioId = signal<number | null>(null);
+      const mockAgents: AgentResponse[] = [
+        {
+          id: 'a1',
+          name: 'Agent1',
+          scenario_id: 1,
+          agent_personality_id: 1,
+          voice: 'Aoede',
+          display_text_color: 'teal',
+          objective: '',
+          instructions: '',
+          constraints: '',
+          context: '',
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ];
+
+      const resource = TestBed.runInInjectionContext(() =>
+        service.createAgentsByScenarioResource(scenarioId),
+      );
+      TestBed.tick();
+      httpTesting.expectNone(`${environment.baseUrl}/api/v1/scenario/1/agents`);
+      expect(resource.value()).toEqual([]);
+
+      scenarioId.set(1);
+      TestBed.tick();
+
+      const req1 = httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/1/agents`);
+      expect(req1.request.method).toBe('GET');
+      req1.flush(mockAgents);
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value()).toEqual(mockAgents);
+
+      scenarioId.set(2);
+      TestBed.tick();
+
+      const req2 = httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/2/agents`);
+      expect(req2.request.method).toBe('GET');
+      req2.flush([]);
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value()).toEqual([]);
     });
   });
 
@@ -73,20 +116,6 @@ describe('ScenarioService', () => {
       req.flush(mockScenario);
 
       expect(service.loadedCurrentScenario()).toEqual(mockScenario);
-    });
-  });
-
-  describe('getAgentsByScenario', () => {
-    it('should fetch agents for a scenario', () => {
-      const mockAgents = [{ id: 'a1', name: 'Agent1', scenario_id: 1 }];
-
-      service.getAgentsByScenario(1).subscribe((agents) => {
-        expect(agents.length).toBe(1);
-      });
-
-      const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/1/agents`);
-      expect(req.request.method).toBe('GET');
-      req.flush(mockAgents);
     });
   });
 

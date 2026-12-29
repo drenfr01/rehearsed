@@ -7,20 +7,20 @@ import { MatInputModule } from '@angular/material/input';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSelectModule } from '@angular/material/select';
 import {
-  AGENT_DISPLAY_COLORS,
-  Agent,
-  AgentPersonality,
-  AgentVoice,
-  Avatar,
-} from '../../../core/models/agent.model';
-import { Scenario } from '../../../core/models/scenario.model';
+  AgentPersonalityResponse,
+  AgentResponse,
+  AgentVoiceResponse,
+  AvatarResponse,
+  ScenarioWithOwnerResponse,
+} from '@core/api';
+import { AGENT_DISPLAY_COLORS } from '@core/utils/agent-display-colors.util';
 
 export interface EditAgentDialogData {
-  agent: Agent;
-  scenarios: Scenario[];
-  personalities: AgentPersonality[];
-  voices: AgentVoice[];
-  avatars?: Avatar[];
+  agent: AgentResponse;
+  scenarios: ScenarioWithOwnerResponse[];
+  personalities: AgentPersonalityResponse[];
+  voices: AgentVoiceResponse[];
+  avatars?: AvatarResponse[];
 }
 
 export interface EditAgentDialogResult {

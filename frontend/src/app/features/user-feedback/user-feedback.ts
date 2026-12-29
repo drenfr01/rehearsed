@@ -1,4 +1,5 @@
-import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, DestroyRef, effect, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterModule } from '@angular/router';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
@@ -12,17 +13,17 @@ import { MatDialogModule, MatDialog } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatChipsModule } from '@angular/material/chips';
-import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
-import { UserContentService } from '../../core/services/user-content.service';
-import { ScenarioService } from '../../core/services/scenario.service';
-import { Feedback, FeedbackCreate, FeedbackType } from '../../core/models/feedback.model';
-import { Scenario } from '../../core/models/scenario.model';
+import { FeedbackCreate, FeedbackResponse, FeedbackType } from '@core/api';
+import { ScenarioService } from '@core/services/scenario.service';
+import { UserContentService } from '@core/services/user-content.service';
+import { extractHttpErrorMessage } from '@core/utils/http-error.util';
+import { safeResourceValue, updateResourceValue } from '@core/utils/resource.util';
+import { LoadingSpinner } from '@shared/loading-spinner/loading-spinner';
 import {
   EditFeedbackDialog,
   EditFeedbackDialogData,
   EditFeedbackDialogResult,
-} from '../../shared/dialogs/edit-feedback-dialog/edit-feedback-dialog';
-import { forkJoin } from 'rxjs';
+} from '@shared/dialogs/edit-feedback-dialog/edit-feedback-dialog';
 
 @Component({
   selector: 'app-user-feedback',
@@ -45,17 +46,26 @@ import { forkJoin } from 'rxjs';
   templateUrl: './user-feedback.html',
   styleUrl: './user-feedback.css',
 })
-export class UserFeedback implements OnInit {
-  private userContentService = inject(UserContentService);
-  private scenarioService = inject(ScenarioService);
-  private destroyRef = inject(DestroyRef);
-  private fb = inject(FormBuilder);
-  private snackBar = inject(MatSnackBar);
-  private dialog = inject(MatDialog);
+export class UserFeedback {
+  private readonly userContentService = inject(UserContentService);
+  private readonly scenarioService = inject(ScenarioService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly fb = inject(FormBuilder);
+  private readonly snackBar = inject(MatSnackBar);
+  private readonly dialog = inject(MatDialog);
 
-  feedbacks = signal<Feedback[]>([]);
-  scenarios = signal<Scenario[]>([]);
-  displayedColumns: string[] = [
+  private readonly feedbacksResource = this.userContentService.createMyFeedbackResource();
+  private readonly scenariosResource = this.scenarioService.createScenariosResource();
+  private loadErrorShown = false;
+
+  readonly feedbacks = computed(() => safeResourceValue(this.feedbacksResource, []));
+  readonly scenarios = computed(() => safeResourceValue(this.scenariosResource, []));
+  readonly isLoading = computed(
+    () => this.feedbacksResource.isLoading() || this.scenariosResource.isLoading(),
+  );
+  readonly showCreateForm = signal(false);
+  readonly feedbackTypes: FeedbackType[] = ['inline', 'summary'];
+  readonly displayedColumns: string[] = [
     'id',
     'feedback_type',
     'scenario',
@@ -63,9 +73,6 @@ export class UserFeedback implements OnInit {
     'created_at',
     'actions',
   ];
-  isLoading = signal(false);
-  showCreateForm = signal(false);
-  feedbackTypes: FeedbackType[] = ['inline', 'summary'];
 
   createFeedbackForm: FormGroup;
 
@@ -79,32 +86,17 @@ export class UserFeedback implements OnInit {
       context: ['', [Validators.required, Validators.minLength(1)]],
       output_format: [''],
     });
-  }
 
-  ngOnInit() {
-    this.loadData();
-  }
-
-  loadData() {
-    this.isLoading.set(true);
-
-    const subscription = forkJoin({
-      feedbacks: this.userContentService.getMyFeedback(),
-      scenarios: this.scenarioService.getScenarios(),
-    }).subscribe({
-      next: (data) => {
-        this.feedbacks.set(data.feedbacks);
-        this.scenarios.set(data.scenarios);
-        this.isLoading.set(false);
-      },
-      error: (error) => {
+    effect(() => {
+      const error = this.feedbacksResource.error() ?? this.scenariosResource.error();
+      if (error && !this.loadErrorShown) {
+        this.loadErrorShown = true;
         console.error('Failed to load data', error);
         this.snackBar.open('Failed to load data', 'Close', { duration: 3000 });
-        this.isLoading.set(false);
-      },
+      } else if (!error) {
+        this.loadErrorShown = false;
+      }
     });
-
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
   }
 
   toggleCreateForm() {
@@ -115,26 +107,28 @@ export class UserFeedback implements OnInit {
   }
 
   createFeedback() {
-    if (this.createFeedbackForm.valid) {
-      const feedbackData: FeedbackCreate = this.createFeedbackForm.value;
-      const subscription = this.userContentService.createFeedback(feedbackData).subscribe({
+    if (!this.createFeedbackForm.valid) return;
+    const feedbackData: FeedbackCreate = this.createFeedbackForm.value;
+    this.userContentService
+      .createFeedback(feedbackData)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
         next: (feedback) => {
-          this.feedbacks.update((feedbacks) => [...feedbacks, feedback]);
+          updateResourceValue(this.feedbacksResource, [], (feedbacks) => [...feedbacks, feedback]);
           this.snackBar.open('Feedback created successfully', 'Close', { duration: 3000 });
           this.createFeedbackForm.reset({ feedback_type: 'inline', scenario_id: null });
           this.showCreateForm.set(false);
         },
-        error: (error) => {
+        error: (error: unknown) => {
           console.error('Failed to create feedback', error);
-          const errorMessage = error.error?.detail || 'Failed to create feedback';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
+          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to create feedback'), 'Close', {
+            duration: 5000,
+          });
         },
       });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
   }
 
-  openEditDialog(feedback: Feedback) {
+  openEditDialog(feedback: FeedbackResponse) {
     const dialogData: EditFeedbackDialogData = {
       feedback,
       scenarios: this.scenarios(),
@@ -145,45 +139,55 @@ export class UserFeedback implements OnInit {
       data: dialogData,
     });
 
-    dialogRef.afterClosed().subscribe((result: EditFeedbackDialogResult | undefined) => {
-      if (result) {
-        this.saveEdit(feedback.id, result);
-      }
-    });
+    dialogRef
+      .afterClosed()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: EditFeedbackDialogResult | undefined) => {
+        if (result) {
+          this.saveEdit(feedback.id, result);
+        }
+      });
   }
 
   private saveEdit(feedbackId: number, data: EditFeedbackDialogResult) {
-    const subscription = this.userContentService.updateFeedback(feedbackId, data).subscribe({
-      next: (updatedFeedback) => {
-        this.feedbacks.update((feedbacks) =>
-          feedbacks.map((f) => (f.id === feedbackId ? updatedFeedback : f)),
-        );
-        this.snackBar.open('Feedback updated successfully', 'Close', { duration: 3000 });
-      },
-      error: (error) => {
-        console.error('Failed to update feedback', error);
-        const errorMessage = error.error?.detail || 'Failed to update feedback';
-        this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-      },
-    });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
+    this.userContentService
+      .updateFeedback(feedbackId, data)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (updatedFeedback) => {
+          updateResourceValue(this.feedbacksResource, [], (feedbacks) =>
+            feedbacks.map((f) => (f.id === feedbackId ? updatedFeedback : f)),
+          );
+          this.snackBar.open('Feedback updated successfully', 'Close', { duration: 3000 });
+        },
+        error: (error: unknown) => {
+          console.error('Failed to update feedback', error);
+          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to update feedback'), 'Close', {
+            duration: 5000,
+          });
+        },
+      });
   }
 
   deleteFeedback(feedbackId: number, feedbackType: FeedbackType) {
-    if (confirm(`Are you sure you want to delete the "${feedbackType}" feedback?`)) {
-      const subscription = this.userContentService.deleteFeedback(feedbackId).subscribe({
+    if (!confirm(`Are you sure you want to delete the "${feedbackType}" feedback?`)) return;
+    this.userContentService
+      .deleteFeedback(feedbackId)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
         next: () => {
-          this.feedbacks.update((feedbacks) => feedbacks.filter((f) => f.id !== feedbackId));
+          updateResourceValue(this.feedbacksResource, [], (feedbacks) =>
+            feedbacks.filter((f) => f.id !== feedbackId),
+          );
           this.snackBar.open('Feedback deleted successfully', 'Close', { duration: 3000 });
         },
-        error: (error) => {
+        error: (error: unknown) => {
           console.error('Failed to delete feedback', error);
-          const errorMessage = error.error?.detail || 'Failed to delete feedback';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
+          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to delete feedback'), 'Close', {
+            duration: 5000,
+          });
         },
       });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
   }
 
   getFeedbackTypeLabel(type: FeedbackType): string {

@@ -6,12 +6,16 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSelectModule } from '@angular/material/select';
-import { Feedback, FeedbackType, FeedbackUpdate } from '../../../core/models/feedback.model';
-import { Scenario } from '../../../core/models/scenario.model';
+import {
+  FeedbackResponse,
+  FeedbackType,
+  FeedbackUpdate,
+  ScenarioWithOwnerResponse,
+} from '@core/api';
 
 export interface EditFeedbackDialogData {
-  feedback: Feedback;
-  scenarios: Scenario[];
+  feedback: FeedbackResponse;
+  scenarios: ScenarioWithOwnerResponse[];
 }
 
 export type EditFeedbackDialogResult = FeedbackUpdate;

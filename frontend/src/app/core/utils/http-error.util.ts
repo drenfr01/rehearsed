@@ -12,8 +12,13 @@ export function extractHttpErrorMessage(err: unknown, fallback: string): string 
     }
     return err.message || fallback;
   }
-  if (err instanceof Error && err.message.trim().length > 0) {
-    return err.message;
+  if (err instanceof Error) {
+    if (err.cause instanceof HttpErrorResponse) {
+      return extractHttpErrorMessage(err.cause, fallback);
+    }
+    if (err.message.trim().length > 0) {
+      return err.message;
+    }
   }
   return fallback;
 }

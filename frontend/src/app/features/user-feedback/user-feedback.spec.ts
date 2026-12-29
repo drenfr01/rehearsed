@@ -1,9 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { UserFeedback } from './user-feedback';
 import { environment } from '../../../environments/environment';
+import { UserFeedback } from './user-feedback';
 
 describe('UserFeedback', () => {
   let component: UserFeedback;
@@ -27,60 +27,62 @@ describe('UserFeedback', () => {
     localStorage.clear();
   });
 
-  function flushInit() {
+  async function flushInit() {
     fixture.detectChanges();
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/user-content/feedback`).flush([]);
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/get-all`).flush([]);
+    await fixture.whenStable();
+    fixture.detectChanges();
   }
 
-  it('should create', () => {
-    flushInit();
+  it('should create', async () => {
+    await flushInit();
     expect(component).toBeTruthy();
   });
 
-  it('should load data on init', () => {
-    flushInit();
+  it('should load data on init', async () => {
+    await flushInit();
     expect(component.feedbacks()).toEqual([]);
     expect(component.scenarios()).toEqual([]);
     expect(component.isLoading()).toBeFalse();
   });
 
-  it('should toggle create form', () => {
-    flushInit();
+  it('should toggle create form', async () => {
+    await flushInit();
     component.toggleCreateForm();
     expect(component.showCreateForm()).toBeTrue();
   });
 
   describe('getFeedbackTypeLabel', () => {
-    it('should map types correctly', () => {
-      flushInit();
+    it('should map types correctly', async () => {
+      await flushInit();
       expect(component.getFeedbackTypeLabel('inline')).toBe('Inline');
       expect(component.getFeedbackTypeLabel('summary')).toBe('Summary');
     });
   });
 
   describe('truncateText', () => {
-    it('should return dash for empty', () => {
-      flushInit();
+    it('should return dash for empty', async () => {
+      await flushInit();
       expect(component.truncateText('')).toBe('-');
     });
 
-    it('should truncate at custom length', () => {
-      flushInit();
+    it('should truncate at custom length', async () => {
+      await flushInit();
       expect(component.truncateText('abcdefghij', 5)).toBe('abcde...');
     });
   });
 
   describe('getScenarioName', () => {
-    it('should return Unknown for missing', () => {
-      flushInit();
+    it('should return Unknown for missing', async () => {
+      await flushInit();
       expect(component.getScenarioName(1)).toBe('Unknown');
     });
   });
 
   describe('formatDate', () => {
-    it('should return N/A for null', () => {
-      flushInit();
+    it('should return N/A for null', async () => {
+      await flushInit();
       expect(component.formatDate(null)).toBe('N/A');
     });
   });

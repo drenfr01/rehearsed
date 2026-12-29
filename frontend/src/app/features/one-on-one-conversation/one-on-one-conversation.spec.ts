@@ -1,14 +1,14 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpResourceRef, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter, ActivatedRoute, Router } from '@angular/router';
 import { signal } from '@angular/core';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { of } from 'rxjs';
+import { AgentResponse } from '@core/api';
+import { GeminiLiveService, TranscriptEntry } from '@core/services/gemini-live.service';
+import { ScenarioService } from '@core/services/scenario.service';
 import { OneOnOneConversation } from './one-on-one-conversation';
-import { GeminiLiveService, TranscriptEntry } from '../../core/services/gemini-live.service';
-import { ScenarioService } from '../../core/services/scenario.service';
-import { Agent } from '../../core/models/agent.model';
 
 function createFixture(queryParams: Record<string, string>) {
   const transcriptSig = signal<TranscriptEntry[]>([]);
@@ -38,7 +38,7 @@ function createFixture(queryParams: Record<string, string>) {
   geminiSpy.connect.and.resolveTo();
   geminiSpy.generateSummaryFeedback.and.resolveTo('Great 1-on-1!');
 
-  const agent: Agent = {
+  const agent: AgentResponse = {
     id: 'agent-1',
     name: 'Maya',
     scenario_id: 1,
@@ -55,14 +55,24 @@ function createFixture(queryParams: Record<string, string>) {
     is_global: true,
   };
 
+  const agentsValue = signal<AgentResponse[]>([agent]);
+  const fakeAgentsResource = {
+    value: agentsValue,
+    status: signal('resolved'),
+    error: signal(undefined),
+    isLoading: signal(false),
+    hasValue: () => true,
+    reload: () => true,
+  } as unknown as HttpResourceRef<AgentResponse[]>;
+
   const scenarioSpy = jasmine.createSpyObj<ScenarioService>(
     'ScenarioService',
-    ['getAgentsByScenario'],
+    ['createAgentsByScenarioResource'],
     {
       loadedCurrentScenario: signal(null),
     },
   );
-  scenarioSpy.getAgentsByScenario.and.returnValue(of([agent]));
+  scenarioSpy.createAgentsByScenarioResource.and.returnValue(fakeAgentsResource);
 
   const dialogSpy = jasmine.createSpyObj<MatDialog>('MatDialog', ['open']);
   dialogSpy.open.and.returnValue({

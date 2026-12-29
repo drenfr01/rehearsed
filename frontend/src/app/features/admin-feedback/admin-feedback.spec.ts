@@ -1,9 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { AdminFeedback } from './admin-feedback';
 import { environment } from '../../../environments/environment';
+import { AdminFeedback } from './admin-feedback';
 
 describe('AdminFeedback', () => {
   let component: AdminFeedback;
@@ -27,31 +27,33 @@ describe('AdminFeedback', () => {
     localStorage.clear();
   });
 
-  function flushInit() {
+  async function flushInit() {
     fixture.detectChanges();
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/admin/feedback`).flush([]);
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/get-all`).flush([]);
+    await fixture.whenStable();
+    fixture.detectChanges();
   }
 
-  it('should create', () => {
-    flushInit();
+  it('should create', async () => {
+    await flushInit();
     expect(component).toBeTruthy();
   });
 
-  it('should load data on init via forkJoin', () => {
-    flushInit();
+  it('should load data on init via httpResource', async () => {
+    await flushInit();
     expect(component.feedbacks()).toEqual([]);
     expect(component.scenarios()).toEqual([]);
     expect(component.isLoading()).toBeFalse();
   });
 
-  it('should have feedback types', () => {
-    flushInit();
+  it('should have feedback types', async () => {
+    await flushInit();
     expect(component.feedbackTypes).toEqual(['inline', 'summary']);
   });
 
-  it('should toggle create form', () => {
-    flushInit();
+  it('should toggle create form', async () => {
+    await flushInit();
     component.toggleCreateForm();
     expect(component.showCreateForm()).toBeTrue();
     component.toggleCreateForm();
@@ -59,30 +61,30 @@ describe('AdminFeedback', () => {
   });
 
   describe('getFeedbackTypeLabel', () => {
-    it('should return Inline for inline type', () => {
-      flushInit();
+    it('should return Inline for inline type', async () => {
+      await flushInit();
       expect(component.getFeedbackTypeLabel('inline')).toBe('Inline');
     });
 
-    it('should return Summary for summary type', () => {
-      flushInit();
+    it('should return Summary for summary type', async () => {
+      await flushInit();
       expect(component.getFeedbackTypeLabel('summary')).toBe('Summary');
     });
   });
 
   describe('truncateText', () => {
-    it('should return dash for empty text', () => {
-      flushInit();
+    it('should return dash for empty text', async () => {
+      await flushInit();
       expect(component.truncateText('')).toBe('-');
     });
 
-    it('should return text as-is when short', () => {
-      flushInit();
+    it('should return text as-is when short', async () => {
+      await flushInit();
       expect(component.truncateText('short')).toBe('short');
     });
 
-    it('should truncate long text', () => {
-      flushInit();
+    it('should truncate long text', async () => {
+      await flushInit();
       const longText = 'a'.repeat(150);
       const result = component.truncateText(longText, 100);
       expect(result.length).toBe(103);
@@ -91,15 +93,15 @@ describe('AdminFeedback', () => {
   });
 
   describe('getScenarioName', () => {
-    it('should return Unknown for missing scenario', () => {
-      flushInit();
+    it('should return Unknown for missing scenario', async () => {
+      await flushInit();
       expect(component.getScenarioName(999)).toBe('Unknown');
     });
   });
 
   describe('formatDate', () => {
-    it('should return N/A for null', () => {
-      flushInit();
+    it('should return N/A for null', async () => {
+      await flushInit();
       expect(component.formatDate(null)).toBe('N/A');
     });
   });

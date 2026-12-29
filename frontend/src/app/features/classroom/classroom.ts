@@ -1,9 +1,10 @@
-import { Component, DestroyRef, inject, signal, OnInit } from '@angular/core';
+import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { ChatGraphService } from '../../core/services/chat-graph.service';
-import { ScenarioService } from '../../core/services/scenario.service';
-import { ChatRequest } from '../../core/models/chat-graph.model';
-import { Agent } from '../../core/models/agent.model';
+import { AgentResponse } from '@core/api';
+import { ChatGraphService } from '@core/services/chat-graph.service';
+import { ScenarioService } from '@core/services/scenario.service';
+import { ChatRequest } from '@core/models/chat-graph.model';
+import { safeResourceValue } from '@core/utils/resource.util';
 import { firstValueFrom } from 'rxjs';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -39,7 +40,7 @@ import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
   templateUrl: './classroom.html',
   styleUrl: './classroom.css',
 })
-export class Classroom implements OnInit {
+export class Classroom {
   protected isLoading = signal(false);
   protected error = signal<string>('');
   private chatGraphService = inject(ChatGraphService);
@@ -48,11 +49,26 @@ export class Classroom implements OnInit {
   private router = inject(Router);
   private dialog = inject(MatDialog);
 
+  private readonly agentsResource = this.scenarioService.createAgentsByScenarioResource(
+    () => this.scenarioService.loadedCurrentScenario()?.id ?? null,
+  );
+  private readonly agents = computed(() => safeResourceValue(this.agentsResource, []));
+
   // Map of agent name to their display_text_color
-  private agentColorMap = signal<Map<string, string>>(new Map());
+  private readonly agentColorMap = computed(() => {
+    const colorMap = new Map<string, string>();
+    for (const agent of this.agents()) {
+      if (agent.display_text_color) {
+        colorMap.set(agent.name, agent.display_text_color);
+      }
+    }
+    return colorMap;
+  });
 
   // Map of agent name to Agent object for avatar access
-  private agentMap = signal<Map<string, Agent>>(new Map());
+  private readonly agentMap = computed(
+    () => new Map<string, AgentResponse>(this.agents().map((agent) => [agent.name, agent])),
+  );
 
   protected userInput = signal<string>('');
   protected isApproved = signal<boolean>(false);
@@ -87,35 +103,6 @@ export class Classroom implements OnInit {
       this.cleanupRecordedAudio();
       this.stopRecording();
     });
-  }
-
-  ngOnInit() {
-    this.loadAgentColors();
-  }
-
-  private loadAgentColors() {
-    const currentScenario = this.scenarioService.loadedCurrentScenario();
-    if (!currentScenario) return;
-
-    const subscription = this.scenarioService.getAgentsByScenario(currentScenario.id).subscribe({
-      next: (agents) => {
-        const colorMap = new Map<string, string>();
-        const agentNameMap = new Map<string, Agent>();
-        agents.forEach((agent) => {
-          if (agent.display_text_color) {
-            colorMap.set(agent.name, agent.display_text_color);
-          }
-          agentNameMap.set(agent.name, agent);
-        });
-        this.agentColorMap.set(colorMap);
-        this.agentMap.set(agentNameMap);
-      },
-      error: (err) => {
-        console.error('Failed to load agent colors:', err);
-      },
-    });
-
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
   }
 
   // Get avatar URL for a student by name

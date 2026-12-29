@@ -19,6 +19,7 @@ describe('EditAgentDialog', () => {
       instructions: 'inst',
       constraints: 'con',
       context: 'ctx',
+      created_at: '2025-01-01T00:00:00Z',
     },
     scenarios: [
       {
@@ -40,7 +41,14 @@ describe('EditAgentDialog', () => {
         teaching_objectives: 'to2',
       },
     ],
-    personalities: [{ id: 2, name: 'Curious', personality_description: 'desc' }],
+    personalities: [
+      {
+        id: 2,
+        name: 'Curious',
+        personality_description: 'desc',
+        created_at: '2025-01-01T00:00:00Z',
+      },
+    ],
     voices: [{ id: 1, voice_name: 'Kore' }],
     avatars: [
       { id: 1, name: 'Ash', file_path: 'Ash.jpg' },

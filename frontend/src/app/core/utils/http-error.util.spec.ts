@@ -26,6 +26,16 @@ describe('extractHttpErrorMessage', () => {
     expect(extractHttpErrorMessage(nonStringDetail, 'Fallback')).toBe(nonStringDetail.message);
   });
 
+  it('unwraps HttpErrorResponse from Error.cause (httpResource errors)', () => {
+    const wrapped = new Error('Resource error', {
+      cause: new HttpErrorResponse({
+        status: 400,
+        error: { detail: 'Bad input' },
+      }),
+    });
+    expect(extractHttpErrorMessage(wrapped, 'Fallback')).toBe('Bad input');
+  });
+
   it('returns Error.message for plain Error instances', () => {
     expect(extractHttpErrorMessage(new Error('Invalid credentials'), 'Fallback')).toBe(
       'Invalid credentials',

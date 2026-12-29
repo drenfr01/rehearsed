@@ -1,12 +1,15 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
+import { environment } from '../../../environments/environment';
 import { Admin } from './admin';
 
 describe('Admin', () => {
   let component: Admin;
   let fixture: ComponentFixture<Admin>;
+  let httpTesting: HttpTestingController;
+  const adminUrl = `${environment.baseUrl}/api/v1/admin`;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -14,12 +17,80 @@ describe('Admin', () => {
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
 
+    httpTesting = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(Admin);
     component = fixture.componentInstance;
-    fixture.detectChanges();
   });
 
-  it('should create', () => {
+  afterEach(() => {
+    httpTesting.verify();
+  });
+
+  async function flushInit(users: unknown[] = [], pending: unknown[] = []) {
+    fixture.detectChanges();
+    httpTesting.expectOne(`${adminUrl}/users`).flush(users);
+    httpTesting.expectOne(`${adminUrl}/users/pending`).flush(pending);
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  it('should create and load users and pending users', async () => {
+    const approvedUser = {
+      id: 1,
+      email: 'admin@example.com',
+      is_admin: true,
+      is_approved: true,
+      created_at: '2026-01-01T00:00:00Z',
+    };
+    const pendingUser = {
+      id: 2,
+      email: 'pending@example.com',
+      is_admin: false,
+      is_approved: false,
+      created_at: '2026-01-02T00:00:00Z',
+    };
+
+    await flushInit([approvedUser], [pendingUser]);
     expect(component).toBeTruthy();
+    expect(component.users()).toEqual([approvedUser]);
+    expect(component.pendingUsers()).toEqual([pendingUser]);
+    expect(component.isLoading()).toBeFalse();
+    expect(component.isPendingLoading()).toBeFalse();
+  });
+
+  it('should move approved user from pendingUsers to users', async () => {
+    const pendingUser = {
+      id: 2,
+      email: 'pending@example.com',
+      is_admin: false,
+      is_approved: false,
+      created_at: '2026-01-02T00:00:00Z',
+    };
+    await flushInit([], [pendingUser]);
+
+    component.approveUser(2, 'pending@example.com');
+    const req = httpTesting.expectOne(`${adminUrl}/users/2/approve`);
+    expect(req.request.method).toBe('POST');
+    req.flush({ ...pendingUser, is_approved: true });
+
+    expect(component.pendingUsers()).toEqual([]);
+    expect(component.users()).toEqual([{ ...pendingUser, is_approved: true }]);
+  });
+
+  it('should handle load errors safely without throwing from resource.value()', async () => {
+    fixture.detectChanges();
+    httpTesting
+      .expectOne(`${adminUrl}/users`)
+      .flush({ detail: 'Server error' }, { status: 500, statusText: 'Server Error' });
+    httpTesting
+      .expectOne(`${adminUrl}/users/pending`)
+      .flush({ detail: 'Server error' }, { status: 500, statusText: 'Server Error' });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(component.users()).toEqual([]);
+    expect(component.pendingUsers()).toEqual([]);
+    expect(component.isLoading()).toBeFalse();
+    expect(component.isPendingLoading()).toBeFalse();
   });
 });

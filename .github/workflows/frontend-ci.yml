@@ -43,14 +43,6 @@ jobs:
         working-directory: frontend
         run: npm run lint
 
-      - name: Check dead code and unused deps (knip)
-        working-directory: frontend
-        run: npm run knip
-
-      - name: Audit npm dependencies
-        working-directory: frontend
-        run: npm audit --audit-level=high
-
       - name: Generate environment file
         working-directory: frontend
         run: |
@@ -68,6 +60,14 @@ jobs:
             }
           };
           EOF
+
+      - name: Check dead code and unused deps (knip)
+        working-directory: frontend
+        run: npm run knip
+
+      - name: Audit npm dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high
 
       - name: Build
         working-directory: frontend

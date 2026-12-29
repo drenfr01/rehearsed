@@ -53,6 +53,14 @@ migrate:
 seed:
 	uv run python -m app.seed_data.cli
 
+export-openapi:
+	APP_ENV=test uv run python scripts/export_openapi.py --output ../frontend/openapi.json
+
+api-generate:
+	cd ../frontend && npm run api:generate
+
+api-sync: export-openapi api-generate
+
 clean:
 	rm -rf .venv
 	rm -rf __pycache__
@@ -184,6 +192,10 @@ help:
 	@echo "  eval-quick: Run evaluation with default settings"
 	@echo "  eval-no-report: Run evaluation without generating report"
 	@echo "  test: Run tests"
+	@echo "  seed: Seed the database"
+	@echo "  export-openapi: Export FastAPI OpenAPI schema to frontend/openapi.json"
+	@echo "  api-generate: Generate frontend Hey API client from frontend/openapi.json"
+	@echo "  api-sync: Export OpenAPI schema and regenerate frontend Hey API client"
 	@echo "  clean: Clean up"
 	@echo "  docker-build: Build default Docker image"
 	@echo "  docker-build-env ENV=<environment>: Build Docker image for specific environment"

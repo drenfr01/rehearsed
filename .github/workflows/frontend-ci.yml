@@ -35,6 +35,10 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Generate Hey API client from OpenAPI schema
+        working-directory: frontend
+        run: npm run api:generate
+
       - name: Check formatting with prettier
         working-directory: frontend
         run: npm run format:check

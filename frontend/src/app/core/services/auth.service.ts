@@ -44,14 +44,15 @@ export class AuthService {
     return payload?.['is_admin'] === true;
   }
 
-  private storeLoginTokens(token: string) {
+  private storeLoginToken(token: string) {
     localStorage.setItem('token', token);
-    localStorage.setItem('userToken', token);
+    localStorage.removeItem('userToken');
     this.tokenSignal.set(token);
   }
 
   private storeSessionToken(token: string) {
     localStorage.setItem('token', token);
+    localStorage.removeItem('userToken');
     this.tokenSignal.set(token);
     this.isAdminSignal.set(this.readAdminFromToken());
   }
@@ -87,7 +88,7 @@ export class AuthService {
       })
       .pipe(
         tap((response: TokenResponse) => {
-          this.storeLoginTokens(response.access_token);
+          this.storeLoginToken(response.access_token);
         }),
         switchMap((response: TokenResponse) =>
           this.createSession().pipe(

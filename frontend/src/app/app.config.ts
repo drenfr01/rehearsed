@@ -23,11 +23,7 @@ export function bearerTokenInterceptor(
   request: HttpRequest<unknown>,
   next: HttpHandlerFn,
 ): Observable<HttpEvent<unknown>> {
-  const isSessionCreation =
-    request.url.includes('/api/v1/auth/session') && request.method === 'POST';
-  const token = isSessionCreation
-    ? (localStorage.getItem('userToken') ?? localStorage.getItem('token'))
-    : localStorage.getItem('token');
+  const token = localStorage.getItem('token');
 
   if (token) {
     request = request.clone({

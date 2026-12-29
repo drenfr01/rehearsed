@@ -82,20 +82,18 @@ export async function blockUnmockedApiRoutes(page: Page): Promise<void> {
 }
 
 /**
- * Seed auth tokens into localStorage once per browser tab before app bootstrap
+ * Seed auth session token into localStorage once per browser tab before app bootstrap
  * so non-auth specs can navigate straight to protected routes.
  */
 export async function seedAuthSession(page: Page, isAdmin: boolean): Promise<void> {
-  const userToken = createMockJwt(isAdmin, 'user');
   const sessionToken = createMockJwt(isAdmin, 'session', 1);
   await page.addInitScript(
-    ({ flag, userJwt, sessionJwt }) => {
+    ({ flag, sessionJwt }) => {
       if (sessionStorage.getItem(flag) === 'true') return;
-      localStorage.setItem('userToken', userJwt);
       localStorage.setItem('token', sessionJwt);
       sessionStorage.setItem(flag, 'true');
     },
-    { flag: SEEDED_AUTH_FLAG, userJwt: userToken, sessionJwt: sessionToken },
+    { flag: SEEDED_AUTH_FLAG, sessionJwt: sessionToken },
   );
 }
 

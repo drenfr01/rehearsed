@@ -193,7 +193,7 @@ test.describe('Authentication, Registration & Guards', () => {
     expect(tokens.userToken).toBeNull();
   });
 
-  test('uses userToken for session creation, session token for API calls, and rotates token on New Session', async ({
+  test('uses login token for initial session, session token for API calls and New Session rotation', async ({
     page,
   }) => {
     const sessionAuthHeaders: Array<string | undefined> = [];
@@ -212,10 +212,10 @@ test.describe('Authentication, Registration & Guards', () => {
       userToken: localStorage.getItem('userToken'),
       token: localStorage.getItem('token'),
     }));
-    expect(initialTokens.userToken).toBeTruthy();
+    expect(initialTokens.userToken).toBeNull();
     expect(initialTokens.token).toBeTruthy();
-    expect(initialTokens.token).not.toBe(initialTokens.userToken);
-    expect(sessionAuthHeaders[0]).toBe(`Bearer ${initialTokens.userToken}`);
+    expect(sessionAuthHeaders[0]).toBeTruthy();
+    expect(sessionAuthHeaders[0]).not.toBe(`Bearer ${initialTokens.token}`);
     expect(scenariosAuthHeaders[0]).toBe(`Bearer ${initialTokens.token}`);
 
     await page.getByRole('link', { name: /my content/i }).click();
@@ -228,10 +228,10 @@ test.describe('Authentication, Registration & Guards', () => {
       userToken: localStorage.getItem('userToken'),
       token: localStorage.getItem('token'),
     }));
-    expect(rotatedTokens.userToken).toBe(initialTokens.userToken);
+    expect(rotatedTokens.userToken).toBeNull();
     expect(rotatedTokens.token).toBeTruthy();
     expect(rotatedTokens.token).not.toBe(initialTokens.token);
-    expect(sessionAuthHeaders[1]).toBe(`Bearer ${initialTokens.userToken}`);
+    expect(sessionAuthHeaders[1]).toBe(`Bearer ${initialTokens.token}`);
     expect(scenariosAuthHeaders[1]).toBe(`Bearer ${rotatedTokens.token}`);
   });
 

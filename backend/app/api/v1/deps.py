@@ -6,9 +6,10 @@ short-lived auth resolution across API routes.
 """
 
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass
 from typing import Protocol
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google.adk.artifacts import BaseArtifactService, GcsArtifactService, InMemoryArtifactService
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,14 +25,22 @@ from app.services.database.base import DatabaseService
 from app.services.database.session import SessionRepository
 from app.services.database.user import UserRepository
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
+from app.services.simulation_session_service import SimulationSessionService
 from app.utils.auth import TokenType, verify_token, verify_token_any_type
 from app.utils.sanitization import sanitize_string
 
 # Create singleton instances
 text_to_speech_service = GeminiTextToSpeech()
-_artifact_service: BaseArtifactService | None = None
 bearer_security = HTTPBearer()
 optional_bearer_security = HTTPBearer(auto_error=False)
+
+
+@dataclass(frozen=True, slots=True)
+class AuthContext:
+    """Resolved authentication identity preserving the session ID when present."""
+
+    user: User
+    session_id: str | None = None
 
 
 class _OwnedResource(Protocol):
@@ -102,6 +111,11 @@ def get_content_service(uow: UnitOfWork = Depends(get_uow)) -> ContentService:
     return ContentService(uow)
 
 
+def get_simulation_session_service(uow: UnitOfWork = Depends(get_uow)) -> SimulationSessionService:
+    """Provide a request-scoped SimulationSessionService bound to the active UnitOfWork."""
+    return SimulationSessionService(uow)
+
+
 def get_database_service() -> DatabaseService:
     """Get the singleton database service instance (used by WebSockets, slow routes, and health checks)."""
     return database_service
@@ -112,32 +126,40 @@ def get_text_to_speech_service() -> GeminiTextToSpeech:
     return text_to_speech_service
 
 
-def get_artifact_service() -> BaseArtifactService:
-    """Return ADK's GcsArtifactService in non-test configured envs, else InMemoryArtifactService."""
-    global _artifact_service
-    if _artifact_service is None:
-        if settings.GCS_ARTIFACTS_BUCKET and settings.ENVIRONMENT != Environment.TEST:
-            _artifact_service = GcsArtifactService(bucket_name=settings.GCS_ARTIFACTS_BUCKET)
-        else:
-            _artifact_service = InMemoryArtifactService()
-    return _artifact_service
+def create_artifact_service() -> BaseArtifactService:
+    """Construct the ADK artifact service for the active environment."""
+    if settings.GCS_ARTIFACTS_BUCKET and settings.ENVIRONMENT != Environment.TEST:
+        return GcsArtifactService(bucket_name=settings.GCS_ARTIFACTS_BUCKET)
+    return InMemoryArtifactService()
 
 
-async def _lookup_user_for_claim(db: DatabaseService, subject: str, token_type: str) -> User | None:
-    """Look up a User from a verified JWT claim inside a short-lived read session."""
+def get_artifact_service(request: Request) -> BaseArtifactService:
+    """Return the lifespan-managed ADK artifact service stored on ``app.state``."""
+    service = getattr(request.app.state, "artifact_service", None)
+    if service is None:
+        service = create_artifact_service()
+        request.app.state.artifact_service = service
+    return service
+
+
+async def _lookup_auth_context_for_claim(db: DatabaseService, subject: str, token_type: str) -> AuthContext | None:
+    """Look up an AuthContext from a verified JWT claim inside a short-lived read session."""
     async with db.session() as db_session:
         if token_type == TokenType.SESSION:
-            chat_session = await SessionRepository(db_session).get_session(sanitize_string(subject))
+            session_id = sanitize_string(subject)
+            chat_session = await SessionRepository(db_session).get_session(session_id)
             if chat_session is None:
                 return None
-            return await UserRepository(db_session).get_user(chat_session.user_id)
+            user = await UserRepository(db_session).get_user(chat_session.user_id)
+            return AuthContext(user=user, session_id=session_id) if user is not None else None
         if token_type == TokenType.USER:
-            return await UserRepository(db_session).get_user(int(subject))
+            user = await UserRepository(db_session).get_user(int(subject))
+            return AuthContext(user=user, session_id=None) if user is not None else None
     return None
 
 
-async def _resolve_user_from_token(db: DatabaseService, raw_token: str) -> User | None:
-    """Verify any supported JWT and resolve its User, returning None for invalid tokens."""
+async def _resolve_auth_context_from_token(db: DatabaseService, raw_token: str) -> AuthContext | None:
+    """Verify any supported JWT and resolve its AuthContext, returning None for invalid tokens."""
     try:
         token = sanitize_string(raw_token)
         result = verify_token_any_type(token)
@@ -145,7 +167,7 @@ async def _resolve_user_from_token(db: DatabaseService, raw_token: str) -> User 
             logger.warning("invalid_token")
             return None
         subject, token_type = result
-        return await _lookup_user_for_claim(db, subject, token_type)
+        return await _lookup_auth_context_for_claim(db, subject, token_type)
     except (ValueError, TypeError) as err:
         logger.warning("token_validation_failed", error=str(err))
         return None
@@ -199,15 +221,22 @@ async def get_current_session(
     return session
 
 
-async def get_current_user_from_any_token(
+async def get_current_auth_context(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_security),
     db: DatabaseService = Depends(get_database_service),
-) -> User:
-    """Resolve a User from either a user token or a session token in a short-lived session."""
-    user = await _resolve_user_from_token(db, credentials.credentials)
-    if user is None:
+) -> AuthContext:
+    """Resolve an AuthContext from either a user token or a session token in a short-lived session."""
+    auth_context = await _resolve_auth_context_from_token(db, credentials.credentials)
+    if auth_context is None:
         raise unauthorized_exception()
-    return user
+    return auth_context
+
+
+async def get_current_user_from_any_token(
+    auth: AuthContext = Depends(get_current_auth_context),
+) -> User:
+    """Resolve a User from either a user token or a session token."""
+    return auth.user
 
 
 async def get_approved_user(
@@ -245,4 +274,4 @@ async def get_optional_user(
     """
     if credentials is None:
         return None
-    return await get_current_user_from_any_token(credentials, db)
+    return (await get_current_auth_context(credentials, db)).user

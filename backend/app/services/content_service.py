@@ -252,7 +252,9 @@ class ContentService:
                 teaching_objectives=data.teaching_objectives,
                 whiteboard_enabled=data.whiteboard_enabled,
                 in_the_moment_feedback_enabled=data.in_the_moment_feedback_enabled,
-                initial_whiteboard_state=data.initial_whiteboard_state,
+                initial_whiteboard_state=(
+                    data.initial_whiteboard_state.model_dump() if data.initial_whiteboard_state is not None else None
+                ),
                 representation_rules=data.representation_rules,
                 owner_id=self._owner_for_create(actor),
             )
@@ -283,7 +285,9 @@ class ContentService:
                 teaching_objectives=data.teaching_objectives,
                 whiteboard_enabled=data.whiteboard_enabled,
                 in_the_moment_feedback_enabled=data.in_the_moment_feedback_enabled,
-                initial_whiteboard_state=data.initial_whiteboard_state,
+                initial_whiteboard_state=(
+                    data.initial_whiteboard_state.model_dump() if data.initial_whiteboard_state is not None else None
+                ),
                 representation_rules=data.representation_rules,
             ),
         )

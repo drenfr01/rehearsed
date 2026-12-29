@@ -17,6 +17,25 @@ from app.models.llm_model import LlmModel
 from app.services.database.exceptions import EntityNotFoundError
 
 
+def _resolve_thinking_level(
+    model_name: str,
+    requested: ThinkingLevel | None,
+    existing: AgentLlmConfig | None,
+) -> ThinkingLevel:
+    """Validate an explicit thinking level or preserve/clamp the existing level for ``model_name``."""
+    allowed = get_allowed_thinking_levels(model_name)
+    if requested is not None:
+        if requested not in allowed:
+            raise ValueError(
+                f"Thinking level '{requested.value}' is not supported for model '{model_name}'. "
+                f"Allowed: {[lvl.value for lvl in allowed]}"
+            )
+        return requested
+    if existing is not None and existing.thinking_level in allowed:
+        return existing.thinking_level
+    return allowed[0]
+
+
 class AgentLlmConfigRepository:
     """Async repository for AgentLlmConfig database operations."""
 
@@ -93,20 +112,8 @@ class AgentLlmConfigRepository:
         if not llm_model:
             raise EntityNotFoundError("LLM model not found")
 
-        allowed = get_allowed_thinking_levels(llm_model.name)
         config = await self.get_config(resolved_type)
-
-        if thinking_level is not None:
-            if thinking_level not in allowed:
-                raise ValueError(
-                    f"Thinking level '{thinking_level.value}' is not supported for model '{llm_model.name}'. "
-                    f"Allowed: {[lvl.value for lvl in allowed]}"
-                )
-            resolved_level = thinking_level
-        elif config is not None and config.thinking_level in allowed:
-            resolved_level = config.thinking_level
-        else:
-            resolved_level = allowed[0]
+        resolved_level = _resolve_thinking_level(llm_model.name, thinking_level, config)
 
         if config:
             config.llm_model_id = llm_model_id

@@ -5,13 +5,15 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatIconModule } from '@angular/material/icon';
-import { Scenario } from '../../../core/models/scenario.model';
+import { ScenarioAdminResponse, ScenarioUpdateRequest, ScenarioWithOwnerResponse } from '@core/api';
 
 export interface EditScenarioDialogData {
-  scenario: Scenario;
+  scenario: ScenarioAdminResponse | ScenarioWithOwnerResponse;
 }
 
-export interface EditScenarioDialogResult {
+export type EditScenarioDialogResult = ScenarioUpdateRequest;
+
+interface EditScenarioFormModel {
   name: string;
   description: string;
   overview: string;
@@ -34,9 +36,9 @@ export interface EditScenarioDialogResult {
 })
 export class EditScenarioDialog {
   private readonly dialogRef = inject(MatDialogRef<EditScenarioDialog, EditScenarioDialogResult>);
-  public readonly data: EditScenarioDialogData = inject(MAT_DIALOG_DATA);
+  protected readonly data: EditScenarioDialogData = inject(MAT_DIALOG_DATA);
 
-  readonly model = signal<EditScenarioDialogResult>({
+  private readonly model = signal<EditScenarioFormModel>({
     name: this.data.scenario.name,
     description: this.data.scenario.description,
     overview: this.data.scenario.overview,
@@ -45,7 +47,7 @@ export class EditScenarioDialog {
     teaching_objectives: this.data.scenario.teaching_objectives || '',
   });
 
-  readonly editForm = form(this.model, (s) => {
+  protected readonly editForm = form(this.model, (s) => {
     required(s.name, { message: 'Name is required' });
     minLength(s.name, 2, { message: 'Name must be at least 2 characters' });
     required(s.description, { message: 'Description is required' });
@@ -64,11 +66,11 @@ export class EditScenarioDialog {
     });
   });
 
-  onCancel(): void {
+  protected onCancel(): void {
     this.dialogRef.close();
   }
 
-  onSave(): void {
+  protected onSave(): void {
     if (this.editForm().valid()) {
       this.dialogRef.close(this.model());
     }

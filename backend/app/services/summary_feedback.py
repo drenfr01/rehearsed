@@ -1,49 +1,36 @@
-"""Shared summary feedback generation service backed by ``google.genai``."""
+"""Shared summary feedback generation service backed by ``google.genai``.
 
-import json
+Callers load database inputs in a short-lived UnitOfWork and close it before
+calling ``generate_summary_feedback`` so no connection is held during LLM I/O.
+"""
+
 from typing import Any
 
 from google import genai
-from google.genai import types
-from google.genai.errors import APIError
-from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.adk.models import build_thinking_config, build_vertex_client
+from app.core.adk.snapshot import _map_agent_configs
+from app.core.adk.summary_feedback import (
+    NO_SUMMARY_CONFIG_MESSAGE,
+    SUMMARY_GENERATION_FAILED_MESSAGE,
+    SummaryGenerationParams,
+    generate_summary_from_prompt,
+)
+from app.core.adk.types import resolve_agent_config
 from app.core.config import settings
 from app.core.logging import logger
 from app.core.prompts.feedback import format_feedback_instructions
 from app.models.agent_llm_config import AgentType, ThinkingLevel
-from app.models.feedback import FeedbackType
-from app.schemas.graph import SummaryFeedbackResponse
-from app.services.database import UnitOfWork, database_service
+from app.models.feedback import Feedback, FeedbackType
+from app.schemas.feedback import SummaryFeedbackResponse
+from app.services.database.uow import UnitOfWork
 
-NO_SUMMARY_CONFIG_MESSAGE = "No summary feedback configured for this scenario."
-SUMMARY_GENERATION_FAILED_MESSAGE = "Could not generate summary feedback"
-
-
-async def _load_summary_feedback_config(scenario_id: int, uow: UnitOfWork | None):
-    """Fetch summary feedback configuration using ``uow`` or a short-lived UnitOfWork."""
-    if uow is not None:
-        return await uow.feedback.get_feedback_by_type(FeedbackType.SUMMARY, scenario_id)
-    async with database_service.unit_of_work() as db_uow:
-        return await db_uow.feedback.get_feedback_by_type(FeedbackType.SUMMARY, scenario_id)
-
-
-async def _resolve_summary_model_and_thinking(uow: UnitOfWork | None) -> tuple[str, ThinkingLevel]:
-    """Resolve DB-configured model name and thinking level for ``summary_feedback``."""
-    try:
-        if uow is not None:
-            configs = await uow.agent_llm_config.get_all_configs_with_models()
-        else:
-            async with database_service.unit_of_work() as db_uow:
-                configs = await db_uow.agent_llm_config.get_all_configs_with_models()
-        role_cfg = configs.get(AgentType.SUMMARY_FEEDBACK.value)
-        if role_cfg is not None:
-            return role_cfg["model_name"], ThinkingLevel(role_cfg["thinking_level"])
-    except (SQLAlchemyError, KeyError, ValueError) as exc:
-        logger.warning("summary_feedback_model_resolution_failed", error=str(exc))
-    return settings.LLM_MODEL, ThinkingLevel.MEDIUM
+__all__ = [
+    "NO_SUMMARY_CONFIG_MESSAGE",
+    "SUMMARY_GENERATION_FAILED_MESSAGE",
+    "generate_summary_feedback",
+    "load_summary_feedback_inputs",
+]
 
 
 def _format_transcript(conversation_messages: list[dict[str, Any]]) -> str:
@@ -58,27 +45,32 @@ def _format_transcript(conversation_messages: list[dict[str, Any]]) -> str:
     return "\n".join(lines) if lines else "(no messages recorded)"
 
 
-def _parse_summary_payload(raw_text: str | None) -> SummaryFeedbackResponse:
-    """Parse structured JSON summary feedback, tolerating optional markdown fences."""
-    if not raw_text:
-        raise ValueError("Empty summary feedback response")
-    cleaned = raw_text.strip()
-    if cleaned.startswith("```"):
-        cleaned = cleaned.strip("`").removeprefix("json").strip()
-    return SummaryFeedbackResponse.model_validate(json.loads(cleaned))
+async def load_summary_feedback_inputs(
+    uow: UnitOfWork,
+    scenario_id: int,
+) -> tuple[Feedback | None, str, ThinkingLevel]:
+    """Load summary feedback config, model name, and thinking level in one UnitOfWork."""
+    feedback = await uow.feedback.get_feedback_by_type(FeedbackType.SUMMARY, scenario_id)
+    try:
+        raw_configs = await uow.agent_llm_config.get_config_snapshot()
+        role_cfg = resolve_agent_config(_map_agent_configs(raw_configs), AgentType.SUMMARY_FEEDBACK)
+        return feedback, role_cfg.model_name, role_cfg.thinking_level
+    except (SQLAlchemyError, KeyError, ValueError) as exc:
+        logger.warning("summary_feedback_model_resolution_failed", error=str(exc))
+        return feedback, settings.LLM_MODEL, ThinkingLevel.MEDIUM
 
 
 async def generate_summary_feedback(
-    scenario_id: int,
+    feedback: Feedback | None,
     conversation_messages: list[dict[str, Any]],
     *,
-    uow: UnitOfWork | None = None,
+    model_name: str | None = None,
+    thinking_level: ThinkingLevel = ThinkingLevel.MEDIUM,
     client: genai.Client | None = None,
 ) -> SummaryFeedbackResponse | str:
-    """Generate structured summary feedback for a conversation via async Gemini."""
-    feedback = await _load_summary_feedback_config(scenario_id, uow)
+    """Generate structured summary feedback from loaded config without holding a DB session."""
     if feedback is None:
-        logger.warning("summary_feedback_not_found", scenario_id=scenario_id)
+        logger.warning("summary_feedback_not_found")
         return NO_SUMMARY_CONFIG_MESSAGE
 
     system_instructions = format_feedback_instructions(
@@ -89,22 +81,12 @@ async def generate_summary_feedback(
         output_format=feedback.output_format,
     ).strip()
     prompt = f"{system_instructions}\n\nConversation transcript:\n{_format_transcript(conversation_messages)}"
-    model_name, thinking_level = await _resolve_summary_model_and_thinking(uow)
-    gen_config = types.GenerateContentConfig(
-        response_mime_type="application/json",
-        response_schema=SummaryFeedbackResponse,
-        max_output_tokens=settings.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK,
-        temperature=settings.DEFAULT_LLM_TEMPERATURE,
-        thinking_config=build_thinking_config(thinking_level, include_thoughts=False),
+    return await generate_summary_from_prompt(
+        SummaryGenerationParams(
+            prompt=prompt,
+            model_name=model_name or settings.LLM_MODEL,
+            thinking_level=thinking_level,
+            run_id="gemini-live",
+        ),
+        client=client,
     )
-    active_client = client if client is not None else build_vertex_client()
-    try:
-        response = await active_client.aio.models.generate_content(
-            model=model_name,
-            contents=prompt,
-            config=gen_config,
-        )
-        return _parse_summary_payload(getattr(response, "text", None))
-    except (APIError, ValidationError, json.JSONDecodeError, ValueError, RuntimeError) as exc:
-        logger.warning("summary_feedback_generation_failed", error_type=type(exc).__name__, error=str(exc))
-        return SUMMARY_GENERATION_FAILED_MESSAGE

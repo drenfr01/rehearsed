@@ -4,23 +4,10 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Integer, String, UniqueConstraint
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.types import JSON
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlmodel import Field
 
-from app.models.base import BaseModel
-
-
-def _json_column(*, nullable: bool = False) -> Column:
-    """Create a JSONB column on Postgres that degrades to JSON on SQLite."""
-    return Column(JSONB().with_variant(JSON(), "sqlite"), nullable=nullable)
-
-
-def _check_in(column: str, enum_cls: type[StrEnum], name: str) -> CheckConstraint:
-    """Build a portable SQL CHECK constraint restricting ``column`` to StrEnum values."""
-    values = ", ".join(repr(member.value) for member in enum_cls)
-    return CheckConstraint(f"{column} IN ({values})", name=name)
+from app.models.base import BaseModel, enum_check_constraint, json_column
 
 
 class SimulationMode(StrEnum):
@@ -66,31 +53,36 @@ class SimulationSession(BaseModel, table=True):
 
     __tablename__ = "simulation_session"
     __table_args__ = (
-        _check_in("mode", SimulationMode, "ck_simulation_session_mode"),
-        _check_in("orchestrator_backend", OrchestratorBackend, "ck_simulation_session_backend"),
+        enum_check_constraint("mode", SimulationMode, "ck_simulation_session_mode"),
+        enum_check_constraint("orchestrator_backend", OrchestratorBackend, "ck_simulation_session_backend"),
     )
 
     id: str = Field(primary_key=True)
-    user_id: int = Field(foreign_key="user.id", index=True)
-    scenario_id: int = Field(foreign_key="scenario.id", index=True)
+    user_id: int = Field(
+        sa_column=Column(Integer, ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True)
+    )
+    scenario_id: int | None = Field(
+        default=None,
+        sa_column=Column(Integer, ForeignKey("scenario.id", ondelete="SET NULL"), nullable=True, index=True),
+    )
     mode: SimulationMode = Field(
         default=SimulationMode.CLASSROOM,
         sa_column=Column(String(32), nullable=False, server_default=SimulationMode.CLASSROOM.value),
     )
     scenario_snapshot: dict[str, Any] = Field(
         default_factory=dict,
-        sa_column=_json_column(nullable=False),
+        sa_column=json_column(nullable=False),
     )
     orchestrator_backend: OrchestratorBackend = Field(
-        default=OrchestratorBackend.LANGGRAPH,
-        sa_column=Column(String(32), nullable=False, server_default=OrchestratorBackend.LANGGRAPH.value),
+        default=OrchestratorBackend.ADK,
+        sa_column=Column(String(32), nullable=False, server_default=OrchestratorBackend.ADK.value),
     )
     research_subject_id: str = Field(sa_column=Column(String(64), nullable=False, index=True))
     app_version: str = Field(sa_column=Column(String(64), nullable=False))
     prompt_template_version: str = Field(sa_column=Column(String(64), nullable=False))
     resolved_llm_config: dict[str, Any] = Field(
         default_factory=dict,
-        sa_column=_json_column(nullable=False),
+        sa_column=json_column(nullable=False),
     )
 
 
@@ -100,7 +92,7 @@ class TurnIdempotency(BaseModel, table=True):
     __tablename__ = "turn_idempotency"
     __table_args__ = (
         UniqueConstraint("session_id", "turn_id", name="uq_turn_idempotency_session_turn"),
-        _check_in("status", TurnStatus, "ck_turn_idempotency_status"),
+        enum_check_constraint("status", TurnStatus, "ck_turn_idempotency_status"),
     )
 
     id: int = Field(default=None, primary_key=True)
@@ -118,7 +110,7 @@ class TurnIdempotency(BaseModel, table=True):
     )
     response_payload: dict[str, Any] | None = Field(
         default=None,
-        sa_column=_json_column(nullable=True),
+        sa_column=json_column(nullable=True),
     )
     updated_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
@@ -132,7 +124,7 @@ class InlineFeedbackRecord(BaseModel, table=True):
     __tablename__ = "inline_feedback"
     __table_args__ = (
         UniqueConstraint("session_id", "turn_id", name="uq_inline_feedback_session_turn"),
-        _check_in("status", InlineFeedbackStatus, "ck_inline_feedback_status"),
+        enum_check_constraint("status", InlineFeedbackStatus, "ck_inline_feedback_status"),
     )
 
     id: int = Field(default=None, primary_key=True)
@@ -142,7 +134,7 @@ class InlineFeedbackRecord(BaseModel, table=True):
     turn_id: str = Field(sa_column=Column(String(64), nullable=False))
     feedback_items: list[str] = Field(
         default_factory=list,
-        sa_column=_json_column(nullable=False),
+        sa_column=json_column(nullable=False),
     )
     status: InlineFeedbackStatus = Field(
         default=InlineFeedbackStatus.READY,
@@ -164,11 +156,11 @@ class WhiteboardState(BaseModel, table=True):
     )
     elements: list[dict[str, Any]] = Field(
         default_factory=list,
-        sa_column=_json_column(nullable=False),
+        sa_column=json_column(nullable=False),
     )
     freehand_strokes: list[dict[str, Any]] = Field(
         default_factory=list,
-        sa_column=_json_column(nullable=False),
+        sa_column=json_column(nullable=False),
     )
     updated_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
@@ -180,7 +172,7 @@ class WhiteboardHistory(BaseModel, table=True):
     """Append-only audit log of whiteboard mutations and artifact references."""
 
     __tablename__ = "whiteboard_history"
-    __table_args__ = (_check_in("actor", WhiteboardActor, "ck_whiteboard_history_actor"),)
+    __table_args__ = (enum_check_constraint("actor", WhiteboardActor, "ck_whiteboard_history_actor"),)
 
     id: int = Field(default=None, primary_key=True)
     session_id: str = Field(
@@ -191,7 +183,7 @@ class WhiteboardHistory(BaseModel, table=True):
     actor: WhiteboardActor = Field(sa_column=Column(String(32), nullable=False))
     ops: list[dict[str, Any]] = Field(
         default_factory=list,
-        sa_column=_json_column(nullable=False),
+        sa_column=json_column(nullable=False),
     )
     artifact_key: str | None = Field(
         default=None,

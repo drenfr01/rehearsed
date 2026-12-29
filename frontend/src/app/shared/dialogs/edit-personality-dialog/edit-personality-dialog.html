@@ -4,7 +4,7 @@
 </h2>
 
 <mat-dialog-content>
-  <div class="dialog-form">
+  <form class="dialog-form" (submit)="$event.preventDefault(); onSave()">
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Name</mat-label>
       <input
@@ -29,7 +29,7 @@
         <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
-  </div>
+  </form>
 </mat-dialog-content>
 
 <mat-dialog-actions align="end">

@@ -9,22 +9,26 @@ import asyncio
 import base64
 import json
 
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
 from langfuse import get_client, observe, propagate_attributes
 from pydantic import BaseModel, Field
 
-from app.api.v1.auth import get_current_session
-from app.api.v1.deps import assert_scenario_access, get_database_service, get_uow
+from app.api.v1.deps import (
+    assert_scenario_access,
+    can_access_owned_resource,
+    can_access_scenario,
+    get_current_session,
+    get_database_service,
+)
 from app.core.config import Environment, settings
 from app.core.logging import logger
-from app.schemas.graph import SummaryFeedbackResponse
+from app.schemas.feedback import SummaryFeedbackResponse
 from app.services.database.base import DatabaseService
-from app.services.database.uow import UnitOfWork
 from app.services.gemini_live import (
     GeminiLiveSession,
     build_one_on_one_system_prompt,
 )
-from app.services.summary_feedback import generate_summary_feedback
+from app.services.summary_feedback import generate_summary_feedback, load_summary_feedback_inputs
 from app.utils.auth import verify_token
 from app.utils.sanitization import sanitize_string
 
@@ -54,15 +58,24 @@ class SummaryFeedbackApiResponse(BaseModel):
 @router.post("/summary-feedback", response_model=SummaryFeedbackApiResponse)
 async def get_summary_feedback(
     request: SummaryFeedbackRequest,
+    http_request: Request,
     session=Depends(get_current_session),
-    uow: UnitOfWork = Depends(get_uow),
+    db: DatabaseService = Depends(get_database_service),
 ):
     """Generate summary feedback for a Gemini Live conversation transcript."""
-    scenario = await uow.scenarios.get_scenario(request.scenario_id)
-    assert_scenario_access(scenario, session.user_id)
+    async with db.unit_of_work() as uow:
+        scenario = await uow.scenarios.get_scenario(request.scenario_id)
+        assert_scenario_access(scenario, session.user_id)
+        feedback_config, model_name, thinking_level = await load_summary_feedback_inputs(uow, request.scenario_id)
 
     conversation = [msg.model_dump() for msg in request.transcript]
-    result = await generate_summary_feedback(request.scenario_id, conversation, uow=uow)
+    result = await generate_summary_feedback(
+        feedback_config,
+        conversation,
+        model_name=model_name,
+        thinking_level=thinking_level,
+        client=getattr(http_request.app.state, "genai_client", None),
+    )
 
     return SummaryFeedbackApiResponse(summary_feedback=result)
 
@@ -149,8 +162,12 @@ async def _handle_gemini_session(
                         await websocket.send_json({"type": "error", "message": "Scenario or agent not found"})
                         continue
 
-                    if scenario.owner_id is not None and scenario.owner_id != user_id:
+                    if not can_access_scenario(scenario, user_id):
                         await websocket.send_json({"type": "error", "message": "Access denied to this scenario"})
+                        continue
+
+                    if agent.scenario_id != scenario.id or not can_access_owned_resource(agent.owner_id, user_id):
+                        await websocket.send_json({"type": "error", "message": "Access denied to this agent"})
                         continue
 
                     langfuse.update_current_span(
@@ -267,6 +284,10 @@ async def _handle_gemini_session(
             logger.info("gemini_live_ws_disconnected", session_id=session_id)
         except json.JSONDecodeError:
             logger.warning("gemini_live_ws_invalid_json", session_id=session_id)
+            try:
+                await websocket.close(code=1003, reason="Invalid JSON")
+            except Exception as close_err:
+                logger.debug("gemini_live_ws_close_failed", session_id=session_id, error=str(close_err))
         except Exception as e:
             logger.error("gemini_live_ws_error", session_id=session_id, error=str(e))
             try:

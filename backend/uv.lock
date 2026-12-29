@@ -2434,10 +2434,6 @@ dev = [
 ]
 
 [package.dev-dependencies]
-eval = [
-    { name = "colorama" },
-    { name = "tqdm" },
-]
 test = [
     { name = "aiosqlite" },
     { name = "httpx" },
@@ -2473,7 +2469,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "slowapi", specifier = ">=0.1.9" },
-    { name = "sqlmodel", specifier = ">=0.0.24" },
+    { name = "sqlmodel", specifier = ">=0.0.53" },
     { name = "structlog", specifier = ">=25.2.0" },
     { name = "ty", marker = "extra == 'dev'" },
     { name = "uvicorn", specifier = ">=0.34.0" },
@@ -2481,10 +2477,6 @@ requires-dist = [
 provides-extras = ["dev"]
 
 [package.metadata.requires-dev]
-eval = [
-    { name = "colorama", specifier = ">=0.4.6" },
-    { name = "tqdm", specifier = ">=4.67.1" },
-]
 test = [
     { name = "aiosqlite", specifier = ">=0.20.0" },
     { name = "httpx", specifier = ">=0.28.1" },
@@ -2957,18 +2949,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/19/75/241269d1da26b624c0d5e110e8149093c759b7a286138f4efd61a60e75fe/tomli_w-1.2.0.tar.gz", hash = "sha256:2dd14fac5a47c27be9cd4c976af5a12d87fb1f0b4512f81d69cce3b35ae25021", size = 7184 }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/c7/18/c86eb8e0202e32dd3df50d43d7ff9854f8e0603945ff398974c1d91ac1ef/tomli_w-1.2.0-py3-none-any.whl", hash = "sha256:188306098d013b691fcadc011abd66727d3c414c571bb01b1a174ba8c983cf90", size = 6675 },
-]
-
-[[package]]
-name = "tqdm"
-version = "4.70.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/68/5d/76f17d96e65e5f163a14e16be5e52e6b86aab549c9fd36a016e731256081/tqdm-4.70.2.tar.gz", hash = "sha256:ade66c02b42aad5b97ae4ac56d6a3811e1bba404be081ae325e95d510f39079c", size = 167685 }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/62/3b/1be88874b4a3ba59026e1eb28bf3a1e9b56641162e86cbfd38baeb3282d9/tqdm-4.70.2-py3-none-any.whl", hash = "sha256:5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e", size = 80326 },
 ]
 
 [[package]]

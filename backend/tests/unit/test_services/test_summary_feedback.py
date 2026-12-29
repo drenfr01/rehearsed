@@ -1,23 +1,22 @@
-"""Unit tests for the google.genai-backed summary feedback service."""
+"""Pure unit tests for the google.genai-backed summary feedback service."""
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from google import genai
 from google.genai import types
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import SQLAlchemyError
 
-from app.models.agent_llm_config import AgentLlmConfig, AgentType, ThinkingLevel
-from app.models.feedback import Feedback, FeedbackType
-from app.models.llm_model import LlmModel
-from app.models.scenario import Scenario
-from app.schemas.graph import SummaryFeedbackResponse
+from app.models.agent_llm_config import AgentType, ThinkingLevel
+from app.models.feedback import FeedbackType
+from app.schemas.feedback import SummaryFeedbackResponse
 from app.services.summary_feedback import (
     NO_SUMMARY_CONFIG_MESSAGE,
     SUMMARY_GENERATION_FAILED_MESSAGE,
     generate_summary_feedback,
+    load_summary_feedback_inputs,
 )
 
 _SAMPLE_SUMMARY = json.dumps(
@@ -44,55 +43,73 @@ def _mock_client(*, text: str | None = None, raise_error: Exception | None = Non
     return client
 
 
-async def _seed_scenario_with_summary(db_session: AsyncSession) -> Scenario:
-    model = LlmModel(name="gemini-helium", is_active=True)
-    db_session.add(model)
-    await db_session.flush()
-    db_session.add(
-        AgentLlmConfig(
-            agent_type=AgentType.SUMMARY_FEEDBACK,
-            llm_model_id=model.id,
-            thinking_level=ThinkingLevel.MEDIUM,
-        )
-    )
-    scenario = Scenario(
-        name="Summary Service Scenario",
-        description="Desc",
-        overview="Overview",
-        system_instructions="Sys",
-        initial_prompt="Init",
-        teaching_objectives="Obj",
-    )
-    db_session.add(scenario)
-    await db_session.flush()
-    db_session.add(
-        Feedback(
-            feedback_type=FeedbackType.SUMMARY,
-            scenario_id=scenario.id,
-            objective="Evaluate",
-            instructions="Summarize moves",
-            constraints="Constructive",
-            context="Math",
-        )
-    )
-    await db_session.commit()
-    return scenario
+def _mock_uow(feedback, *, config_snapshot: dict | None = None, config_error: Exception | None = None) -> MagicMock:
+    uow = MagicMock()
+    uow.feedback.get_feedback_by_type = AsyncMock(return_value=feedback)
+    if config_error is not None:
+        uow.agent_llm_config.get_config_snapshot = AsyncMock(side_effect=config_error)
+    else:
+        uow.agent_llm_config.get_config_snapshot = AsyncMock(return_value=config_snapshot or {})
+    return uow
+
+
+@pytest.fixture
+def mock_feedback_config() -> MagicMock:
+    fb = MagicMock()
+    fb.objective = "Evaluate the teacher"
+    fb.instructions = "Give constructive feedback"
+    fb.constraints = "Be concise"
+    fb.context = "Middle school classroom"
+    fb.output_format = "JSON"
+    return fb
+
+
+@pytest.mark.unit
+class TestLoadSummaryFeedbackInputs:
+    """Verify short-Tx config loading and safe fallbacks."""
+
+    async def test_returns_config_model_and_thinking_level(self, mock_feedback_config):
+        snapshot = {
+            AgentType.SUMMARY_FEEDBACK.value: {
+                "model_name": "gemini-4-carbon",
+                "thinking_level": ThinkingLevel.HIGH.value,
+            }
+        }
+        uow = _mock_uow(mock_feedback_config, config_snapshot=snapshot)
+
+        feedback, model_name, thinking_level = await load_summary_feedback_inputs(uow, 7)
+
+        assert feedback is mock_feedback_config
+        assert model_name == "gemini-4-carbon"
+        assert thinking_level is ThinkingLevel.HIGH
+        uow.feedback.get_feedback_by_type.assert_awaited_once_with(FeedbackType.SUMMARY, 7)
+
+    async def test_falls_back_on_sqlalchemy_error(self, mock_feedback_config):
+        uow = _mock_uow(mock_feedback_config, config_error=SQLAlchemyError("db down"))
+        with patch("app.services.summary_feedback.settings") as mock_settings:
+            mock_settings.LLM_MODEL = "gemini-4-hydrogen"
+            feedback, model_name, thinking_level = await load_summary_feedback_inputs(uow, 1)
+
+        assert feedback is mock_feedback_config
+        assert model_name == "gemini-4-hydrogen"
+        assert thinking_level is ThinkingLevel.MEDIUM
 
 
 @pytest.mark.unit
 class TestGenerateSummaryFeedback:
-    """Verify google.genai summary feedback generation and fallbacks."""
+    """Verify google.genai summary feedback generation and fallbacks without DB access."""
 
-    async def test_success_uses_db_model_and_thinking_level(self, db_session: AsyncSession):
-        scenario = await _seed_scenario_with_summary(db_session)
+    async def test_success_uses_model_and_thinking_level(self, mock_feedback_config):
         client = _mock_client(text=_SAMPLE_SUMMARY)
 
         result = await generate_summary_feedback(
-            scenario.id,
+            mock_feedback_config,
             [
                 {"role": "user", "text": "Why does 1/2 equal 2/4?"},
                 {"role": "agent", "text": "Same amount of the whole."},
             ],
+            model_name="gemini-helium",
+            thinking_level=ThinkingLevel.LOW,
             client=client,
         )
 
@@ -100,39 +117,30 @@ class TestGenerateSummaryFeedback:
         assert result.lesson_summary == "Students discussed fractions."
         kwargs = client.aio.models.generate_content.call_args.kwargs
         assert kwargs["model"] == "gemini-helium"
-        assert kwargs["config"].thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
+        assert kwargs["config"].thinking_config.thinking_level == types.ThinkingLevel.LOW
 
-    async def test_missing_config_returns_fallback_string(self, db_session: AsyncSession):
-        scenario = Scenario(
-            name="No Config",
-            description="Desc",
-            overview="Overview",
-            system_instructions="Sys",
-            initial_prompt="Init",
-            teaching_objectives="Obj",
-        )
-        db_session.add(scenario)
-        await db_session.commit()
+    async def test_missing_config_returns_fallback_string(self):
+        client = _mock_client(text=_SAMPLE_SUMMARY)
 
-        result = await generate_summary_feedback(scenario.id, [], client=_mock_client(text=_SAMPLE_SUMMARY))
+        result = await generate_summary_feedback(None, [], client=client)
+
         assert result == NO_SUMMARY_CONFIG_MESSAGE
+        client.aio.models.generate_content.assert_not_awaited()
 
-    async def test_api_error_and_invalid_json_return_failure_string(self, db_session: AsyncSession):
-        scenario = await _seed_scenario_with_summary(db_session)
-
+    async def test_runtime_error_and_invalid_json_return_failure_string(self, mock_feedback_config):
         assert (
             await generate_summary_feedback(
-                scenario.id,
-                [{"role": "user", "text": "Hi"}],
+                mock_feedback_config,
+                [],
                 client=_mock_client(raise_error=RuntimeError("boom")),
             )
             == SUMMARY_GENERATION_FAILED_MESSAGE
         )
         assert (
             await generate_summary_feedback(
-                scenario.id,
-                [{"role": "user", "text": "Hi"}],
-                client=_mock_client(text="{bad-json"),
+                mock_feedback_config,
+                [],
+                client=_mock_client(text="not-json"),
             )
             == SUMMARY_GENERATION_FAILED_MESSAGE
         )

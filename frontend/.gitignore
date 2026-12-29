@@ -44,6 +44,9 @@ testem.log
 /typings
 __screenshots__/
 
+# Generated Hey API types (regenerate with `npm run api:generate`)
+src/app/core/api/
+
 # System files
 .DS_Store
 Thumbs.db

@@ -4,25 +4,24 @@
 </h2>
 
 <mat-dialog-content>
-  <form [formGroup]="editForm" class="dialog-form">
+  <form class="dialog-form" (submit)="$event.preventDefault(); onSave()">
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Email</mat-label>
-      <input matInput formControlName="email" type="email" placeholder="user@example.com" />
-      @if (editForm.get('email')?.hasError('required')) {
-        <mat-error>Email is required</mat-error>
-      }
-      @if (editForm.get('email')?.hasError('email')) {
-        <mat-error>Please enter a valid email</mat-error>
+      <input matInput [formField]="editForm.email" type="email" placeholder="user@example.com" />
+      @for (err of editForm.email().errors(); track err.kind) {
+        <mat-error>{{ err.message }}</mat-error>
       }
     </mat-form-field>
 
-    <mat-slide-toggle formControlName="is_admin" color="primary"> Administrator </mat-slide-toggle>
+    <mat-slide-toggle [formField]="editForm.is_admin" color="primary">
+      Administrator
+    </mat-slide-toggle>
   </form>
 </mat-dialog-content>
 
 <mat-dialog-actions align="end">
   <button mat-button (click)="onCancel()">Cancel</button>
-  <button mat-raised-button color="primary" (click)="onSave()" [disabled]="!editForm.valid">
+  <button mat-raised-button color="primary" (click)="onSave()" [disabled]="editForm().invalid()">
     <mat-icon>save</mat-icon>
     Save Changes
   </button>

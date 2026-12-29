@@ -1,11 +1,11 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
-import { EditUserDialog, EditUserDialogData } from './edit-user-dialog';
+import { EditUserDialog, EditUserDialogData, EditUserDialogResult } from './edit-user-dialog';
 
 describe('EditUserDialog', () => {
   let component: EditUserDialog;
   let fixture: ComponentFixture<EditUserDialog>;
-  let dialogRefSpy: jasmine.SpyObj<MatDialogRef<EditUserDialog>>;
+  let dialogRefSpy: jasmine.SpyObj<MatDialogRef<EditUserDialog, EditUserDialogResult>>;
 
   const mockData: EditUserDialogData = {
     user: {
@@ -15,6 +15,21 @@ describe('EditUserDialog', () => {
       is_approved: true,
       created_at: '2025-01-01',
     },
+  };
+
+  const getEmailInput = (): HTMLInputElement =>
+    fixture.nativeElement.querySelector('input[type="email"]') as HTMLInputElement;
+
+  const getToggleButton = (): HTMLButtonElement =>
+    fixture.nativeElement.querySelector('button[role="switch"]') as HTMLButtonElement;
+
+  const getButtonByText = (text: string): HTMLButtonElement => {
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
+    );
+    const match = buttons.find((b) => b.textContent?.includes(text));
+    if (!match) throw new Error(`Button "${text}" not found`);
+    return match;
   };
 
   beforeEach(async () => {
@@ -33,48 +48,55 @@ describe('EditUserDialog', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
+  it('should create and render semantic form with user data', () => {
     expect(component).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('form.dialog-form')).toBeTruthy();
+    expect(getEmailInput().value).toBe('user@test.com');
+    expect(getToggleButton().getAttribute('aria-checked')).toBe('false');
   });
 
-  it('should initialize form with user data', () => {
-    expect(component.editForm.value.email).toBe('user@test.com');
-    expect(component.editForm.value.is_admin).toBe(false);
+  it('should close dialog without result when Cancel is clicked', () => {
+    getButtonByText('Cancel').click();
+    expect(dialogRefSpy.close).toHaveBeenCalledWith();
   });
 
-  it('should expose dialog data', () => {
-    expect(component.data.user.id).toBe(1);
+  it('should close dialog with updated model value after toggling admin status', () => {
+    getToggleButton().click();
+    fixture.detectChanges();
+
+    expect(getToggleButton().getAttribute('aria-checked')).toBe('true');
+
+    getButtonByText('Save Changes').click();
+    expect(dialogRefSpy.close).toHaveBeenCalledWith({ email: 'user@test.com', is_admin: true });
   });
 
-  describe('onCancel', () => {
-    it('should close dialog without result', () => {
-      component.onCancel();
-      expect(dialogRefSpy.close).toHaveBeenCalledWith();
-    });
+  it('should show error and disable save when email is invalid', () => {
+    const input = getEmailInput();
+    input.value = 'not-an-email';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('mat-error')?.textContent?.trim()).toBe(
+      'Please enter a valid email',
+    );
+    expect(getButtonByText('Save Changes').disabled).toBeTrue();
   });
 
-  describe('onSave', () => {
-    it('should close dialog with form value when valid', () => {
-      component.onSave();
-      expect(dialogRefSpy.close).toHaveBeenCalledWith({ email: 'user@test.com', is_admin: false });
-    });
+  it('should show required error and disable save when email is empty', () => {
+    const input = getEmailInput();
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
 
-    it('should not close when email is invalid', () => {
-      component.editForm.controls['email'].setValue('not-an-email');
-      component.onSave();
-      expect(dialogRefSpy.close).not.toHaveBeenCalled();
-    });
+    expect(fixture.nativeElement.querySelector('mat-error')?.textContent?.trim()).toBe(
+      'Email is required',
+    );
+    expect(getButtonByText('Save Changes').disabled).toBeTrue();
 
-    it('should not close when email is empty', () => {
-      component.editForm.controls['email'].setValue('');
-      component.onSave();
-      expect(dialogRefSpy.close).not.toHaveBeenCalled();
-    });
-
-    it('should allow toggling admin status', () => {
-      component.editForm.controls['is_admin'].setValue(true);
-      component.onSave();
-      expect(dialogRefSpy.close).toHaveBeenCalledWith(jasmine.objectContaining({ is_admin: true }));
-    });
+    const formEl = fixture.nativeElement.querySelector('form') as HTMLFormElement;
+    formEl.dispatchEvent(new Event('submit'));
+    expect(dialogRefSpy.close).not.toHaveBeenCalled();
   });
 });

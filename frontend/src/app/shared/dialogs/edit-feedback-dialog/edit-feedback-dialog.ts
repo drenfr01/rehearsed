@@ -1,5 +1,5 @@
-import { Component, inject } from '@angular/core';
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { Component, inject, signal } from '@angular/core';
+import { form, FormField, required } from '@angular/forms/signals';
 import { MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -16,10 +16,20 @@ export interface EditFeedbackDialogData {
 
 export type EditFeedbackDialogResult = FeedbackUpdate;
 
+interface EditFeedbackFormModel {
+  feedback_type: FeedbackType;
+  scenario_id: number;
+  objective: string;
+  instructions: string;
+  constraints: string;
+  context: string;
+  output_format: string;
+}
+
 @Component({
   selector: 'app-edit-feedback-dialog',
   imports: [
-    ReactiveFormsModule,
+    FormField,
     MatDialogModule,
     MatButtonModule,
     MatFormFieldModule,
@@ -30,46 +40,40 @@ export type EditFeedbackDialogResult = FeedbackUpdate;
   templateUrl: './edit-feedback-dialog.html',
 })
 export class EditFeedbackDialog {
-  private fb = inject(FormBuilder);
-  private dialogRef = inject(MatDialogRef<EditFeedbackDialog>);
-  public data: EditFeedbackDialogData = inject(MAT_DIALOG_DATA);
+  private readonly dialogRef = inject(MatDialogRef<EditFeedbackDialog, EditFeedbackDialogResult>);
+  protected readonly data: EditFeedbackDialogData = inject(MAT_DIALOG_DATA);
 
-  feedbackTypes: FeedbackType[] = ['inline', 'summary'];
-  editForm: FormGroup;
+  protected readonly feedbackTypeOptions: ReadonlyArray<{ value: FeedbackType; label: string }> = [
+    { value: 'inline', label: 'Inline Feedback' },
+    { value: 'summary', label: 'Summary Feedback' },
+  ];
 
-  constructor() {
-    this.editForm = this.fb.group({
-      feedback_type: [this.data.feedback.feedback_type, [Validators.required]],
-      scenario_id: [this.data.feedback.scenario_id, [Validators.required]],
-      objective: [
-        this.data.feedback.objective || '',
-        [Validators.required, Validators.minLength(1)],
-      ],
-      instructions: [
-        this.data.feedback.instructions || '',
-        [Validators.required, Validators.minLength(1)],
-      ],
-      constraints: [
-        this.data.feedback.constraints || '',
-        [Validators.required, Validators.minLength(1)],
-      ],
-      context: [this.data.feedback.context || '', [Validators.required, Validators.minLength(1)]],
-      output_format: [this.data.feedback.output_format || ''],
-    });
-  }
+  private readonly model = signal<EditFeedbackFormModel>({
+    feedback_type: this.data.feedback.feedback_type,
+    scenario_id: this.data.feedback.scenario_id,
+    objective: this.data.feedback.objective || '',
+    instructions: this.data.feedback.instructions || '',
+    constraints: this.data.feedback.constraints || '',
+    context: this.data.feedback.context || '',
+    output_format: this.data.feedback.output_format || '',
+  });
 
-  onCancel(): void {
+  protected readonly editForm = form(this.model, (s) => {
+    required(s.feedback_type, { message: 'Feedback type is required' });
+    required(s.scenario_id, { message: 'Scenario is required' });
+    required(s.objective, { message: 'Objective is required' });
+    required(s.instructions, { message: 'Instructions are required' });
+    required(s.constraints, { message: 'Constraints are required' });
+    required(s.context, { message: 'Context is required' });
+  });
+
+  protected onCancel(): void {
     this.dialogRef.close();
   }
 
-  onSave(): void {
-    if (this.editForm.valid) {
-      const result: EditFeedbackDialogResult = this.editForm.value;
-      this.dialogRef.close(result);
+  protected onSave(): void {
+    if (this.editForm().valid()) {
+      this.dialogRef.close(this.model());
     }
-  }
-
-  getFeedbackTypeLabel(type: FeedbackType): string {
-    return type === 'inline' ? 'Inline Feedback' : 'Summary Feedback';
   }
 }

@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, signal, OnInit, NgZone } from '@angular/core';
+import { Component, DestroyRef, inject, signal, OnInit } from '@angular/core';
 import { Router } from '@angular/router';
 import { ChatGraphService } from '../../core/services/chat-graph.service';
 import { ScenarioService } from '../../core/services/scenario.service';
@@ -46,7 +46,6 @@ export class Classroom implements OnInit {
   private scenarioService = inject(ScenarioService);
   private destroyRef = inject(DestroyRef);
   private router = inject(Router);
-  private ngZone = inject(NgZone);
   private dialog = inject(MatDialog);
 
   // Map of agent name to their display_text_color
@@ -341,6 +340,7 @@ export class Classroom implements OnInit {
       this.mediaRecorder.onstop = async () => {
         // Stop all tracks to release the microphone
         stream.getTracks().forEach((track) => track.stop());
+        if (this.destroyRef.destroyed) return;
 
         if (this.recordedChunks.length > 0) {
           const audioBlob = new Blob(this.recordedChunks, { type: mimeType });
@@ -348,23 +348,17 @@ export class Classroom implements OnInit {
           // Store the recorded audio URL for playback
           this.cleanupRecordedAudio();
           const audioUrl = URL.createObjectURL(audioBlob);
-          this.ngZone.run(() => {
-            this.recordedAudioUrl.set(audioUrl);
-          });
+          this.recordedAudioUrl.set(audioUrl);
 
           await this.sendAudioMessage(audioBlob);
         }
       };
 
       this.mediaRecorder.start();
-      this.ngZone.run(() => {
-        this.isRecording.set(true);
-      });
+      this.isRecording.set(true);
     } catch (error) {
       console.error('Failed to start recording:', error);
-      this.ngZone.run(() => {
-        this.error.set('Could not access microphone. Please check permissions.');
-      });
+      this.error.set('Could not access microphone. Please check permissions.');
     }
   }
 
@@ -401,9 +395,7 @@ export class Classroom implements OnInit {
     if (!this.recordedAudioElement) {
       this.recordedAudioElement = new Audio(audioUrl);
       this.recordedAudioElement.onended = () => {
-        this.ngZone.run(() => {
-          this.isPlayingRecordedAudio.set(false);
-        });
+        this.isPlayingRecordedAudio.set(false);
       };
     }
 
@@ -418,6 +410,7 @@ export class Classroom implements OnInit {
   private async sendAudioMessage(audioBlob: Blob) {
     // Convert blob to base64
     const arrayBuffer = await audioBlob.arrayBuffer();
+    if (this.destroyRef.destroyed) return;
     const uint8Array = new Uint8Array(arrayBuffer);
     let binary = '';
     for (let i = 0; i < uint8Array.length; i++) {

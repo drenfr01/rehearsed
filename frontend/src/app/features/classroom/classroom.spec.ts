@@ -349,6 +349,24 @@ describe('Classroom', () => {
     expect(revokeSpy).toHaveBeenCalledWith('blob:http://localhost/rec');
   });
 
+  it('stops tracks without creating a blob URL when destroyed mid-recording', async () => {
+    const createUrlSpy = spyOn(URL, 'createObjectURL').and.returnValue('blob:http://localhost/rec');
+    const getUserMedia = jasmine.createSpy('getUserMedia');
+    const stub = stubRecordingBrowserApis(getUserMedia);
+    getUserMedia.and.callFake(() => Promise.resolve({ getTracks: () => [stub.mockTrack] }));
+    cleanups.push(stub.restore);
+
+    await component.toggleRecording();
+    fixture.detectChanges();
+
+    fixture.destroy();
+    await stub.waitForStop();
+
+    expect(stub.mockTrack.stop).toHaveBeenCalled();
+    expect(createUrlSpy).not.toHaveBeenCalled();
+    expect(chatGraphSpy.sendGraphRequest).not.toHaveBeenCalled();
+  });
+
   it('handles microphone permission errors cleanly during toggleRecording', async () => {
     const stub = stubRecordingBrowserApis(
       jasmine.createSpy('getUserMedia').and.rejectWith(new Error('denied')),

@@ -1,4 +1,4 @@
-import { fakeAsync, TestBed, tick } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { ChatGraphService } from './chat-graph.service';
@@ -328,8 +328,8 @@ describe('ChatGraphService', () => {
       expect(console.warn).toHaveBeenCalled();
     });
 
-    it('should use LRU eviction without re-serializing localStorage on cache refetch', fakeAsync(() => {
-      const makeResp = (idx: number): ChatResponse => ({
+    describe('polling and LRU cache timers', () => {
+      const makeStudentAudioResponse = (idx: number): ChatResponse => ({
         messages: [],
         interrupt_task: 'student_response',
         interrupt_value: `Msg ${idx}`,
@@ -361,66 +361,73 @@ describe('ChatGraphService', () => {
         interrupt: [],
       });
 
-      const sendOne = (idx: number) => {
-        service
-          .sendGraphRequest(
-            {
-              messages: [{ role: 'user', content: `Q${idx}` }],
-              is_resumption: false,
-              resumption_text: '',
-              resumption_approved: false,
-            },
-            true,
-          )
-          .subscribe();
-        httpTesting.expectOne(`${environment.baseUrl}/api/v1/chatbot/chat`).flush(makeResp(idx));
-      };
+      beforeEach(() => jasmine.clock().install());
+      afterEach(() => jasmine.clock().uninstall());
 
-      for (let i = 0; i < 20; i++) {
-        sendOne(i);
-      }
+      it('should use LRU eviction without re-serializing localStorage on cache refetch', () => {
+        const sendOne = (idx: number) => {
+          service
+            .sendGraphRequest(
+              {
+                messages: [{ role: 'user', content: `Q${idx}` }],
+                is_resumption: false,
+                resumption_text: '',
+                resumption_approved: false,
+              },
+              true,
+            )
+            .subscribe();
+          httpTesting
+            .expectOne(`${environment.baseUrl}/api/v1/chatbot/chat`)
+            .flush(makeStudentAudioResponse(idx));
+        };
 
-      // Access aud-0 to promote it as most recently used; aud-1 becomes the LRU entry
-      let promotedAudio = '';
-      service.ensureTtsAudio('aud-0').subscribe((val) => (promotedAudio = val));
-      expect(promotedAudio).toBe('b64-0');
+        for (let i = 0; i < 20; i++) {
+          sendOne(i);
+        }
 
-      sendOne(20);
-      TestBed.flushEffects();
+        // Access aud-0 to promote it as most recently used; aud-1 becomes the LRU entry
+        let promotedAudio = '';
+        service.ensureTtsAudio('aud-0').subscribe((val) => (promotedAudio = val));
+        expect(promotedAudio).toBe('b64-0');
 
-      // aud-0 should still be cached (no HTTP call)
-      let stillCached = '';
-      service.ensureTtsAudio('aud-0').subscribe((val) => (stillCached = val));
-      expect(stillCached).toBe('b64-0');
+        sendOne(20);
+        TestBed.flushEffects();
 
-      // aud-1 should have been evicted and refetched without touching localStorage again
-      const setItemSpy = spyOn(localStorage, 'setItem');
-      let refetchedAudio = '';
-      service.ensureTtsAudio('aud-1').subscribe((val) => (refetchedAudio = val));
-      tick(0);
-      const refetch = httpTesting.expectOne(`${environment.baseUrl}/api/v1/tts/aud-1`);
-      refetch.flush({ status: 'ready', audio_base64: 'refetched-1' });
-      TestBed.flushEffects();
+        // aud-0 should still be cached (no HTTP call)
+        let stillCached = '';
+        service.ensureTtsAudio('aud-0').subscribe((val) => (stillCached = val));
+        expect(stillCached).toBe('b64-0');
 
-      expect(refetchedAudio).toBe('refetched-1');
-      expect(setItemSpy).not.toHaveBeenCalled();
-    }));
+        // aud-1 should have been evicted and refetched without touching localStorage again
+        const setItemSpy = spyOn(localStorage, 'setItem');
+        let refetchedAudio = '';
+        service.ensureTtsAudio('aud-1').subscribe((val) => (refetchedAudio = val));
+        jasmine.clock().tick(0);
+        const refetch = httpTesting.expectOne(`${environment.baseUrl}/api/v1/tts/aud-1`);
+        refetch.flush({ status: 'ready', audio_base64: 'refetched-1' });
+        TestBed.flushEffects();
 
-    it('should cancel in-flight TTS and feedback polls on resetGraphMessages without marking failed', fakeAsync(() => {
-      service.ensureTtsAudio('aud-inflight').subscribe();
-      service.ensureInlineFeedback('fb-inflight').subscribe();
-      tick(0);
+        expect(refetchedAudio).toBe('refetched-1');
+        expect(setItemSpy).not.toHaveBeenCalled();
+      });
 
-      httpTesting.expectOne(`${environment.baseUrl}/api/v1/tts/aud-inflight`);
-      httpTesting.expectOne(`${environment.baseUrl}/api/v1/chatbot/feedback/fb-inflight`);
+      it('should cancel in-flight TTS and feedback polls on resetGraphMessages without marking failed', () => {
+        service.ensureTtsAudio('aud-inflight').subscribe();
+        service.ensureInlineFeedback('fb-inflight').subscribe();
+        jasmine.clock().tick(0);
 
-      service.resetGraphMessages();
-      tick(5000);
+        httpTesting.expectOne(`${environment.baseUrl}/api/v1/tts/aud-inflight`);
+        httpTesting.expectOne(`${environment.baseUrl}/api/v1/chatbot/feedback/fb-inflight`);
 
-      httpTesting.expectNone(`${environment.baseUrl}/api/v1/tts/aud-inflight`);
-      httpTesting.expectNone(`${environment.baseUrl}/api/v1/chatbot/feedback/fb-inflight`);
-      expect(service.getTtsStatus('aud-inflight')).toBeUndefined();
-      expect(service.loadedFeedbackStatus()).not.toBe('failed');
-    }));
+        service.resetGraphMessages();
+        jasmine.clock().tick(5000);
+
+        httpTesting.expectNone(`${environment.baseUrl}/api/v1/tts/aud-inflight`);
+        httpTesting.expectNone(`${environment.baseUrl}/api/v1/chatbot/feedback/fb-inflight`);
+        expect(service.getTtsStatus('aud-inflight')).toBeUndefined();
+        expect(service.loadedFeedbackStatus()).not.toBe('failed');
+      });
+    });
   });
 });

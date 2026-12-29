@@ -1,11 +1,11 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
-import { EditAgentDialog, EditAgentDialogData } from './edit-agent-dialog';
+import { EditAgentDialog, EditAgentDialogData, EditAgentDialogResult } from './edit-agent-dialog';
 
 describe('EditAgentDialog', () => {
   let component: EditAgentDialog;
   let fixture: ComponentFixture<EditAgentDialog>;
-  let dialogRefSpy: jasmine.SpyObj<MatDialogRef<EditAgentDialog>>;
+  let dialogRefSpy: jasmine.SpyObj<MatDialogRef<EditAgentDialog, EditAgentDialogResult>>;
 
   const mockData: EditAgentDialogData = {
     agent: {
@@ -30,6 +30,15 @@ describe('EditAgentDialog', () => {
         initial_prompt: 'ip',
         teaching_objectives: 'to',
       },
+      {
+        id: 2,
+        name: 'S2',
+        description: 'd2',
+        overview: 'o2',
+        system_instructions: 'si2',
+        initial_prompt: 'ip2',
+        teaching_objectives: 'to2',
+      },
     ],
     personalities: [{ id: 2, name: 'Curious', personality_description: 'desc' }],
     voices: [{ id: 1, voice_name: 'Kore' }],
@@ -37,6 +46,18 @@ describe('EditAgentDialog', () => {
       { id: 1, name: 'Ash', file_path: 'Ash.jpg' },
       { id: 2, name: 'Sage', file_path: 'Sage.jpg' },
     ],
+  };
+
+  const getNameInput = (): HTMLInputElement =>
+    fixture.nativeElement.querySelector('input') as HTMLInputElement;
+
+  const getButtonByText = (text: string): HTMLButtonElement => {
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
+    );
+    const match = buttons.find((b) => b.textContent?.includes(text));
+    if (!match) throw new Error(`Button "${text}" not found`);
+    return match;
   };
 
   beforeEach(async () => {
@@ -55,42 +76,64 @@ describe('EditAgentDialog', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
+  afterEach(() => {
+    document.querySelectorAll('.cdk-overlay-container').forEach((el) => el.replaceChildren());
+  });
+
+  it('should create and render semantic form with initial agent data', () => {
     expect(component).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('form.dialog-form')).toBeTruthy();
+    expect(getNameInput().value).toBe('Alice');
   });
 
-  it('should initialize form with agent data', () => {
-    expect(component.editForm.value.name).toBe('Alice');
-    expect(component.editForm.value.scenario_id).toBe(1);
-    expect(component.editForm.value.agent_personality_id).toBe(2);
-    expect(component.editForm.value.voice).toBe('Kore');
-    expect(component.editForm.value.avatar_gcs_uri).toBe('');
+  it('should close dialog without result when Cancel is clicked', () => {
+    getButtonByText('Cancel').click();
+    expect(dialogRefSpy.close).toHaveBeenCalledWith();
   });
 
-  it('should expose dialog data', () => {
-    expect(component.data.scenarios.length).toBe(1);
-    expect(component.data.personalities.length).toBe(1);
-    expect(component.data.voices.length).toBe(1);
-    expect(component.data.avatars!.length).toBe(2);
+  it('should close dialog with updated values when Save Changes is clicked', () => {
+    const nameInput = getNameInput();
+    nameInput.value = 'Maya';
+    nameInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    getButtonByText('Save Changes').click();
+    expect(dialogRefSpy.close).toHaveBeenCalledWith(
+      jasmine.objectContaining({ name: 'Maya', scenario_id: 1, agent_personality_id: 2 }),
+    );
   });
 
-  describe('onCancel', () => {
-    it('should close dialog without result', () => {
-      component.onCancel();
-      expect(dialogRefSpy.close).toHaveBeenCalledWith();
-    });
+  it('should update scenario_id through mat-select DOM interaction', () => {
+    const selects = Array.from(
+      fixture.nativeElement.querySelectorAll('mat-select') as NodeListOf<HTMLElement>,
+    );
+    selects[0].click();
+    fixture.detectChanges();
+
+    const options = Array.from(document.querySelectorAll('mat-option') as NodeListOf<HTMLElement>);
+    const s2Option = options.find((el) => el.textContent?.includes('S2'));
+    expect(s2Option).toBeTruthy();
+    s2Option!.click();
+    fixture.detectChanges();
+
+    getButtonByText('Save Changes').click();
+    expect(dialogRefSpy.close).toHaveBeenCalledWith(jasmine.objectContaining({ scenario_id: 2 }));
   });
 
-  describe('onSave', () => {
-    it('should close dialog with form value when valid', () => {
-      component.onSave();
-      expect(dialogRefSpy.close).toHaveBeenCalledWith(jasmine.objectContaining({ name: 'Alice' }));
-    });
+  it('should show error and disable save when name is cleared', () => {
+    const nameInput = getNameInput();
+    nameInput.value = '';
+    nameInput.dispatchEvent(new Event('input'));
+    nameInput.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
 
-    it('should not close dialog when form is invalid', () => {
-      component.editForm.controls['name'].setValue('');
-      component.onSave();
-      expect(dialogRefSpy.close).not.toHaveBeenCalled();
-    });
+    expect(fixture.nativeElement.querySelector('mat-error')?.textContent?.trim()).toBe(
+      'Name is required',
+    );
+    expect(getButtonByText('Save Changes').disabled).toBeTrue();
+
+    const formEl = fixture.nativeElement.querySelector('form') as HTMLFormElement;
+    formEl.dispatchEvent(new Event('submit'));
+    expect(dialogRefSpy.close).not.toHaveBeenCalled();
   });
 });

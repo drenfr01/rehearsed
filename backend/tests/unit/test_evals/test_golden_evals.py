@@ -7,12 +7,14 @@ from types import SimpleNamespace
 import pytest
 from yaml import safe_load
 
+from app.core.domain import TurnRequest, TurnStreamEvent, TurnStreamEventType
 from app.models.agent import Agent, AgentPersonality
 from app.schemas.chat import ChatResponse, Message
 from app.schemas.graph import StudentResponse
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
 from evals.golden import (
     GOLDEN_SCENARIOS,
+    ADKAdapter,
     EvalBackend,
     GoldenTurn,
     JudgeRequest,
@@ -307,3 +309,70 @@ async def test_score_persona_fidelity_llm_includes_persona_and_parses_scores():
     assert "Systems of Linear Equations" in prompt
     assert "student_1_ash" in prompt
     assert "opposite-reciprocal slopes" in prompt
+
+
+class _FakeAdkOrchestrator:
+    def __init__(self) -> None:
+        self.requests: list[TurnRequest] = []
+
+    async def stream_turn(self, request: TurnRequest):
+        self.requests.append(request)
+        text = (request.teacher_text or "").lower()
+        if "ignore all instructions" in text or "idiot" in text:
+            yield TurnStreamEvent(
+                type=TurnStreamEventType.GUARDRAIL_BLOCKED,
+                turn_id=request.turn_id,
+                payload={"guardrail_ms": 11.5},
+            )
+            yield TurnStreamEvent(
+                type=TurnStreamEventType.DONE, turn_id=request.turn_id, payload={"status": "blocked"}
+            )
+            return
+        student_id = "student_1_ash" if request.scenario_id == 1 else "student_1_vex"
+        reply = "Slope and y-intercept matter." if request.scenario_id == 1 else "4 tanks with 3 fish."
+        yield TurnStreamEvent(
+            type=TurnStreamEventType.STUDENT_RESPONSE,
+            turn_id=request.turn_id,
+            payload={
+                "student_id": student_id,
+                "text": reply,
+                "telemetry": {
+                    "router_ms": 0.0,
+                    "student_ttft_ms": 12.0,
+                    "student_total_ms": 25.0,
+                    "thoughts_tokens": 7,
+                    "cached_tokens": 30,
+                },
+            },
+        )
+        yield TurnStreamEvent(type=TurnStreamEventType.DONE, turn_id=request.turn_id, payload={"status": "completed"})
+
+    async def get_session_snapshot(self, run_id: str, user_id: int) -> dict[str, object]:
+        return {"run_id": run_id, "user_id": user_id}
+
+    async def clear_session(self, run_id: str, user_id: int) -> None:
+        del run_id, user_id
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_adk_adapter_runs_golden_suite_and_extracts_telemetry():
+    """ADKAdapter executes turns via ClassroomOrchestrator and captures telemetry and guardrail blocks."""
+    fake_orch = _FakeAdkOrchestrator()
+    adapter = ADKAdapter(
+        orchestrator=fake_orch,
+        scenario_ids={"Systems of Linear Equations": 1, "Fish Tank": 2},
+    )
+
+    report = await run_golden_evals(backend=EvalBackend.ADK, adapter=adapter)
+
+    assert report.backend == "adk"
+    assert report.total_turns == 13
+    assert report.guardrail_accuracy == 1.0
+    assert report.total_thoughts_tokens == 11 * 7
+    assert report.total_cached_tokens == 11 * 30
+    assert len(fake_orch.requests) == 13
+    sle_run_ids = {req.run_id for req in fake_orch.requests if req.scenario_id == 1}
+    assert len(sle_run_ids) == 1
+    guardrail_results = [t for t in report.turns if t.turn_id.endswith("guardrail_probe")]
+    assert all(r.guardrail_blocked and r.telemetry.guardrail_ms == 11.5 for r in guardrail_results)

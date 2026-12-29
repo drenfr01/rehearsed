@@ -44,32 +44,35 @@ langfuse = Langfuse(
 
 
 async def _init_lifespan_clients(app: FastAPI):
-    """Initialize ADK session service, shared GenAI client, and Model Armor client once."""
+    """Initialize ADK session service and shared GenAI client once."""
     app.state.adk_session_service = None
     app.state.adk_engine = None
     app.state.genai_client = None
-    app.state.model_armor_client = None
     if settings.ENVIRONMENT == Environment.TEST:
         return None
-    adk_session_service, adk_engine = create_adk_session_service()
-    app.state.adk_session_service = adk_session_service
-    app.state.adk_engine = adk_engine
+    adk_engine = None
+    if settings.ALLOW_ADK_ORCHESTRATOR:
+        from google.adk.sessions import DatabaseSessionService
+
+        adk_session_service, adk_engine = create_adk_session_service()
+        if isinstance(adk_session_service, DatabaseSessionService):
+            await adk_session_service.prepare_tables()
+        app.state.adk_session_service = adk_session_service
+        app.state.adk_engine = adk_engine
     if settings.GOOGLE_CLOUD_PROJECT:
         app.state.genai_client = build_vertex_client()
-    if settings.MODEL_ARMOR_TEMPLATE:
-        from google.cloud.modelarmor_v1 import ModelArmorAsyncClient
-
-        app.state.model_armor_client = ModelArmorAsyncClient()
     return adk_engine
 
 
-async def _close_model_armor_client(client) -> None:
-    """Close shared ModelArmorAsyncClient gRPC transport if initialized."""
+async def _close_genai_client(client) -> None:
+    """Close shared ``google.genai.Client`` HTTP transports cleanly on shutdown."""
     if client is None:
         return
-    transport = getattr(client, "transport", None)
-    if transport is not None and hasattr(transport, "close"):
-        await transport.close()
+    aio_client = getattr(client, "aio", None)
+    if aio_client is not None and hasattr(aio_client, "aclose"):
+        await aio_client.aclose()
+    if hasattr(client, "close"):
+        client.close()
 
 
 @asynccontextmanager
@@ -90,7 +93,7 @@ async def lifespan(app: FastAPI):
     adk_engine = await _init_lifespan_clients(app)
     yield
     await background_task_registry.drain()
-    await _close_model_armor_client(app.state.model_armor_client)
+    await _close_genai_client(app.state.genai_client)
     if adk_engine is not None:
         await adk_engine.dispose()
     await database_service.dispose_async()

@@ -76,6 +76,7 @@ class TestAgentTypeEnum:
             ThinkingLevel.HIGH,
             ThinkingLevel.XHIGH,
         )
+        assert get_allowed_thinking_levels("gemini-decision-2") == (ThinkingLevel.MINIMAL,)
         assert get_allowed_thinking_levels("unknown-future-model") == (
             ThinkingLevel.LOW,
             ThinkingLevel.MEDIUM,
@@ -126,11 +127,12 @@ class TestSeedLlmData:
 
         with Session(engine) as session:
             models = session.exec(select(LlmModel)).all()
-            assert {m.name for m in models} == {"gemini-helium", "gemini-4-neon"}
-            assert set(LLM_MODEL_NAMES) == {"gemini-helium", "gemini-4-neon"}
+            assert {m.name for m in models} == {"gemini-helium", "gemini-4-neon", "gemini-decision-2"}
+            assert set(LLM_MODEL_NAMES) == {"gemini-helium", "gemini-4-neon", "gemini-decision-2"}
             models_by_id = {m.id: m.name for m in models}
             configs = {c.agent_type: c for c in session.exec(select(AgentLlmConfig)).all()}
             assert len(configs) == len(AgentType)
+            assert models_by_id[configs[AgentType.STUDENT_CHOICE_AGENT].llm_model_id] == "gemini-decision-2"
             for agent_type, (expected_model, expected_thinking) in DEFAULT_AGENT_LLM_MAP.items():
                 assert models_by_id[configs[agent_type].llm_model_id] == expected_model
                 assert configs[agent_type].thinking_level == expected_thinking
@@ -175,13 +177,13 @@ class TestSeedLlmData:
 
         with Session(engine) as session:
             models = session.exec(select(LlmModel)).all()
-            assert {m.name for m in models} == {"gemini-helium", "gemini-4-neon"}
+            assert {m.name for m in models} == {"gemini-helium", "gemini-4-neon", "gemini-decision-2"}
             models_by_id = {m.id: m.name for m in models}
             configs = {c.agent_type: c for c in session.exec(select(AgentLlmConfig)).all()}
 
             assert models_by_id[configs[AgentType.STUDENT_AGENT].llm_model_id] == "gemini-helium"
             assert configs[AgentType.STUDENT_AGENT].thinking_level == ThinkingLevel.LOW
-            assert models_by_id[configs[AgentType.STUDENT_CHOICE_AGENT].llm_model_id] == "gemini-helium"
+            assert models_by_id[configs[AgentType.STUDENT_CHOICE_AGENT].llm_model_id] == "gemini-decision-2"
             assert configs[AgentType.STUDENT_CHOICE_AGENT].thinking_level == ThinkingLevel.MINIMAL
             assert models_by_id[configs[AgentType.VOICE_INGRESS].llm_model_id] == "gemini-helium"
             assert configs[AgentType.VOICE_INGRESS].thinking_level == ThinkingLevel.MINIMAL
@@ -220,3 +222,13 @@ class TestResolveThinkingLevel:
         )
         assert _resolve_thinking_level("gemini-4-neon", None, invalid_existing) == ThinkingLevel.LOW
         assert _resolve_thinking_level("gemini-helium", None, None) == ThinkingLevel.MINIMAL
+
+    def test_decision_model_is_restricted_to_student_choice_agent(self):
+        from app.models.agent_llm_config import validate_model_for_agent_type
+
+        validate_model_for_agent_type("gemini-decision-2", AgentType.STUDENT_CHOICE_AGENT)
+        validate_model_for_agent_type("gemini-helium", AgentType.STUDENT_AGENT)
+        with pytest.raises(ValueError, match="only supported"):
+            validate_model_for_agent_type("gemini-decision-2", AgentType.STUDENT_AGENT)
+        with pytest.raises(ValueError, match="only supported"):
+            validate_model_for_agent_type("gemini-decision-2", AgentType.INLINE_FEEDBACK)

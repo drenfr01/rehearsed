@@ -242,17 +242,25 @@ class ADKAdapter:
         """Run all scripted turns in ``fixture``, managing the ADK engine lifecycle if needed."""
         if self._orchestrator is not None:
             return await self._execute_with_orchestrator(self._orchestrator, fixture)
+        from app.core.adk.models import build_vertex_client
         from app.core.adk.orchestrator import ADKClassroomOrchestrator, ADKOrchestratorDeps
         from app.core.adk.session_service import create_adk_session_service
         from app.services.database import database_service
 
         session_service, adk_engine = create_adk_session_service()
+        genai_client = build_vertex_client()
         orchestrator = ADKClassroomOrchestrator(
-            ADKOrchestratorDeps(database_service=database_service, session_service=session_service)
+            ADKOrchestratorDeps(
+                database_service=database_service,
+                session_service=session_service,
+                genai_client=genai_client,
+            )
         )
         try:
             return await self._execute_with_orchestrator(orchestrator, fixture)
         finally:
+            await genai_client.aio.aclose()
+            genai_client.close()
             if adk_engine is not None:
                 await adk_engine.dispose()
 

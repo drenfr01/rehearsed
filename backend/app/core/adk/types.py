@@ -97,6 +97,7 @@ class ScenarioTurnSnapshot:
     prompt_template_version: str
     representation_rules: str = ""
     inline_feedback_config: InlineFeedbackConfig | None = None
+    has_persisted_run: bool = True
     extra_metadata: dict[str, str] = field(default_factory=dict)
 
 

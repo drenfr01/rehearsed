@@ -166,7 +166,6 @@ def get_classroom_orchestrator(
         database_service=db,
         session_service=session_service,
         genai_client=getattr(request.app.state, "genai_client", None),
-        model_armor_client=getattr(request.app.state, "model_armor_client", None),
     )
     return ADKClassroomOrchestrator(deps)
 

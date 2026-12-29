@@ -1,14 +1,15 @@
 """Disconnect-safe inline coaching feedback generation persisted to ``public.inline_feedback``."""
 
 import json
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 
 import httpx
 from google import genai
 from google.auth.exceptions import GoogleAuthError
 from google.genai import types
 from google.genai.errors import APIError
+from langfuse import observe
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -54,6 +55,7 @@ class InlineFeedbackRequest:
     student_name: str
     student_reply: str
     recent_history: Sequence[HistorySummary] = ()
+    student_names: Mapping[str, str] = field(default_factory=dict)
 
 
 def _parse_feedback_items(raw_text: str | None) -> list[str]:
@@ -92,6 +94,7 @@ def _build_gen_config(thinking_level: ThinkingLevel | str) -> types.GenerateCont
     )
 
 
+@observe(name="adk_inline_feedback", as_type="generation")
 async def generate_and_persist_inline_feedback(
     request: InlineFeedbackRequest,
     *,
@@ -105,6 +108,7 @@ async def generate_and_persist_inline_feedback(
         student_name=request.student_name,
         student_reply=request.student_reply,
         recent_history=request.recent_history,
+        student_names=request.student_names,
     )
     try:
         response = await client.aio.models.generate_content(

@@ -140,6 +140,7 @@ async def _load_from_live_tables(
         prompt_template_version=run.prompt_template_version if run is not None else settings.PROMPT_TEMPLATE_VERSION,
         representation_rules=scenario.representation_rules or "",
         inline_feedback_config=_map_inline_feedback(inline_row),
+        has_persisted_run=run is not None,
     )
 
 

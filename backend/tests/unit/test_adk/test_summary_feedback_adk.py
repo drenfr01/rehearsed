@@ -47,7 +47,11 @@ class TestGenerateAdkSummaryFeedback:
             scenario_id=scenario.id,
             messages=[
                 SessionMessageEntry(author="user", text="Why do those lines cross?"),
-                SessionMessageEntry(author="student_1_ash", text="Because their slopes differ."),
+                SessionMessageEntry(
+                    author="classroom_student",
+                    text="Because their slopes differ.",
+                    metadata={"selected_student_id": "student_1_ash", "student_name": "Ash"},
+                ),
             ],
             inline_feedback=[InlineFeedbackEntry(turn_id="t1", status="ready", items=["Great probe!"])],
             scenario_snapshot=run.scenario_snapshot,

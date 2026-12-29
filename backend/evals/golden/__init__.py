@@ -2,6 +2,7 @@
 
 from evals.golden.fixtures import GOLDEN_SCENARIOS, GoldenScenarioFixture, GoldenTurn, load_seed_personas
 from evals.golden.runner import (
+    ADKAdapter,
     BackendTurnOutput,
     DryRunAdapter,
     EvalBackend,
@@ -27,6 +28,7 @@ from evals.golden.scoring import (
 
 __all__ = [
     "GOLDEN_SCENARIOS",
+    "ADKAdapter",
     "BackendTurnOutput",
     "DryRunAdapter",
     "EvalBackend",

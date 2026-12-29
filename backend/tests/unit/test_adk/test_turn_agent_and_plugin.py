@@ -7,6 +7,8 @@ from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google import genai
+from google.adk.events import Event
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.adk.runners import Runner
@@ -203,12 +205,14 @@ class TestSimplifiedAdkRuntimeWithDatabaseSessionService:
                 "user",
                 CLASSROOM_STUDENT_AGENT_NAME,
             ]
+            assert session.events[0].custom_metadata == {"parent_turn_id": "turn-1"}
             assert session.events[1].custom_metadata == {
                 "parent_turn_id": "turn-1",
                 "selected_student_id": "student_1_ash",
                 "student_name": "Ash",
                 "turn_status": "completed",
             }
+            assert session.events[2].custom_metadata == {"parent_turn_id": "turn-2"}
             assert session.events[3].custom_metadata == {
                 "parent_turn_id": "turn-2",
                 "selected_student_id": "student_2_sage",
@@ -421,6 +425,8 @@ class TestSimplifiedAdkRuntimeWithDatabaseSessionService:
             assert r"\frac{x}{2}" in recorder.system_instructions[0]
             assert "{slope}" in recorder.system_instructions[0]
             assert r"\frac{y}{x}" in recorder.system_instructions[0]
+            assert "Your internal name is" not in recorder.system_instructions[0]
+            assert CLASSROOM_STUDENT_AGENT_NAME not in recorder.system_instructions[0]
         finally:
             await session_service.db_engine.dispose()
 
@@ -545,6 +551,181 @@ class TestSimplifiedAdkRuntimeWithDatabaseSessionService:
             resp = next(e for e in events if e.type == TurnStreamEventType.STUDENT_RESPONSE)
             assert resp.payload["text"].strip() != ""
             assert "hidden reasoning" not in resp.payload["text"]
+
+            # Persisted ADK event must also contain the fallback text so reload & next turn preserve it.
+            session = await session_service.get_session(app_name=ADK_APP_NAME, user_id="1", session_id="run-empty")
+            assert session is not None
+            model_events = [ev for ev in session.events if ev.author != "user"]
+            assert len(model_events) == 1
+            persisted_text = "".join(
+                p.text for p in (model_events[0].content.parts if model_events[0].content else []) if p.text
+            )
+            assert persisted_text == resp.payload["text"]
+        finally:
+            await session_service.db_engine.dispose()
+
+    async def test_aborted_turn_truncation_never_starts_prompt_with_model_role(self):
+        session_service = await _make_sqlite_session_service()
+        snapshot = _make_snapshot()
+        recorder = _RequestRecorder()
+        tracker = CallTracker()
+        orchestrator = ADKClassroomOrchestrator(
+            ADKOrchestratorDeps(
+                database_service=MagicMock(),
+                session_service=session_service,
+                genai_client=make_mock_genai_client(),
+                model_factory=lambda name, _client: _RecordingStudentLlm(
+                    model=name,
+                    reply_chunks=["Fresh reply."],
+                    tracker=tracker,
+                    recorder=recorder,
+                ),
+            )
+        )
+        try:
+            session = await session_service.create_session(app_name=ADK_APP_NAME, user_id="1", session_id="run-trunc")
+            await session_service.append_event(
+                session,
+                Event(
+                    invocation_id="inv-1",
+                    author="user",
+                    content=types.Content(role="user", parts=[types.Part(text="Turn 1 Q")]),
+                ),
+            )
+            await session_service.append_event(
+                session,
+                Event(
+                    invocation_id="inv-1",
+                    author=CLASSROOM_STUDENT_AGENT_NAME,
+                    content=types.Content(role="model", parts=[types.Part(text="Turn 1 Ash")]),
+                    custom_metadata={"selected_student_id": "student_1_ash", "student_name": "Ash"},
+                ),
+            )
+            # Simulated failed turn that persisted only the user event, shifting event parity.
+            await session_service.append_event(
+                session,
+                Event(
+                    invocation_id="inv-2",
+                    author="user",
+                    content=types.Content(role="user", parts=[types.Part(text="Turn 2 aborted")]),
+                ),
+            )
+            await session_service.append_event(
+                session,
+                Event(
+                    invocation_id="inv-3",
+                    author="user",
+                    content=types.Content(role="user", parts=[types.Part(text="Turn 3 Q")]),
+                ),
+            )
+            await session_service.append_event(
+                session,
+                Event(
+                    invocation_id="inv-3",
+                    author=CLASSROOM_STUDENT_AGENT_NAME,
+                    content=types.Content(role="model", parts=[types.Part(text="Turn 3 Sage")]),
+                    custom_metadata={"selected_student_id": "student_2_sage", "student_name": "Sage"},
+                ),
+            )
+
+            with (
+                patch("app.core.adk.orchestrator.load_turn_snapshot", AsyncMock(return_value=snapshot)),
+                patch.object(settings, "ADK_MAX_HISTORY_EVENTS", 4),
+            ):
+                _ = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-trunc",
+                            user_id=1,
+                            scenario_id=1,
+                            turn_id="turn-4",
+                            teacher_text="Ash, what do you think now?",
+                            target_agent_id="student_1_ash",
+                        )
+                    )
+                ]
+
+            assert recorder.contents_per_call
+            assert recorder.contents_per_call[0][0].startswith("user:")
+            assert all("Turn 1 Ash" not in entry for entry in recorder.contents_per_call[0])
+        finally:
+            await session_service.db_engine.dispose()
+
+    async def test_configured_gemini_streaming_path_and_non_stop_warning(self):
+        session_service = await _make_sqlite_session_service()
+        snapshot = _make_snapshot()
+        fake_client = MagicMock(spec=genai.Client)
+        fake_client.vertexai = True
+        fake_client.aio = MagicMock()
+        fake_client.aio.models = MagicMock()
+
+        async def _fake_stream(**_kwargs):
+            async def _gen():
+                yield types.GenerateContentResponse(
+                    candidates=[
+                        types.Candidate(
+                            content=types.Content(role="model", parts=[types.Part(text="reasoning", thought=True)])
+                        )
+                    ]
+                )
+                yield types.GenerateContentResponse(
+                    candidates=[
+                        types.Candidate(content=types.Content(role="model", parts=[types.Part(text="I flipped ")]))
+                    ]
+                )
+                yield types.GenerateContentResponse(
+                    candidates=[
+                        types.Candidate(
+                            content=types.Content(role="model", parts=[types.Part(text="the slope.")]),
+                            finish_reason=types.FinishReason.MAX_TOKENS,
+                        )
+                    ],
+                    usage_metadata=types.GenerateContentResponseUsageMetadata(
+                        prompt_token_count=88,
+                        candidates_token_count=9,
+                        thoughts_token_count=14,
+                        cached_content_token_count=44,
+                    ),
+                )
+
+            return _gen()
+
+        fake_client.aio.models.generate_content_stream = AsyncMock(side_effect=_fake_stream)
+        orchestrator = ADKClassroomOrchestrator(
+            ADKOrchestratorDeps(
+                database_service=MagicMock(),
+                session_service=session_service,
+                genai_client=fake_client,
+            )
+        )
+        try:
+            with (
+                patch("app.core.adk.orchestrator.load_turn_snapshot", AsyncMock(return_value=snapshot)),
+                patch("app.core.adk.orchestrator.logger.warning") as mock_warn,
+            ):
+                events = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-real-gemini",
+                            user_id=1,
+                            scenario_id=1,
+                            turn_id="turn-real-1",
+                            teacher_text="Ash, explain?",
+                            target_agent_id="student_1_ash",
+                        )
+                    )
+                ]
+            deltas = [e.payload["delta"] for e in events if e.type == TurnStreamEventType.STUDENT_TEXT_DELTA]
+            assert deltas == ["I flipped ", "the slope."]
+            resp = next(e for e in events if e.type == TurnStreamEventType.STUDENT_RESPONSE)
+            assert resp.payload["text"] == "I flipped the slope."
+            assert resp.payload["telemetry"]["prompt_tokens"] == 88
+            assert resp.payload["telemetry"]["completion_tokens"] == 9
+            assert resp.payload["telemetry"]["thoughts_tokens"] == 14
+            assert resp.payload["telemetry"]["cached_tokens"] == 44
+            assert any(call.args and call.args[0] == "adk_model_event_non_stop" for call in mock_warn.call_args_list)
         finally:
             await session_service.db_engine.dispose()
 

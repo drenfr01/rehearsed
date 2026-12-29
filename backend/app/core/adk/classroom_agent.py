@@ -5,8 +5,10 @@ from dataclasses import dataclass
 
 from google import genai
 from google.adk.agents import LlmAgent
+from google.adk.agents.callback_context import CallbackContext
 from google.adk.events import Event
 from google.adk.models.base_llm import BaseLlm
+from google.adk.models.llm_response import LlmResponse
 from google.adk.planners import BuiltInPlanner
 from google.genai import types
 
@@ -25,9 +27,12 @@ from app.core.adk.types import (
     resolve_agent_config,
 )
 from app.core.config import settings
+from app.core.logging import logger
 from app.models.agent_llm_config import AgentType
+from app.models.simulation import TurnStatus
 
 CLASSROOM_STUDENT_AGENT_NAME = "classroom_student"
+EMPTY_STUDENT_REPLY_FALLBACK = "I'm not sure how to explain that yet—could you help me get started?"
 
 GeminiModelFactory = Callable[[str, genai.Client], BaseLlm]
 
@@ -81,6 +86,40 @@ class StudentAgentBuildRequest:
     prior_history_sink: list[HistorySummary] | None = None
 
 
+def build_student_after_model_callback(
+    student: StudentProfile,
+) -> Callable[[CallbackContext, LlmResponse], LlmResponse | None]:
+    """Attach student metadata and persist a safe fallback reply if the model emitted no visible text."""
+
+    def _after_model(callback_context: CallbackContext, llm_response: LlmResponse) -> LlmResponse | None:
+        del callback_context
+        if llm_response.partial:
+            return None
+        merged_meta = {
+            **dict(llm_response.custom_metadata or {}),
+            "selected_student_id": student.id,
+            "student_name": student.name,
+            "turn_status": TurnStatus.COMPLETED.value,
+        }
+        visible = extract_visible_text(llm_response.content.parts if llm_response.content else None).strip()
+        if visible:
+            return llm_response.model_copy(update={"custom_metadata": merged_meta})
+        logger.warning(
+            "adk_empty_student_reply",
+            student_id=student.id,
+            error_code=str(llm_response.error_code) if llm_response.error_code else None,
+            finish_reason=str(llm_response.finish_reason) if llm_response.finish_reason else None,
+        )
+        return llm_response.model_copy(
+            update={
+                "content": types.Content(role="model", parts=[types.Part(text=EMPTY_STUDENT_REPLY_FALLBACK)]),
+                "custom_metadata": merged_meta,
+            }
+        )
+
+    return _after_model
+
+
 def build_student_agent(spec: StudentAgentBuildRequest) -> LlmAgent:
     """Construct one stateless student ``LlmAgent`` with static prefix and clean history callback."""
     student_cfg = resolve_agent_config(spec.snapshot.agent_configs, AgentType.STUDENT_AGENT)
@@ -98,6 +137,7 @@ def build_student_agent(spec: StudentAgentBuildRequest) -> LlmAgent:
         student_names=build_student_display_name_map(spec.snapshot.students),
         current_turn_image_bytes=spec.current_turn_image_bytes,
         prior_history_sink=spec.prior_history_sink,
+        agent_name=CLASSROOM_STUDENT_AGENT_NAME,
     )
     planner = BuiltInPlanner(thinking_config=build_thinking_config(student_cfg.thinking_level, include_thoughts=False))
     return LlmAgent(
@@ -109,6 +149,7 @@ def build_student_agent(spec: StudentAgentBuildRequest) -> LlmAgent:
         disallow_transfer_to_parent=True,
         disallow_transfer_to_peers=True,
         before_model_callback=build_classroom_contents_callback(callback_cfg),
+        after_model_callback=build_student_after_model_callback(spec.student),
         generate_content_config=types.GenerateContentConfig(
             temperature=settings.DEFAULT_LLM_TEMPERATURE,
             max_output_tokens=max_output_tokens,

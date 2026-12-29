@@ -7,11 +7,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google.adk.events import Event
 from google.adk.models.llm_request import LlmRequest
+from google.adk.sessions import DatabaseSessionService, InMemorySessionService
 from google.genai import types
+from pydantic import BaseModel
 
-from app.core.adk.models import build_thinking_config
+from app.core.adk.models import build_thinking_config, parse_structured_json
 from app.core.adk.prompts import (
+    build_classroom_contents,
     build_inline_feedback_prompt,
     build_student_system_instruction,
     strip_historical_images_callback,
@@ -25,8 +29,10 @@ from app.core.adk.routing import (
     is_decision_model,
     route_student_with_llm,
 )
-from app.core.adk.telemetry import adk_trace_context
+from app.core.adk.session_service import create_adk_session_service
+from app.core.adk.telemetry import adk_trace_context, setup_adk_telemetry
 from app.core.adk.types import HistorySummary, StudentProfile
+from app.core.config import Environment
 from app.core.tasks import BackgroundTaskRegistry
 from app.models.agent_llm_config import ThinkingLevel
 from tests.helpers.adk_fakes import (
@@ -89,10 +95,24 @@ class TestFastPathRouting:
             ("Thanks Chipper, can someone else share their strategy?", _FISH_TANK_STUDENTS),
             ("What do you all think about what Puck shared?", _SLE_STUDENTS),
             ("Can another student connect their work to Riven?", _FISH_TANK_STUDENTS),
+            ("Okay Ash, can someone else build on that?", _SLE_STUDENTS),
+            ("Hey Ash, thanks! Who else has a different way?", _SLE_STUDENTS),
+            ("Well Ash, let us hear from another student.", _SLE_STUDENTS),
+            ("Now Chipper, can someone else share their strategy?", _FISH_TANK_STUDENTS),
+            ("Ash, great job—Sage, what do you think?", _SLE_STUDENTS),
+            ("So Ash, what do you all think about that?", _SLE_STUDENTS),
         ],
     )
     def test_third_person_references_defer_to_router(self, utterance: str, students: tuple[StudentProfile, ...]):
         assert fast_path_select_student(utterance, students) is None
+
+    def test_direct_vocative_add_on_still_matches(self):
+        selected = fast_path_select_student(
+            "Chipper, can you add on to Vex's response using your groups of 3 strategy?",
+            _FISH_TANK_STUDENTS,
+        )
+        assert selected is not None
+        assert selected.id == "student_2_chipper"
 
     def test_no_name_or_empty_returns_none(self):
         assert fast_path_select_student("Who wants to explain why slopes differ?", _SLE_STUDENTS) is None
@@ -143,16 +163,16 @@ class TestLlmRouting:
             assert "follow-up" in text.lower()
             assert "profile" in text.lower()
 
-    def test_router_prompt_keeps_only_last_four_turns_with_display_names(self):
+    def test_router_prompt_keeps_at_least_eighty_events_with_display_names(self):
         history = [
             HistorySummary(speaker="Teacher" if idx % 2 == 0 else "student_1_ash", text=f"Turn {idx} " + "x" * 200)
-            for idx in range(6)
+            for idx in range(90)
         ]
         prompt = build_router_prompt("Explain parallel lines.", _SLE_STUDENTS, history)
-        assert "Turn 0" not in prompt
-        assert "Turn 1" not in prompt
-        assert "Turn 2" in prompt
-        assert "Turn 5" in prompt
+        assert "Turn 0 " not in prompt
+        assert "Turn 9 " not in prompt
+        assert "Turn 10 " in prompt
+        assert "Turn 89 " in prompt
         assert "[Ash]:" in prompt
         assert "student_1_ash:" not in prompt
         assert "..." in prompt
@@ -293,6 +313,60 @@ class TestPromptsAndCallbacks:
         assert "student_1_ash" not in prompt
         assert "role of y-intercept" in prompt
 
+    def test_inline_feedback_prompt_retains_full_eighty_event_history(self):
+        cfg = load_seed_inline_feedback_config("Systems of Linear Equations")
+        history = [
+            HistorySummary(speaker="Teacher" if idx % 2 == 0 else "student_1_ash", text=f"Event {idx}")
+            for idx in range(90)
+        ]
+        prompt = build_inline_feedback_prompt(
+            config=cfg,
+            teacher_text="Summarize both ideas.",
+            student_name="Sage",
+            student_reply="Different slopes intersect once.",
+            recent_history=history,
+            student_names={"student_1_ash": "Ash", "student_2_sage": "Sage"},
+        )
+        assert "Event 9\n" not in prompt
+        assert "Event 10" in prompt
+        assert "Event 89" in prompt
+
+    def test_build_classroom_contents_trims_leading_model_role_after_truncation(self):
+        events = [
+            Event(
+                invocation_id="inv-1",
+                author="classroom_student",
+                content=types.Content(role="model", parts=[types.Part(text="Orphaned Ash reply")]),
+                custom_metadata={"selected_student_id": "student_1_ash", "student_name": "Ash"},
+            ),
+            Event(
+                invocation_id="inv-2",
+                author="user",
+                content=types.Content(role="user", parts=[types.Part(text="Sage, what do you think?")]),
+            ),
+            Event(
+                invocation_id="inv-2",
+                author="classroom_student",
+                content=types.Content(role="model", parts=[types.Part(text="Any different slope works.")]),
+                custom_metadata={"selected_student_id": "student_2_sage", "student_name": "Sage"},
+            ),
+            Event(
+                invocation_id="inv-3",
+                author="user",
+                content=types.Content(role="user", parts=[types.Part(text="Ash, respond to Sage.")]),
+            ),
+        ]
+        contents = build_classroom_contents(
+            events,
+            selected_student_id="student_1_ash",
+            student_names={"student_1_ash": "Ash", "student_2_sage": "Sage"},
+        )
+        assert contents
+        assert contents[0].role == "user"
+        joined = "\n".join(part.text or "" for content in contents for part in (content.parts or []))
+        assert "Orphaned Ash reply" not in joined
+        assert "[Sage]: Any different slope works." in joined
+
     def test_strip_historical_images_keeps_only_latest_turn_image(self):
         old_img = types.Part.from_bytes(data=b"old-png", mime_type="image/png")
         old_file = types.Part.from_uri(file_uri="gs://bucket/old.png", mime_type="image/png")
@@ -360,3 +434,68 @@ class TestTelemetryAndTaskRegistry:
         await registry.drain(max_wait_seconds=2.0)
         assert completed == ["ok"]
         assert registry.active_count == 0
+
+    def test_parse_structured_json_strips_markdown_fences_and_rejects_empty(self):
+        class _Sample(BaseModel):
+            items: list[str]
+
+        fenced = '```JSON\n{"items": ["a", "b"]}\n```'
+        parsed = parse_structured_json(fenced, _Sample)
+        assert parsed.items == ["a", "b"]
+        with pytest.raises(ValueError, match="Empty structured JSON"):
+            parse_structured_json("   ", _Sample)
+
+    def test_create_adk_session_service_branches(self):
+        forced_svc, forced_engine = create_adk_session_service(force_in_memory=True)
+        assert isinstance(forced_svc, InMemorySessionService)
+        assert forced_engine is None
+
+        with patch("app.core.adk.session_service.build_database_url", return_value="sqlite+aiosqlite:///:memory:"):
+            sqlite_svc, sqlite_engine = create_adk_session_service()
+            assert isinstance(sqlite_svc, InMemorySessionService)
+            assert sqlite_engine is None
+
+        fake_engine = MagicMock()
+        fake_db_service = MagicMock(spec=DatabaseSessionService)
+        with (
+            patch(
+                "app.core.adk.session_service.build_database_url",
+                return_value="postgresql+asyncpg://user:pw@localhost/rehearsed",
+            ),
+            patch("app.core.adk.session_service.create_async_engine", return_value=fake_engine) as mock_engine,
+            patch("app.core.adk.session_service.DatabaseSessionService", return_value=fake_db_service) as mock_db_svc,
+        ):
+            pg_svc, pg_engine = create_adk_session_service()
+            assert pg_svc is fake_db_service
+            assert pg_engine is fake_engine
+            assert mock_engine.call_args.kwargs["connect_args"] == {"server_settings": {"search_path": "adk"}}
+            mock_db_svc.assert_called_once_with(db_engine=fake_engine)
+
+    def test_setup_adk_telemetry_env_and_idempotency(self):
+        from app.core.adk import telemetry as telemetry_mod
+
+        original_state = telemetry_mod._state.instrumented
+        telemetry_mod._state.instrumented = False
+        try:
+            with patch.object(telemetry_mod.settings, "ENVIRONMENT", Environment.TEST):
+                assert setup_adk_telemetry() is False
+
+            with (
+                patch.object(telemetry_mod.settings, "ENVIRONMENT", Environment.DEVELOPMENT),
+                patch.object(telemetry_mod.settings, "LANGFUSE_PUBLIC_KEY", ""),
+                patch.object(telemetry_mod.settings, "LANGFUSE_SECRET_KEY", ""),
+            ):
+                assert setup_adk_telemetry() is False
+
+            mock_inst = MagicMock()
+            with (
+                patch.object(telemetry_mod.settings, "ENVIRONMENT", Environment.DEVELOPMENT),
+                patch.object(telemetry_mod.settings, "LANGFUSE_PUBLIC_KEY", "pk-test"),
+                patch.object(telemetry_mod.settings, "LANGFUSE_SECRET_KEY", "sk-test"),
+                patch("openinference.instrumentation.google_adk.GoogleADKInstrumentor", return_value=mock_inst),
+            ):
+                assert setup_adk_telemetry() is True
+                assert setup_adk_telemetry() is True
+                mock_inst.instrument.assert_called_once()
+        finally:
+            telemetry_mod._state.instrumented = original_state

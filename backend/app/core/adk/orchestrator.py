@@ -19,6 +19,7 @@ from google.adk.sessions.base_session_service import GetSessionConfig
 from google.genai import types
 
 from app.core.adk.classroom_agent import (
+    EMPTY_STUDENT_REPLY_FALLBACK,
     GeminiModelFactory,
     StudentAgentBuildRequest,
     _default_model_factory,
@@ -47,13 +48,10 @@ from app.core.domain import TurnRequest, TurnStreamEvent, TurnStreamEventType
 from app.core.logging import logger
 from app.core.tasks import BackgroundTaskRegistry, background_task_registry
 from app.models.agent_llm_config import AgentType
-from app.models.simulation import TurnStatus
 from app.services.database.base import DatabaseService
 
 ADK_APP_NAME = "rehearsed_classroom"
-_ROUTER_HISTORY_EVENT_LIMIT = 8
 _INLINE_FEEDBACK_WAIT_SECONDS = 12.0
-_EMPTY_STUDENT_REPLY_FALLBACK = "I'm not sure how to explain that yet—could you help me get started?"
 
 
 @dataclass(slots=True)
@@ -105,17 +103,12 @@ def _build_user_content(request: TurnRequest) -> types.Content:
     return types.Content(role="user", parts=parts)
 
 
-def _build_run_config(turn_id: str, student: StudentProfile) -> RunConfig:
-    """Construct native ADK ``RunConfig`` with bounded history window and event metadata."""
+def _build_run_config(turn_id: str) -> RunConfig:
+    """Construct native ADK ``RunConfig`` with bounded history window and turn ID metadata."""
     return RunConfig(
         streaming_mode=StreamingMode.SSE,
         get_session_config=GetSessionConfig(num_recent_events=settings.ADK_MAX_HISTORY_EVENTS),
-        custom_metadata={
-            "parent_turn_id": turn_id,
-            "selected_student_id": student.id,
-            "student_name": student.name,
-            "turn_status": TurnStatus.COMPLETED.value,
-        },
+        custom_metadata={"parent_turn_id": turn_id},
     )
 
 
@@ -195,7 +188,7 @@ class ADKClassroomOrchestrator:
             app_name=ADK_APP_NAME,
             user_id=str(request.user_id),
             session_id=request.run_id,
-            config=GetSessionConfig(num_recent_events=_ROUTER_HISTORY_EVENT_LIMIT),
+            config=GetSessionConfig(num_recent_events=settings.ADK_MAX_HISTORY_EVENTS),
         )
         if session is None or not session.events:
             return []
@@ -285,6 +278,21 @@ class ADKClassroomOrchestrator:
             name=f"inline_feedback:{request.run_id}:{request.turn_id}",
         )
 
+    def _log_non_stop_event(self, event: Event, turn_id: str) -> None:
+        """Emit a structured warning when a non-partial model event reports an error or non-STOP finish."""
+        if event.partial:
+            return
+        has_non_stop = event.finish_reason is not None and event.finish_reason != types.FinishReason.STOP
+        if not event.error_code and not has_non_stop:
+            return
+        logger.warning(
+            "adk_model_event_non_stop",
+            turn_id=turn_id,
+            error_code=str(event.error_code) if event.error_code else None,
+            error_message=event.error_message,
+            finish_reason=str(event.finish_reason) if event.finish_reason else None,
+        )
+
     def _handle_model_event(
         self,
         *,
@@ -295,6 +303,7 @@ class ADKClassroomOrchestrator:
     ) -> TurnStreamEvent | None:
         """Process one ADK event into an optional SSE delta event and update telemetry."""
         acc.record_usage(event)
+        self._log_non_stop_event(event, turn_id)
         text = _event_text(event)
         if not text:
             return None
@@ -339,7 +348,7 @@ class ADKClassroomOrchestrator:
                 user_id=str(request.user_id),
                 session_id=request.run_id,
                 new_message=_build_user_content(request),
-                run_config=_build_run_config(request.turn_id, selected_student),
+                run_config=_build_run_config(request.turn_id),
             ):
                 stream_event = self._handle_model_event(
                     event=event,
@@ -370,7 +379,7 @@ class ADKClassroomOrchestrator:
             turn_id=request.turn_id,
             student_id=student.id,
         )
-        return _EMPTY_STUDENT_REPLY_FALLBACK
+        return EMPTY_STUDENT_REPLY_FALLBACK
 
     async def stream_turn(self, request: TurnRequest) -> AsyncIterator[TurnStreamEvent]:
         """Execute a classroom turn via ADK and yield typed SSE streaming events."""
@@ -454,11 +463,12 @@ class ADKClassroomOrchestrator:
         return (await self.get_session_snapshot_typed(run_id, user_id)).to_dict()
 
     async def clear_session(self, run_id: str, user_id: int) -> None:
-        """Delete the stored ADK session for ``run_id`` if it exists."""
+        """Delete the stored ADK session and persisted inline feedback for ``run_id``."""
         existing = await self._session_service.get_session(
             app_name=ADK_APP_NAME,
             user_id=str(user_id),
             session_id=run_id,
+            config=GetSessionConfig(num_recent_events=0),
         )
         if existing is not None:
             await self._session_service.delete_session(
@@ -467,3 +477,5 @@ class ADKClassroomOrchestrator:
                 session_id=run_id,
             )
             logger.info("adk_session_cleared", run_id=run_id, user_id=user_id)
+        async with self._db.unit_of_work() as uow:
+            await uow.simulation_sessions.delete_inline_feedback(run_id)

@@ -171,7 +171,7 @@ class Settings:
         self.ORCHESTRATOR_BACKEND: OrchestratorBackend = OrchestratorBackend(
             os.getenv("ORCHESTRATOR_BACKEND", OrchestratorBackend.LANGGRAPH.value).lower()
         )
-        self.ADK_MAX_HISTORY_EVENTS = int(os.getenv("ADK_MAX_HISTORY_EVENTS", "40"))
+        self.ADK_MAX_HISTORY_EVENTS = int(os.getenv("ADK_MAX_HISTORY_EVENTS", "80"))
         self.ADK_POSTGRES_POOL_SIZE = int(os.getenv("ADK_POSTGRES_POOL_SIZE", "5"))
         self.ADK_POSTGRES_MAX_OVERFLOW = int(os.getenv("ADK_POSTGRES_MAX_OVERFLOW", "5"))
 

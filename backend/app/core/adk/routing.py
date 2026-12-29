@@ -18,7 +18,7 @@ from app.models.agent_llm_config import ThinkingLevel
 GEMINI_DECISION_2_MODEL = "gemini-decision-2"
 
 _DECISION_QUESTION_ID = "answering_student"
-_MAX_ROUTER_HISTORY_TURNS = 4
+_MAX_ROUTER_HISTORY_EVENTS = 80
 _MAX_SUMMARY_CHARS = 160
 _MAX_OBJECTIVE_CHARS = 900
 _MAX_INSTRUCTIONS_CHARS = 400
@@ -26,6 +26,19 @@ _VOCATIVE_PREFIX = r"^\s*(?:(?:hey|ok|okay|well|now|so|and|but)\s+)?"
 _VOCATIVE_SUFFIX = r"\s*[,:]"
 _TRAILING_VOCATIVE_PREFIX = r",\s*"
 _TRAILING_VOCATIVE_SUFFIX = r"\s*[.?!]*\s*$"
+_OTHER_VOCATIVE_BOUNDARY = r"(?:^|[\s—–\-.;:!?])"
+_HANDOFF_CUE_RE = re.compile(
+    r"\b(?:"
+    r"(?:someone|anyone|anybody|who)\s+else"
+    r"|another\s+(?:student|classmate|person)"
+    r"|different\s+(?:student|classmate|person)"
+    r"|other\s+students?"
+    r"|does\s+anyone"
+    r"|can\s+(?:someone|anyone|another)"
+    r"|what\s+do\s+(?:you\s+all|y'all|others|everyone)"
+    r")\b",
+    re.IGNORECASE,
+)
 
 ROUTER_RULES_INSTRUCTIONS = (
     "Select which single student should respond to the teacher's latest utterance.\n"
@@ -76,6 +89,24 @@ def _match_vocative_pattern(
     return matches[0] if len(matches) == 1 else None
 
 
+def _has_other_student_vocative(
+    normalized_text: str,
+    matched: StudentProfile,
+    students: Sequence[StudentProfile],
+) -> bool:
+    """Return True if another student is also addressed as a vocative in ``normalized_text``."""
+    for student in students:
+        if student.id == matched.id:
+            continue
+        for candidate in _name_candidates(student):
+            escaped = re.escape(candidate)
+            if re.search(rf"{_OTHER_VOCATIVE_BOUNDARY}{escaped}{_VOCATIVE_SUFFIX}", normalized_text):
+                return True
+            if re.search(rf"{_TRAILING_VOCATIVE_PREFIX}{escaped}{_TRAILING_VOCATIVE_SUFFIX}", normalized_text):
+                return True
+    return False
+
+
 def fast_path_select_student(
     teacher_text: str,
     students: Sequence[StudentProfile],
@@ -93,24 +124,23 @@ def fast_path_select_student(
         return students[0]
 
     normalized_text = teacher_text.strip().lower()
-    if not normalized_text:
+    if not normalized_text or _HANDOFF_CUE_RE.search(normalized_text):
         return None
 
-    leading = _match_vocative_pattern(
+    matched = _match_vocative_pattern(
         normalized_text,
         students,
         prefix=_VOCATIVE_PREFIX,
         suffix=_VOCATIVE_SUFFIX,
-    )
-    if leading is not None:
-        return leading
-
-    return _match_vocative_pattern(
+    ) or _match_vocative_pattern(
         normalized_text,
         students,
         prefix=_TRAILING_VOCATIVE_PREFIX,
         suffix=_TRAILING_VOCATIVE_SUFFIX,
     )
+    if matched is None or _has_other_student_vocative(normalized_text, matched, students):
+        return None
+    return matched
 
 
 def summarize_line(text: str, max_chars: int = _MAX_SUMMARY_CHARS) -> str:
@@ -157,7 +187,7 @@ def _format_history_lines(
     recent_history: Sequence[HistorySummary],
     *,
     students: Sequence[StudentProfile],
-    max_turns: int = _MAX_ROUTER_HISTORY_TURNS,
+    max_turns: int = _MAX_ROUTER_HISTORY_EVENTS,
 ) -> list[str]:
     """Format the most recent turns with ``Teacher`` and ``[StudentName]`` prefixes."""
     name_map = _build_student_name_lookup(students)
@@ -171,7 +201,7 @@ def format_routing_context(
     students: Sequence[StudentProfile],
     recent_history: Sequence[HistorySummary],
     *,
-    max_turns: int = _MAX_ROUTER_HISTORY_TURNS,
+    max_turns: int = _MAX_ROUTER_HISTORY_EVENTS,
 ) -> list[str]:
     """Render distinguishing student profiles and recent history shared by router and voice ingress."""
     roster_lines = [
@@ -186,7 +216,7 @@ def build_decision_routing_input(
     recent_history: Sequence[HistorySummary],
     *,
     students: Sequence[StudentProfile] = (),
-    max_turns: int = _MAX_ROUTER_HISTORY_TURNS,
+    max_turns: int = _MAX_ROUTER_HISTORY_EVENTS,
 ) -> str:
     """Build the shared ``input`` context passed to Gemini Decision 2."""
     history_lines = _format_history_lines(recent_history, students=students, max_turns=max_turns)

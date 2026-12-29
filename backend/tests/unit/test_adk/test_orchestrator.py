@@ -1,12 +1,14 @@
 """Unit tests for ``ADKClassroomOrchestrator`` streaming turns, compaction, and snapshots."""
 
+import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 from google.adk.sessions import InMemorySessionService
+from google.adk.sessions.base_session_service import GetSessionConfig
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.adk.orchestrator import ADK_APP_NAME, ADKClassroomOrchestrator, ADKOrchestratorDeps
@@ -111,9 +113,13 @@ class TestADKClassroomOrchestrator:
         assert stored_session is not None
         assert stored_session.state == {}
 
-        await orchestrator.clear_session(run.id, test_user.id)
+        get_spy = AsyncMock(wraps=session_service.get_session)
+        with patch.object(session_service, "get_session", side_effect=get_spy):
+            await orchestrator.clear_session(run.id, test_user.id)
+        assert get_spy.call_args.kwargs["config"] == GetSessionConfig(num_recent_events=0)
         cleared = await orchestrator.get_session_snapshot(run.id, test_user.id)
         assert cleared["messages"] == []
+        assert cleared["inline_feedback"] == []
 
     async def test_whiteboard_mode_suppresses_text_deltas(
         self,
@@ -359,3 +365,45 @@ class TestADKClassroomOrchestrator:
         assert saved is not None
         assert saved.status == InlineFeedbackStatus.FAILED
         assert saved.feedback_items == []
+
+    async def test_inline_feedback_timeout_emits_warning_event(
+        self,
+        db_session: AsyncSession,
+        test_user: User,
+    ):
+        scenario, run, _student = await seed_classroom(db_session, test_user)
+        genai_client = make_mock_genai_client()
+
+        async def _slow_feedback(**_kwargs):
+            await asyncio.sleep(0.2)
+            return SimpleNamespace(text=json.dumps({"feedback_items": ["Late note."]}))
+
+        genai_client.aio.models.generate_content = AsyncMock(side_effect=_slow_feedback)
+        registry = BackgroundTaskRegistry()
+        deps = ADKOrchestratorDeps(
+            database_service=database_service,
+            session_service=InMemorySessionService(),
+            genai_client=genai_client,
+            task_registry=registry,
+            model_factory=lambda name, _client: FakeStudentLlm(
+                model=name,
+                reply_chunks=["Quick answer."],
+                tracker=CallTracker(),
+            ),
+        )
+        orchestrator = ADKClassroomOrchestrator(deps)
+        request = TurnRequest(
+            run_id=run.id,
+            user_id=test_user.id,
+            scenario_id=scenario.id,
+            turn_id="turn-timeout",
+            teacher_text="Ash, quick question?",
+        )
+
+        with patch("app.core.adk.orchestrator._INLINE_FEEDBACK_WAIT_SECONDS", 0.01):
+            events = [event async for event in orchestrator.stream_turn(request)]
+
+        warning = next(event for event in events if event.type == TurnStreamEventType.WARNING)
+        assert warning.payload["code"] == "inline_feedback_timeout"
+        assert events[-1].type == TurnStreamEventType.DONE
+        await registry.drain(max_wait_seconds=2.0)

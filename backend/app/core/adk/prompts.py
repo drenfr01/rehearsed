@@ -13,6 +13,8 @@ from app.core.adk.types import HistorySummary, InlineFeedbackConfig, StudentProf
 from app.core.prompts.feedback import format_feedback_instructions
 from app.core.prompts.students import STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE
 
+DEFAULT_HISTORY_EVENT_LIMIT = 80
+
 
 def extract_visible_text(parts: Sequence[types.Part] | None) -> str:
     """Concatenate visible text parts, excluding Gemini thought parts."""
@@ -77,7 +79,11 @@ def build_inline_feedback_prompt(
         context=config.context,
         output_format=config.output_format,
     ).strip()
-    history_block = format_conversation_history(recent_history, student_names=student_names, max_turns=4)
+    history_block = format_conversation_history(
+        recent_history,
+        student_names=student_names,
+        max_turns=DEFAULT_HISTORY_EVENT_LIMIT,
+    )
     return (
         f"{instructions}\n\n"
         f"<RECENT_HISTORY>\n{history_block}\n</RECENT_HISTORY>\n\n"
@@ -160,6 +166,8 @@ def build_classroom_contents(
         )
         if content is not None:
             contents.append(content)
+    while contents and contents[0].role != "user":
+        contents.pop(0)
     if current_turn_image_bytes and contents:
         latest = contents[-1]
         latest_parts = list(latest.parts or [])
@@ -189,6 +197,20 @@ def _capture_prior_history(
             sink.append(HistorySummary(speaker=display_name, text=text))
 
 
+def _strip_adk_identity_suffix(llm_request: LlmRequest, agent_name: str) -> None:
+    """Remove ADK's framework identity boilerplate appended by ``_IdentityLlmRequestProcessor``."""
+    if not agent_name or llm_request.config is None:
+        return
+    sys_inst = llm_request.config.system_instruction
+    if not isinstance(sys_inst, str):
+        return
+    identity_line = f'You are an agent. Your internal name is "{agent_name}".'
+    if sys_inst.endswith(f"\n\n{identity_line}"):
+        llm_request.config.system_instruction = sys_inst[: -(len(identity_line) + 2)]
+    elif sys_inst == identity_line:
+        llm_request.config.system_instruction = ""
+
+
 @dataclass(frozen=True, slots=True)
 class ClassroomHistoryCallbackConfig:
     """Configuration for the per-turn ``before_model_callback`` history builder."""
@@ -197,6 +219,7 @@ class ClassroomHistoryCallbackConfig:
     student_names: Mapping[str, str] = field(default_factory=dict)
     current_turn_image_bytes: bytes | None = None
     prior_history_sink: list[HistorySummary] | None = None
+    agent_name: str = ""
 
 
 def build_classroom_contents_callback(
@@ -206,6 +229,7 @@ def build_classroom_contents_callback(
     frozen_names = dict(config.student_names)
 
     def _callback(callback_context: CallbackContext, llm_request: LlmRequest) -> LlmResponse | None:
+        _strip_adk_identity_suffix(llm_request, config.agent_name)
         session = getattr(callback_context, "session", None)
         events = getattr(session, "events", None) if session is not None else None
         if events:

@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import desc
+from sqlalchemy import delete, desc
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -144,3 +144,9 @@ class SimulationSessionRepository:
         )
         result = await self._session.execute(statement)
         return list(result.scalars().all())
+
+    async def delete_inline_feedback(self, session_id: str) -> None:
+        """Delete all persisted inline feedback rows for ``session_id``."""
+        statement = delete(InlineFeedbackRecord).where(col(InlineFeedbackRecord.session_id) == session_id)
+        await self._session.execute(statement)
+        await self._session.flush()

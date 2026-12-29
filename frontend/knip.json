@@ -2,5 +2,5 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": ["src/app/app.routes.ts!"],
   "project": ["src/**/*.ts!"],
-  "ignore": ["src/environments/environment-example.ts"]
+  "ignore": ["src/environments/environment-example.ts", "src/app/core/api/**"]
 }

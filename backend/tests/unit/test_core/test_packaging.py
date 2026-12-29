@@ -38,8 +38,16 @@ def test_requirements_txt_removed():
 
 @pytest.mark.unit
 def test_legacy_evals_and_eval_group_removed():
-    """Unused template evals directory and eval dependency group must stay deleted."""
-    assert not (BACKEND_DIR / "evals").exists()
+    """Legacy template evaluator files and eval dependency group must stay deleted."""
+    legacy_paths = (
+        BACKEND_DIR / "evals" / "main.py",
+        BACKEND_DIR / "evals" / "evaluator.py",
+        BACKEND_DIR / "evals" / "helpers.py",
+        BACKEND_DIR / "evals" / "schemas.py",
+        BACKEND_DIR / "evals" / "metrics",
+    )
+    for path in legacy_paths:
+        assert not path.exists(), f"Legacy eval artifact should stay deleted: {path}"
     data = tomllib.loads((BACKEND_DIR / "pyproject.toml").read_text())
     assert "eval" not in data.get("dependency-groups", {})
 

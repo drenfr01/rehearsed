@@ -1,0 +1,5719 @@
+{
+  "components": {
+    "schemas": {
+      "Agent": {
+        "description": "Agent model for storing chat agent prompts and metadata.\n\nAttributes:\n    id: The primary key\n    name: Name of the session (defaults to empty string)\n    created_at: When the session was created\n    messages: Relationship to session messages\n    user: Relationship to the session owner",
+        "properties": {
+          "agent_personality_id": {
+            "title": "Agent Personality Id",
+            "type": "integer"
+          },
+          "avatar_gcs_uri": {
+            "default": "",
+            "title": "Avatar Gcs Uri",
+            "type": "string"
+          },
+          "constraints": {
+            "default": "",
+            "title": "Constraints",
+            "type": "string"
+          },
+          "context": {
+            "default": "",
+            "title": "Context",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "display_text_color": {
+            "default": "",
+            "title": "Display Text Color",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instructions": {
+            "default": "",
+            "title": "Instructions",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "objective": {
+            "default": "",
+            "title": "Objective",
+            "type": "string"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
+          "scenario_id": {
+            "title": "Scenario Id",
+            "type": "integer"
+          },
+          "voice_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Id"
+          }
+        },
+        "required": [
+          "id",
+          "scenario_id",
+          "agent_personality_id"
+        ],
+        "title": "Agent",
+        "type": "object"
+      },
+      "AgentCreate": {
+        "description": "Request model for creating an agent.\n\nAttributes:\n    id: Agent ID (unique identifier)\n    name: Name of the agent\n    scenario_id: ID of the scenario this agent belongs to\n    agent_personality_id: ID of the agent's personality\n    voice: Voice identifier for TTS\n    display_text_color: Color for display\n    objective: Agent's objective\n    instructions: Agent's instructions\n    constraints: Agent's constraints\n    context: Agent's context",
+        "properties": {
+          "agent_personality_id": {
+            "description": "ID of the agent's personality",
+            "title": "Agent Personality Id",
+            "type": "integer"
+          },
+          "avatar_gcs_uri": {
+            "default": "",
+            "description": "Avatar image file path",
+            "title": "Avatar Gcs Uri",
+            "type": "string"
+          },
+          "constraints": {
+            "default": "",
+            "description": "Agent's constraints",
+            "title": "Constraints",
+            "type": "string"
+          },
+          "context": {
+            "default": "",
+            "description": "Agent's context",
+            "title": "Context",
+            "type": "string"
+          },
+          "display_text_color": {
+            "default": "",
+            "description": "Color for display",
+            "title": "Display Text Color",
+            "type": "string"
+          },
+          "id": {
+            "description": "Agent ID (unique identifier)",
+            "minLength": 2,
+            "title": "Id",
+            "type": "string"
+          },
+          "instructions": {
+            "default": "",
+            "description": "Agent's instructions",
+            "title": "Instructions",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name of the agent",
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "objective": {
+            "default": "",
+            "description": "Agent's objective",
+            "title": "Objective",
+            "type": "string"
+          },
+          "scenario_id": {
+            "description": "ID of the scenario this agent belongs to",
+            "title": "Scenario Id",
+            "type": "integer"
+          },
+          "voice": {
+            "default": "",
+            "description": "Voice identifier for TTS",
+            "title": "Voice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scenario_id",
+          "agent_personality_id"
+        ],
+        "title": "AgentCreate",
+        "type": "object"
+      },
+      "AgentLlmConfigResponse": {
+        "description": "Response model for an agent-to-LLM configuration.",
+        "properties": {
+          "agent_type": {
+            "$ref": "#/components/schemas/AgentType"
+          },
+          "llm_model_id": {
+            "title": "Llm Model Id",
+            "type": "integer"
+          },
+          "llm_model_name": {
+            "title": "Llm Model Name",
+            "type": "string"
+          },
+          "thinking_level": {
+            "$ref": "#/components/schemas/ThinkingLevel"
+          }
+        },
+        "required": [
+          "agent_type",
+          "llm_model_id",
+          "llm_model_name",
+          "thinking_level"
+        ],
+        "title": "AgentLlmConfigResponse",
+        "type": "object"
+      },
+      "AgentLlmConfigUpdateRequest": {
+        "description": "Request model for updating an agent-to-LLM configuration.",
+        "properties": {
+          "agent_type": {
+            "$ref": "#/components/schemas/AgentType"
+          },
+          "llm_model_id": {
+            "title": "Llm Model Id",
+            "type": "integer"
+          },
+          "thinking_level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThinkingLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "agent_type",
+          "llm_model_id"
+        ],
+        "title": "AgentLlmConfigUpdateRequest",
+        "type": "object"
+      },
+      "AgentPersonality": {
+        "description": "Database model for agent personality configurations.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
+          "personality_description": {
+            "title": "Personality Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "personality_description"
+        ],
+        "title": "AgentPersonality",
+        "type": "object"
+      },
+      "AgentPersonalityCreate": {
+        "description": "Request model for creating an agent personality.\n\nAttributes:\n    name: Name of the personality\n    personality_description: Description of the personality traits",
+        "properties": {
+          "name": {
+            "description": "Name of the personality",
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "personality_description": {
+            "description": "Description of the personality traits",
+            "minLength": 10,
+            "title": "Personality Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "personality_description"
+        ],
+        "title": "AgentPersonalityCreate",
+        "type": "object"
+      },
+      "AgentPersonalityResponse": {
+        "description": "Response model for agent personality operations.\n\nAttributes:\n    id: Personality ID\n    name: Name of the personality\n    personality_description: Description of the personality traits\n    created_at: When the personality was created\n    owner_id: Owner user ID (None means global)\n    is_global: Whether this is a global personality",
+        "properties": {
+          "created_at": {
+            "description": "When the personality was created",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "description": "Personality ID",
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_global": {
+            "default": true,
+            "description": "Whether this is a global personality",
+            "title": "Is Global",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Name of the personality",
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owner user ID (None means global)",
+            "title": "Owner Id"
+          },
+          "personality_description": {
+            "description": "Description of the personality traits",
+            "title": "Personality Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "personality_description",
+          "created_at"
+        ],
+        "title": "AgentPersonalityResponse",
+        "type": "object"
+      },
+      "AgentPersonalityUpdate": {
+        "description": "Request model for updating an agent personality.\n\nAttributes:\n    name: Optional new name\n    personality_description: Optional new description",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the personality",
+            "title": "Name"
+          },
+          "personality_description": {
+            "anyOf": [
+              {
+                "minLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Description of the personality traits",
+            "title": "Personality Description"
+          }
+        },
+        "title": "AgentPersonalityUpdate",
+        "type": "object"
+      },
+      "AgentResponse": {
+        "description": "Response model for agent operations.\n\nAttributes:\n    id: Agent ID\n    name: Name of the agent\n    scenario_id: ID of the scenario this agent belongs to\n    agent_personality_id: ID of the agent's personality\n    agent_personality: Optional agent personality object\n    voice: Voice identifier for TTS\n    display_text_color: Color for display\n    objective: Agent's objective\n    instructions: Agent's instructions\n    constraints: Agent's constraints\n    context: Agent's context\n    created_at: When the agent was created\n    owner_id: Owner user ID (None means global)\n    is_global: Whether this is a global agent",
+        "properties": {
+          "agent_personality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentPersonalityResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent personality object"
+          },
+          "agent_personality_id": {
+            "description": "ID of the agent's personality",
+            "title": "Agent Personality Id",
+            "type": "integer"
+          },
+          "avatar_gcs_uri": {
+            "default": "",
+            "description": "GCS URI for agent avatar image",
+            "title": "Avatar Gcs Uri",
+            "type": "string"
+          },
+          "constraints": {
+            "description": "Agent's constraints",
+            "title": "Constraints",
+            "type": "string"
+          },
+          "context": {
+            "description": "Agent's context",
+            "title": "Context",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "When the agent was created",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "display_text_color": {
+            "description": "Color for display",
+            "title": "Display Text Color",
+            "type": "string"
+          },
+          "id": {
+            "description": "Agent ID",
+            "title": "Id",
+            "type": "string"
+          },
+          "instructions": {
+            "description": "Agent's instructions",
+            "title": "Instructions",
+            "type": "string"
+          },
+          "is_global": {
+            "default": true,
+            "description": "Whether this is a global agent",
+            "title": "Is Global",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Name of the agent",
+            "title": "Name",
+            "type": "string"
+          },
+          "objective": {
+            "description": "Agent's objective",
+            "title": "Objective",
+            "type": "string"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owner user ID (None means global)",
+            "title": "Owner Id"
+          },
+          "scenario_id": {
+            "description": "ID of the scenario this agent belongs to",
+            "title": "Scenario Id",
+            "type": "integer"
+          },
+          "voice": {
+            "description": "Voice identifier for TTS",
+            "title": "Voice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scenario_id",
+          "agent_personality_id",
+          "voice",
+          "display_text_color",
+          "objective",
+          "instructions",
+          "constraints",
+          "context",
+          "created_at"
+        ],
+        "title": "AgentResponse",
+        "type": "object"
+      },
+      "AgentType": {
+        "description": "Enumeration of agent types configured via the database.",
+        "enum": [
+          "student_agent",
+          "student_choice_agent",
+          "voice_ingress",
+          "inline_feedback",
+          "summary_feedback"
+        ],
+        "title": "AgentType",
+        "type": "string"
+      },
+      "AgentUpdate": {
+        "description": "Request model for updating an agent.\n\nAttributes:\n    name: Optional new name\n    scenario_id: Optional new scenario ID\n    agent_personality_id: Optional new personality ID\n    voice: Optional new voice\n    display_text_color: Optional new display color\n    objective: Optional new objective\n    instructions: Optional new instructions\n    constraints: Optional new constraints\n    context: Optional new context",
+        "properties": {
+          "agent_personality_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID of the agent's personality",
+            "title": "Agent Personality Id"
+          },
+          "avatar_gcs_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Avatar image file path",
+            "title": "Avatar Gcs Uri"
+          },
+          "constraints": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent's constraints",
+            "title": "Constraints"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent's context",
+            "title": "Context"
+          },
+          "display_text_color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Color for display",
+            "title": "Display Text Color"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent's instructions",
+            "title": "Instructions"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the agent",
+            "title": "Name"
+          },
+          "objective": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent's objective",
+            "title": "Objective"
+          },
+          "scenario_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ID of the scenario this agent belongs to",
+            "title": "Scenario Id"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Voice identifier for TTS",
+            "title": "Voice"
+          }
+        },
+        "title": "AgentUpdate",
+        "type": "object"
+      },
+      "AgentVoiceResponse": {
+        "description": "Response model for agent voice.\n\nAttributes:\n    id: Voice ID\n    voice_name: Name of the voice",
+        "properties": {
+          "id": {
+            "description": "Voice ID",
+            "title": "Id",
+            "type": "integer"
+          },
+          "voice_name": {
+            "description": "Name of the voice",
+            "title": "Voice Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "voice_name"
+        ],
+        "title": "AgentVoiceResponse",
+        "type": "object"
+      },
+      "AvatarResponse": {
+        "description": "Response model for avatars.",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "file_path"
+        ],
+        "title": "AvatarResponse",
+        "type": "object"
+      },
+      "Body_auth_login": {
+        "properties": {
+          "grant_type": {
+            "default": "password",
+            "title": "Grant Type",
+            "type": "string"
+          },
+          "password": {
+            "title": "Password",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "Body_auth_login",
+        "type": "object"
+      },
+      "Body_auth_update_session_name": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "Body_auth_update_session_name",
+        "type": "object"
+      },
+      "ChatRequest": {
+        "description": "Request model for chat endpoint.\n\nAttributes:\n    messages: List of messages in the conversation.\n    is_resumption: Whether the conversation is being resumed.\n    resumption_text: The text to resume the conversation.\n    audio_base64: Optional base64-encoded audio bytes for speech-to-text transcription.",
+        "properties": {
+          "audio_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional base64-encoded audio bytes for speech-to-text transcription",
+            "title": "Audio Base64"
+          },
+          "is_resumption": {
+            "default": false,
+            "description": "Whether the conversation is being resumed",
+            "title": "Is Resumption",
+            "type": "boolean"
+          },
+          "messages": {
+            "description": "List of messages in the conversation",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "resumption_text": {
+            "default": "",
+            "description": "The text to resume the conversation",
+            "title": "Resumption Text",
+            "type": "string"
+          },
+          "scenario_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit scenario ID for this turn",
+            "title": "Scenario Id"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "title": "ChatRequest",
+        "type": "object"
+      },
+      "ChatResponse": {
+        "description": "Response model for chat endpoint.\n\nAttributes:\n    messages: List of messages in the conversation.",
+        "properties": {
+          "answering_student": {
+            "default": 0,
+            "description": "The student number that is answering",
+            "title": "Answering Student",
+            "type": "integer"
+          },
+          "appropriate_explanation": {
+            "default": "",
+            "description": "The explanation for why the response is appropriate",
+            "title": "Appropriate Explanation",
+            "type": "string"
+          },
+          "appropriate_response": {
+            "default": false,
+            "description": "Whether the response is appropriate",
+            "title": "Appropriate Response",
+            "type": "boolean"
+          },
+          "feedback_request_id": {
+            "default": "",
+            "description": "ID to poll for async inline feedback if not immediately available",
+            "title": "Feedback Request Id",
+            "type": "string"
+          },
+          "inline_feedback": {
+            "description": "List of inline feedback",
+            "items": {
+              "type": "string"
+            },
+            "title": "Inline Feedback",
+            "type": "array"
+          },
+          "interrupt": {
+            "description": "List of interrupts",
+            "items": {
+              "$ref": "#/components/schemas/Interrupt"
+            },
+            "title": "Interrupt",
+            "type": "array"
+          },
+          "interrupt_task": {
+            "default": "",
+            "description": "The task to interrupt the conversation",
+            "title": "Interrupt Task",
+            "type": "string"
+          },
+          "interrupt_value": {
+            "default": "",
+            "description": "The value to interrupt the conversation",
+            "title": "Interrupt Value",
+            "type": "string"
+          },
+          "interrupt_value_type": {
+            "default": "text",
+            "description": "The type of the interrupt value",
+            "enum": [
+              "text",
+              "image",
+              "audio",
+              "video"
+            ],
+            "title": "Interrupt Value Type",
+            "type": "string"
+          },
+          "learning_goals_achieved": {
+            "default": false,
+            "description": "Whether the learning goals were achieved",
+            "title": "Learning Goals Achieved",
+            "type": "boolean"
+          },
+          "messages": {
+            "description": "List of messages in the conversation",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "student_responses": {
+            "description": "List of student responses",
+            "items": {
+              "$ref": "#/components/schemas/StudentResponse"
+            },
+            "title": "Student Responses",
+            "type": "array"
+          },
+          "summary": {
+            "default": "",
+            "description": "The summary of the student responses",
+            "title": "Summary",
+            "type": "string"
+          },
+          "summary_feedback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SummaryFeedbackResponse"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "",
+            "description": "The summary feedback for the student responses",
+            "title": "Summary Feedback"
+          },
+          "transcribed_text": {
+            "default": "",
+            "description": "The transcribed text from audio input",
+            "title": "Transcribed Text",
+            "type": "string"
+          }
+        },
+        "title": "ChatResponse",
+        "type": "object"
+      },
+      "DeleteAgentPersonalityResponse": {
+        "description": "Response model for agent personality deletion.\n\nAttributes:\n    message: Success message",
+        "properties": {
+          "message": {
+            "description": "Success message",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "DeleteAgentPersonalityResponse",
+        "type": "object"
+      },
+      "DeleteAgentResponse": {
+        "description": "Response model for agent deletion.\n\nAttributes:\n    message: Success message",
+        "properties": {
+          "message": {
+            "description": "Success message",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "DeleteAgentResponse",
+        "type": "object"
+      },
+      "DeleteFeedbackResponse": {
+        "description": "Response model for feedback deletion.\n\nAttributes:\n    message: Success message",
+        "properties": {
+          "message": {
+            "description": "Success message",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "DeleteFeedbackResponse",
+        "type": "object"
+      },
+      "DeleteScenarioResponse": {
+        "description": "Response model for scenario deletion.\n\nAttributes:\n    message: Success message",
+        "properties": {
+          "message": {
+            "description": "Success message",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "DeleteScenarioResponse",
+        "type": "object"
+      },
+      "DeleteSimulationSessionResponse": {
+        "description": "Confirmation payload returned when deleting a simulation run.",
+        "properties": {
+          "message": {
+            "description": "Deletion confirmation message",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "DeleteSimulationSessionResponse",
+        "type": "object"
+      },
+      "DeleteUserResponse": {
+        "description": "Response model for user deletion.\n\nAttributes:\n    message: The success message",
+        "properties": {
+          "message": {
+            "description": "The success message",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "DeleteUserResponse",
+        "type": "object"
+      },
+      "FeedbackCreate": {
+        "description": "Request model for creating a feedback.\n\nAttributes:\n    feedback_type: Type of feedback (\"inline\" or \"summary\")\n    scenario_id: The scenario this feedback belongs to\n    objective: The objective of the feedback\n    instructions: The instructions for the feedback\n    constraints: The constraints for the feedback\n    context: The context for the feedback\n    output_format: The output format for the feedback (optional)",
+        "properties": {
+          "constraints": {
+            "description": "The constraints for the feedback",
+            "minLength": 1,
+            "title": "Constraints",
+            "type": "string"
+          },
+          "context": {
+            "description": "The context for the feedback",
+            "minLength": 1,
+            "title": "Context",
+            "type": "string"
+          },
+          "feedback_type": {
+            "$ref": "#/components/schemas/FeedbackType",
+            "description": "Type of feedback (inline or summary)"
+          },
+          "instructions": {
+            "description": "The instructions for the feedback",
+            "minLength": 1,
+            "title": "Instructions",
+            "type": "string"
+          },
+          "objective": {
+            "description": "The objective of the feedback",
+            "minLength": 1,
+            "title": "Objective",
+            "type": "string"
+          },
+          "output_format": {
+            "default": "",
+            "description": "The output format for the feedback",
+            "title": "Output Format",
+            "type": "string"
+          },
+          "scenario_id": {
+            "description": "The scenario this feedback belongs to",
+            "title": "Scenario Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "feedback_type",
+          "scenario_id",
+          "objective",
+          "instructions",
+          "constraints",
+          "context"
+        ],
+        "title": "FeedbackCreate",
+        "type": "object"
+      },
+      "FeedbackResponse": {
+        "description": "Response model for feedback operations.\n\nAttributes:\n    id: Feedback ID\n    feedback_type: Type of feedback\n    scenario_id: The scenario this feedback belongs to\n    objective: The objective of the feedback\n    instructions: The instructions for the feedback\n    constraints: The constraints for the feedback\n    context: The context for the feedback\n    output_format: The output format for the feedback\n    created_at: When the feedback was created\n    owner_id: Owner user ID (None means global)\n    is_global: Whether this is global feedback",
+        "properties": {
+          "constraints": {
+            "description": "The constraints for the feedback",
+            "title": "Constraints",
+            "type": "string"
+          },
+          "context": {
+            "description": "The context for the feedback",
+            "title": "Context",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "When the feedback was created",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "feedback_type": {
+            "$ref": "#/components/schemas/FeedbackType",
+            "description": "Type of feedback"
+          },
+          "id": {
+            "description": "Feedback ID",
+            "title": "Id",
+            "type": "integer"
+          },
+          "instructions": {
+            "description": "The instructions for the feedback",
+            "title": "Instructions",
+            "type": "string"
+          },
+          "is_global": {
+            "default": true,
+            "description": "Whether this is global feedback",
+            "title": "Is Global",
+            "type": "boolean"
+          },
+          "objective": {
+            "description": "The objective of the feedback",
+            "title": "Objective",
+            "type": "string"
+          },
+          "output_format": {
+            "description": "The output format for the feedback",
+            "title": "Output Format",
+            "type": "string"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owner user ID (None means global)",
+            "title": "Owner Id"
+          },
+          "scenario_id": {
+            "description": "The scenario this feedback belongs to",
+            "title": "Scenario Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "feedback_type",
+          "scenario_id",
+          "objective",
+          "instructions",
+          "constraints",
+          "context",
+          "output_format",
+          "created_at"
+        ],
+        "title": "FeedbackResponse",
+        "type": "object"
+      },
+      "FeedbackType": {
+        "description": "Enumeration of feedback types.",
+        "enum": [
+          "inline",
+          "summary"
+        ],
+        "title": "FeedbackType",
+        "type": "string"
+      },
+      "FeedbackUpdate": {
+        "description": "Request model for updating a feedback.\n\nAttributes:\n    feedback_type: Optional new feedback type\n    scenario_id: Optional new scenario ID\n    objective: Optional new objective\n    instructions: Optional new instructions\n    constraints: Optional new constraints\n    context: Optional new context\n    output_format: Optional new output format",
+        "properties": {
+          "constraints": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The constraints for the feedback",
+            "title": "Constraints"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The context for the feedback",
+            "title": "Context"
+          },
+          "feedback_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Type of feedback (inline or summary)"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The instructions for the feedback",
+            "title": "Instructions"
+          },
+          "objective": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The objective of the feedback",
+            "title": "Objective"
+          },
+          "output_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The output format for the feedback",
+            "title": "Output Format"
+          },
+          "scenario_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The scenario this feedback belongs to",
+            "title": "Scenario Id"
+          }
+        },
+        "title": "FeedbackUpdate",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "InitialWhiteboardState": {
+        "description": "Validated Turn-0 whiteboard seed state.",
+        "properties": {
+          "elements": {
+            "description": "Initial whiteboard elements",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "freehand_strokes": {
+            "description": "Initial freehand drawing strokes",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Freehand Strokes",
+            "type": "array"
+          }
+        },
+        "title": "InitialWhiteboardState",
+        "type": "object"
+      },
+      "Interrupt": {
+        "description": "Information about an interrupt that occurred in a node.\n\n!!! version-added \"Added in version 0.2.24\"\n\n!!! version-changed \"Changed in version v0.4.0\"\n    * `interrupt_id` was introduced as a property\n\n!!! version-changed \"Changed in version v0.6.0\"\n\n    The following attributes have been removed:\n\n    * `ns`\n    * `when`\n    * `resumable`\n    * `interrupt_id`, deprecated in favor of `id`",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "response_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Schema"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "id"
+        ],
+        "title": "Interrupt",
+        "type": "object"
+      },
+      "LlmModelResponse": {
+        "description": "Response model for LLM models.",
+        "properties": {
+          "allowed_thinking_levels": {
+            "items": {
+              "$ref": "#/components/schemas/ThinkingLevel"
+            },
+            "title": "Allowed Thinking Levels",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "allowed_thinking_levels"
+        ],
+        "title": "LlmModelResponse",
+        "type": "object"
+      },
+      "Message": {
+        "description": "Message model for chat endpoint.\n\nAttributes:\n    role: The role of the message sender (user or assistant).\n    content: The content of the message.",
+        "properties": {
+          "content": {
+            "description": "The content of the message",
+            "maxLength": 3000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "role": {
+            "description": "The role of the message sender",
+            "enum": [
+              "user",
+              "assistant",
+              "system"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "Message",
+        "type": "object"
+      },
+      "OrchestratorBackend": {
+        "description": "Orchestration engine pinned to a simulation run at creation.",
+        "enum": [
+          "langgraph",
+          "adk"
+        ],
+        "title": "OrchestratorBackend",
+        "type": "string"
+      },
+      "RegistrationResponse": {
+        "description": "Response model for user registration.\n\nAttributes:\n    message: Success message\n    email: The registered email address",
+        "properties": {
+          "email": {
+            "description": "The registered email address",
+            "title": "Email",
+            "type": "string"
+          },
+          "message": {
+            "description": "Success message",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "email"
+        ],
+        "title": "RegistrationResponse",
+        "type": "object"
+      },
+      "ScenarioAdminResponse": {
+        "description": "Response model for admin and user-content scenario operations.",
+        "properties": {
+          "created_at": {
+            "description": "When the scenario was created",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "description": "Description of the scenario",
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "description": "Scenario ID",
+            "title": "Id",
+            "type": "integer"
+          },
+          "in_the_moment_feedback_enabled": {
+            "default": true,
+            "description": "Enable inline coaching feedback during turns",
+            "title": "In The Moment Feedback Enabled",
+            "type": "boolean"
+          },
+          "initial_prompt": {
+            "description": "Initial prompt for the scenario",
+            "title": "Initial Prompt",
+            "type": "string"
+          },
+          "initial_whiteboard_state": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional Turn-0 whiteboard seed state",
+            "title": "Initial Whiteboard State"
+          },
+          "is_global": {
+            "default": true,
+            "description": "Whether this is a global scenario",
+            "title": "Is Global",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Name of the scenario",
+            "title": "Name",
+            "type": "string"
+          },
+          "overview": {
+            "description": "Overview of the scenario",
+            "title": "Overview",
+            "type": "string"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owner user ID (None means global)",
+            "title": "Owner Id"
+          },
+          "representation_rules": {
+            "default": "",
+            "description": "Math representation guidelines for student agents",
+            "title": "Representation Rules",
+            "type": "string"
+          },
+          "system_instructions": {
+            "description": "System instructions for the scenario",
+            "title": "System Instructions",
+            "type": "string"
+          },
+          "teaching_objectives": {
+            "description": "Teaching objectives for the scenario",
+            "title": "Teaching Objectives",
+            "type": "string"
+          },
+          "whiteboard_enabled": {
+            "default": false,
+            "description": "Enable shared whiteboard for this scenario",
+            "title": "Whiteboard Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "overview",
+          "system_instructions",
+          "initial_prompt",
+          "teaching_objectives",
+          "created_at"
+        ],
+        "title": "ScenarioAdminResponse",
+        "type": "object"
+      },
+      "ScenarioCreateRequest": {
+        "description": "Request model for creating a scenario.",
+        "properties": {
+          "description": {
+            "description": "Description of the scenario",
+            "minLength": 10,
+            "title": "Description",
+            "type": "string"
+          },
+          "in_the_moment_feedback_enabled": {
+            "default": true,
+            "description": "Enable inline coaching feedback during turns",
+            "title": "In The Moment Feedback Enabled",
+            "type": "boolean"
+          },
+          "initial_prompt": {
+            "description": "Initial prompt for the scenario",
+            "minLength": 5,
+            "title": "Initial Prompt",
+            "type": "string"
+          },
+          "initial_whiteboard_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InitialWhiteboardState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional Turn-0 whiteboard seed state"
+          },
+          "name": {
+            "description": "Name of the scenario",
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "overview": {
+            "description": "Overview of the scenario",
+            "minLength": 10,
+            "title": "Overview",
+            "type": "string"
+          },
+          "representation_rules": {
+            "default": "",
+            "description": "Math representation guidelines for student agents",
+            "title": "Representation Rules",
+            "type": "string"
+          },
+          "system_instructions": {
+            "description": "System instructions for the scenario",
+            "minLength": 10,
+            "title": "System Instructions",
+            "type": "string"
+          },
+          "teaching_objectives": {
+            "description": "Teaching objectives for the scenario",
+            "minLength": 5,
+            "title": "Teaching Objectives",
+            "type": "string"
+          },
+          "whiteboard_enabled": {
+            "default": false,
+            "description": "Enable shared whiteboard for this scenario",
+            "title": "Whiteboard Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "overview",
+          "system_instructions",
+          "initial_prompt",
+          "teaching_objectives"
+        ],
+        "title": "ScenarioCreateRequest",
+        "type": "object"
+      },
+      "ScenarioRequest": {
+        "description": "Request model for scenario endpoint.\n\nAttributes:\n    scenario_id: The ID of the scenario to get.",
+        "properties": {
+          "scenario_id": {
+            "description": "The ID of the scenario to get",
+            "title": "Scenario Id",
+            "type": "integer"
+          }
+        },
+        "title": "ScenarioRequest",
+        "type": "object"
+      },
+      "ScenarioUpdateRequest": {
+        "description": "Request model for updating a scenario.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "minLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Description of the scenario",
+            "title": "Description"
+          },
+          "in_the_moment_feedback_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Enable inline coaching feedback during turns",
+            "title": "In The Moment Feedback Enabled"
+          },
+          "initial_prompt": {
+            "anyOf": [
+              {
+                "minLength": 5,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Initial prompt for the scenario",
+            "title": "Initial Prompt"
+          },
+          "initial_whiteboard_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InitialWhiteboardState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional Turn-0 whiteboard seed state"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the scenario",
+            "title": "Name"
+          },
+          "overview": {
+            "anyOf": [
+              {
+                "minLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Overview of the scenario",
+            "title": "Overview"
+          },
+          "representation_rules": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Math representation guidelines for student agents",
+            "title": "Representation Rules"
+          },
+          "system_instructions": {
+            "anyOf": [
+              {
+                "minLength": 10,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "System instructions for the scenario",
+            "title": "System Instructions"
+          },
+          "teaching_objectives": {
+            "anyOf": [
+              {
+                "minLength": 5,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Teaching objectives for the scenario",
+            "title": "Teaching Objectives"
+          },
+          "whiteboard_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Enable shared whiteboard for this scenario",
+            "title": "Whiteboard Enabled"
+          }
+        },
+        "title": "ScenarioUpdateRequest",
+        "type": "object"
+      },
+      "ScenarioWithOwnerResponse": {
+        "description": "Response model for scenario selection endpoints.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the scenario was created",
+            "title": "Created At"
+          },
+          "description": {
+            "description": "Description of the scenario",
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "description": "Scenario ID",
+            "title": "Id",
+            "type": "integer"
+          },
+          "in_the_moment_feedback_enabled": {
+            "default": true,
+            "description": "Enable inline coaching feedback during turns",
+            "title": "In The Moment Feedback Enabled",
+            "type": "boolean"
+          },
+          "initial_prompt": {
+            "description": "Initial prompt for the scenario",
+            "title": "Initial Prompt",
+            "type": "string"
+          },
+          "initial_whiteboard_state": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional Turn-0 whiteboard seed state",
+            "title": "Initial Whiteboard State"
+          },
+          "is_global": {
+            "default": true,
+            "description": "Whether this is a global scenario",
+            "title": "Is Global",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Name of the scenario",
+            "title": "Name",
+            "type": "string"
+          },
+          "overview": {
+            "description": "Overview of the scenario",
+            "title": "Overview",
+            "type": "string"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Owner user ID (None means global)",
+            "title": "Owner Id"
+          },
+          "representation_rules": {
+            "default": "",
+            "description": "Math representation guidelines for student agents",
+            "title": "Representation Rules",
+            "type": "string"
+          },
+          "system_instructions": {
+            "description": "System instructions for the scenario",
+            "title": "System Instructions",
+            "type": "string"
+          },
+          "teaching_objectives": {
+            "description": "Teaching objectives for the scenario",
+            "title": "Teaching Objectives",
+            "type": "string"
+          },
+          "whiteboard_enabled": {
+            "default": false,
+            "description": "Enable shared whiteboard for this scenario",
+            "title": "Whiteboard Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "overview",
+          "system_instructions",
+          "initial_prompt",
+          "teaching_objectives"
+        ],
+        "title": "ScenarioWithOwnerResponse",
+        "type": "object"
+      },
+      "SessionListItem": {
+        "description": "Response model for session list items (no token).",
+        "properties": {
+          "name": {
+            "default": "",
+            "description": "Name of the session",
+            "maxLength": 100,
+            "title": "Name",
+            "type": "string"
+          },
+          "session_id": {
+            "description": "The unique identifier for the chat session",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "title": "SessionListItem",
+        "type": "object"
+      },
+      "SessionResponse": {
+        "description": "Response model for session creation.\n\nAttributes:\n    session_id: The unique identifier for the chat session\n    name: Name of the session (defaults to empty string)\n    token: The authentication token for the session",
+        "properties": {
+          "name": {
+            "default": "",
+            "description": "Name of the session",
+            "maxLength": 100,
+            "title": "Name",
+            "type": "string"
+          },
+          "session_id": {
+            "description": "The unique identifier for the chat session",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "token": {
+            "$ref": "#/components/schemas/Token",
+            "description": "The authentication token for the session"
+          }
+        },
+        "required": [
+          "session_id",
+          "token"
+        ],
+        "title": "SessionResponse",
+        "type": "object"
+      },
+      "SimulationMode": {
+        "description": "Practice run interaction mode.",
+        "enum": [
+          "classroom",
+          "one_on_one"
+        ],
+        "title": "SimulationMode",
+        "type": "string"
+      },
+      "SimulationSessionCreateRequest": {
+        "description": "Request payload for creating a new simulation practice run.",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/SimulationMode",
+            "default": "classroom",
+            "description": "Interaction mode (classroom or one_on_one)"
+          },
+          "orchestrator_backend": {
+            "$ref": "#/components/schemas/OrchestratorBackend",
+            "default": "langgraph",
+            "description": "Orchestrator backend pinned at run creation"
+          },
+          "scenario_id": {
+            "description": "Scenario ID for the practice run",
+            "title": "Scenario Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scenario_id"
+        ],
+        "title": "SimulationSessionCreateRequest",
+        "type": "object"
+      },
+      "SimulationSessionResponse": {
+        "description": "Full response DTO describing a simulation practice run including frozen snapshots.",
+        "properties": {
+          "app_version": {
+            "description": "Application version at run creation",
+            "title": "App Version",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "Creation timestamp",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "description": "Run UUID (shared as ADK session_id)",
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/SimulationMode",
+            "description": "Interaction mode"
+          },
+          "orchestrator_backend": {
+            "$ref": "#/components/schemas/OrchestratorBackend",
+            "description": "Pinned orchestrator backend"
+          },
+          "prompt_template_version": {
+            "description": "Prompt template version at run creation",
+            "title": "Prompt Template Version",
+            "type": "string"
+          },
+          "research_subject_id": {
+            "description": "Opaque pseudonymized subject ID",
+            "title": "Research Subject Id",
+            "type": "string"
+          },
+          "resolved_llm_config": {
+            "additionalProperties": true,
+            "description": "Resolved model and thinking_level snapshot",
+            "title": "Resolved Llm Config",
+            "type": "object"
+          },
+          "scenario_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Source scenario ID (None if deleted)",
+            "title": "Scenario Id"
+          },
+          "scenario_snapshot": {
+            "additionalProperties": true,
+            "description": "Frozen scenario/agents/feedback snapshot",
+            "title": "Scenario Snapshot",
+            "type": "object"
+          },
+          "user_id": {
+            "description": "Owning user ID",
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "mode",
+          "orchestrator_backend",
+          "research_subject_id",
+          "app_version",
+          "prompt_template_version",
+          "created_at",
+          "scenario_snapshot",
+          "resolved_llm_config"
+        ],
+        "title": "SimulationSessionResponse",
+        "type": "object"
+      },
+      "SimulationSessionSummaryResponse": {
+        "description": "Lightweight summary DTO returned by list endpoints without heavy JSONB snapshots.",
+        "properties": {
+          "app_version": {
+            "description": "Application version at run creation",
+            "title": "App Version",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "Creation timestamp",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "description": "Run UUID (shared as ADK session_id)",
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/SimulationMode",
+            "description": "Interaction mode"
+          },
+          "orchestrator_backend": {
+            "$ref": "#/components/schemas/OrchestratorBackend",
+            "description": "Pinned orchestrator backend"
+          },
+          "prompt_template_version": {
+            "description": "Prompt template version at run creation",
+            "title": "Prompt Template Version",
+            "type": "string"
+          },
+          "research_subject_id": {
+            "description": "Opaque pseudonymized subject ID",
+            "title": "Research Subject Id",
+            "type": "string"
+          },
+          "scenario_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Source scenario ID (None if deleted)",
+            "title": "Scenario Id"
+          },
+          "user_id": {
+            "description": "Owning user ID",
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "mode",
+          "orchestrator_backend",
+          "research_subject_id",
+          "app_version",
+          "prompt_template_version",
+          "created_at"
+        ],
+        "title": "SimulationSessionSummaryResponse",
+        "type": "object"
+      },
+      "StudentResponse": {
+        "description": "Model for the student response.",
+        "properties": {
+          "audio_base64": {
+            "default": "",
+            "description": "Base64-encoded audio bytes for the student response",
+            "title": "Audio Base64",
+            "type": "string"
+          },
+          "audio_id": {
+            "default": "",
+            "description": "Identifier for fetching audio lazily",
+            "title": "Audio Id",
+            "type": "string"
+          },
+          "student_details": {
+            "$ref": "#/components/schemas/Agent"
+          },
+          "student_personality": {
+            "$ref": "#/components/schemas/AgentPersonality"
+          },
+          "student_response": {
+            "description": "The response from the student",
+            "title": "Student Response",
+            "type": "string"
+          }
+        },
+        "required": [
+          "student_response",
+          "student_details",
+          "student_personality"
+        ],
+        "title": "StudentResponse",
+        "type": "object"
+      },
+      "SummaryFeedbackApiResponse": {
+        "description": "Response model for summary feedback endpoint.",
+        "properties": {
+          "summary_feedback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SummaryFeedbackResponse"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Summary Feedback"
+          }
+        },
+        "required": [
+          "summary_feedback"
+        ],
+        "title": "SummaryFeedbackApiResponse",
+        "type": "object"
+      },
+      "SummaryFeedbackRequest": {
+        "description": "Request model for summary feedback endpoint.",
+        "properties": {
+          "scenario_id": {
+            "title": "Scenario Id",
+            "type": "integer"
+          },
+          "transcript": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptMessage"
+            },
+            "title": "Transcript",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scenario_id",
+          "transcript"
+        ],
+        "title": "SummaryFeedbackRequest",
+        "type": "object"
+      },
+      "SummaryFeedbackResponse": {
+        "description": "Model for the summary feedback response.",
+        "properties": {
+          "areas_for_growth": {
+            "description": "What they could improve in the lesson",
+            "title": "Areas For Growth",
+            "type": "string"
+          },
+          "celebration": {
+            "description": "What they should celebrate in the lesson",
+            "title": "Celebration",
+            "type": "string"
+          },
+          "key_moments": {
+            "description": "Two to three things they did excellent in the lesson",
+            "title": "Key Moments",
+            "type": "string"
+          },
+          "lesson_summary": {
+            "description": "What happened in the lesson",
+            "title": "Lesson Summary",
+            "type": "string"
+          },
+          "next_steps": {
+            "description": "What they should try next in the lesson to demonstrate the skill in the future",
+            "title": "Next Steps",
+            "type": "string"
+          },
+          "overall_feedback": {
+            "description": "Briefly describe how they did overall in the lesson",
+            "title": "Overall Feedback",
+            "type": "string"
+          },
+          "your_strengths": {
+            "description": "What they did well in the lesson",
+            "title": "Your Strengths",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lesson_summary",
+          "key_moments",
+          "overall_feedback",
+          "your_strengths",
+          "areas_for_growth",
+          "next_steps",
+          "celebration"
+        ],
+        "title": "SummaryFeedbackResponse",
+        "type": "object"
+      },
+      "ThinkingLevel": {
+        "description": "Supported Gemini thinking effort levels stored per agent role.",
+        "enum": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "title": "ThinkingLevel",
+        "type": "string"
+      },
+      "Token": {
+        "description": "Token model for authentication.\n\nAttributes:\n    access_token: The JWT access token.\n    token_type: The type of token (always \"bearer\").\n    expires_at: The token expiration timestamp.",
+        "properties": {
+          "access_token": {
+            "description": "The JWT access token",
+            "title": "Access Token",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "The token expiration timestamp",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "token_type": {
+            "default": "bearer",
+            "description": "The type of token",
+            "title": "Token Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_at"
+        ],
+        "title": "Token",
+        "type": "object"
+      },
+      "TokenResponse": {
+        "description": "Response model for login endpoint.\n\nAttributes:\n    access_token: The JWT access token\n    token_type: The type of token (always \"bearer\")\n    expires_at: When the token expires\n    is_admin: Whether the user is an admin",
+        "properties": {
+          "access_token": {
+            "description": "The JWT access token",
+            "title": "Access Token",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the token expires",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "is_admin": {
+            "default": false,
+            "description": "Whether the user is an admin",
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "token_type": {
+            "default": "bearer",
+            "description": "The type of token",
+            "title": "Token Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_at"
+        ],
+        "title": "TokenResponse",
+        "type": "object"
+      },
+      "TranscriptMessage": {
+        "description": "Message model for Gemini Live conversation transcript.",
+        "properties": {
+          "role": {
+            "description": "'user' or 'agent'",
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "text"
+        ],
+        "title": "TranscriptMessage",
+        "type": "object"
+      },
+      "UserCreate": {
+        "description": "Request model for user registration.\n\nAttributes:\n    email: User's email address\n    password: User's password",
+        "properties": {
+          "email": {
+            "description": "User's email address",
+            "format": "email",
+            "title": "Email",
+            "type": "string"
+          },
+          "password": {
+            "description": "User's password",
+            "format": "password",
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "UserCreate",
+        "type": "object"
+      },
+      "UserResponse": {
+        "description": "Response model for user operations.\n\nAttributes:\n    id: User's ID\n    email: User's email address\n    token: Authentication token\n    is_admin: Whether the user is an admin\n    is_approved: Whether the user's account has been approved\n    created_at: When the user was created",
+        "properties": {
+          "created_at": {
+            "description": "When the user was created",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "email": {
+            "description": "User's email address",
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "description": "User's ID",
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_admin": {
+            "default": false,
+            "description": "Whether the user is an admin",
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "is_approved": {
+            "default": false,
+            "description": "Whether the user's account has been approved",
+            "title": "Is Approved",
+            "type": "boolean"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Token"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Authentication token"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "created_at"
+        ],
+        "title": "UserResponse",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "A production-ready FastAPI template with LangGraph and Langfuse integration",
+    "title": "Rehearsed",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/": {
+      "get": {
+        "description": "Root endpoint returning basic API information.",
+        "operationId": "default_root",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Root"
+      }
+    },
+    "/api/v1/admin/agent-personalities": {
+      "get": {
+        "description": "List all agent personalities.",
+        "operationId": "admin_list_agent_personalities",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentPersonalityResponse"
+                  },
+                  "title": "Response Admin List Agent Personalities",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Agent Personalities",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Create a new global agent personality.",
+        "operationId": "admin_create_agent_personality",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPersonalityCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPersonalityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Agent Personality",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/agent-personalities/{personality_id}": {
+      "delete": {
+        "description": "Delete an agent personality.",
+        "operationId": "admin_delete_agent_personality",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "personality_id",
+            "required": true,
+            "schema": {
+              "title": "Personality Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAgentPersonalityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Agent Personality",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Get a specific agent personality by ID.",
+        "operationId": "admin_get_agent_personality",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "personality_id",
+            "required": true,
+            "schema": {
+              "title": "Personality Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPersonalityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Agent Personality",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Update an agent personality.",
+        "operationId": "admin_update_agent_personality",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "personality_id",
+            "required": true,
+            "schema": {
+              "title": "Personality Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPersonalityUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPersonalityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Agent Personality",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/agents": {
+      "get": {
+        "description": "List all agents.",
+        "operationId": "admin_list_agents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentResponse"
+                  },
+                  "title": "Response Admin List Agents",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Agents",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Create a new global agent.",
+        "operationId": "admin_create_agent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Agent",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/agents/{agent_id}": {
+      "delete": {
+        "description": "Delete an agent.",
+        "operationId": "admin_delete_agent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Agent",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Get a specific agent by ID.",
+        "operationId": "admin_get_agent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Agent",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Update an agent.",
+        "operationId": "admin_update_agent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Agent",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/feedback": {
+      "get": {
+        "description": "List all feedback configurations.",
+        "operationId": "admin_list_feedback",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FeedbackResponse"
+                  },
+                  "title": "Response Admin List Feedback",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Feedback",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Create a new global feedback configuration.",
+        "operationId": "admin_create_feedback",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Feedback",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/feedback/{feedback_id}": {
+      "delete": {
+        "description": "Delete a feedback configuration.",
+        "operationId": "admin_delete_feedback",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedback_id",
+            "required": true,
+            "schema": {
+              "title": "Feedback Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteFeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Feedback",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Get a specific feedback configuration by ID.",
+        "operationId": "admin_get_feedback",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedback_id",
+            "required": true,
+            "schema": {
+              "title": "Feedback Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Feedback",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Update a feedback configuration.",
+        "operationId": "admin_update_feedback",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedback_id",
+            "required": true,
+            "schema": {
+              "title": "Feedback Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Feedback",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/scenarios": {
+      "get": {
+        "description": "List all scenarios.",
+        "operationId": "admin_list_scenarios",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ScenarioAdminResponse"
+                  },
+                  "title": "Response Admin List Scenarios",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Scenarios",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Create a new global scenario.",
+        "operationId": "admin_create_scenario",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenarioCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenarioAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Scenario",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/scenarios/{scenario_id}": {
+      "delete": {
+        "description": "Delete a scenario.",
+        "operationId": "admin_delete_scenario",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scenario_id",
+            "required": true,
+            "schema": {
+              "title": "Scenario Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteScenarioResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Scenario",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Get a specific scenario by ID.",
+        "operationId": "admin_get_scenario",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scenario_id",
+            "required": true,
+            "schema": {
+              "title": "Scenario Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenarioAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Scenario",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Update a scenario.",
+        "operationId": "admin_update_scenario",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scenario_id",
+            "required": true,
+            "schema": {
+              "title": "Scenario Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenarioUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenarioAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Scenario",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "description": "List all users in the system.",
+        "operationId": "admin_list_users",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UserResponse"
+                  },
+                  "title": "Response Admin List Users",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Users",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Create a new automatically approved user (admin only).",
+        "operationId": "admin_create_user",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create User",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/users/pending": {
+      "get": {
+        "description": "List all users pending admin approval.",
+        "operationId": "admin_list_pending_users",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UserResponse"
+                  },
+                  "title": "Response Admin List Pending Users",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Pending Users",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{user_id}": {
+      "delete": {
+        "description": "Delete a user and all of their sessions atomically (admin only).",
+        "operationId": "admin_delete_user",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteUserResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete User",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Get a specific user by ID.",
+        "operationId": "admin_get_user",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get User",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Update a user's email or admin status (admin only).",
+        "operationId": "admin_update_user",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "email",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Email"
+            }
+          },
+          {
+            "in": "query",
+            "name": "is_admin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Is Admin"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update User",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{user_id}/approve": {
+      "post": {
+        "description": "Approve a pending user account (admin only).",
+        "operationId": "admin_approve_user",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Approve User",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/users/{user_id}/reject": {
+      "post": {
+        "description": "Reject and delete a pending user account (admin only).",
+        "operationId": "admin_reject_user",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteUserResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reject User",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "description": "Login a user.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    username: User's email\n    password: User's password\n    grant_type: Must be \"password\"\n    uow: The request-scoped Unit of Work.\n\nReturns:\n    TokenResponse: Access token information\n\nRaises:\n    HTTPException: If credentials are invalid or account not approved",
+        "operationId": "auth_login",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_auth_login"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "description": "Register a new user account (requires admin approval).\n\nCreates an unapproved user account that must be approved by an admin\nbefore the user can log in.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    user_data: User registration data containing email and password.\n    uow: The request-scoped Unit of Work.\n\nReturns:\n    RegistrationResponse: Success message and registered email.\n\nRaises:\n    HTTPException: If email is already registered or validation fails.",
+        "operationId": "auth_register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/session": {
+      "post": {
+        "description": "Create a new chat session for the authenticated user.\n\nArgs:\n    user: The authenticated user (resolved from user or session token)\n    uow: The request-scoped Unit of Work.\n\nReturns:\n    SessionResponse: The session ID, name, and access token",
+        "operationId": "auth_create_session",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Session",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/session/{session_id}": {
+      "delete": {
+        "description": "Delete a session for the authenticated user.\n\nArgs:\n    session_id: The ID of the session to delete\n    current_session: The current session from auth\n    uow: The request-scoped Unit of Work.\n\nReturns:\n    None",
+        "operationId": "auth_delete_session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Session",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/session/{session_id}/name": {
+      "patch": {
+        "description": "Update a session's name.\n\nArgs:\n    session_id: The ID of the session to update\n    name: The new name for the session\n    current_session: The current session from auth\n    uow: The request-scoped Unit of Work.\n\nReturns:\n    SessionResponse: The updated session information",
+        "operationId": "auth_update_session_name",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_auth_update_session_name"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Session Name",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/sessions": {
+      "get": {
+        "description": "Get all session IDs for the authenticated user.\n\nArgs:\n    user: The authenticated user (resolved from user or session token)\n    uow: The request-scoped Unit of Work.\n\nReturns:\n    List[SessionListItem]: List of sessions (without tokens)",
+        "operationId": "auth_get_user_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SessionListItem"
+                  },
+                  "title": "Response Auth Get User Sessions",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get User Sessions",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/avatars": {
+      "get": {
+        "description": "Get all available student avatars.",
+        "operationId": "avatars_get_avatars",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AvatarResponse"
+                  },
+                  "title": "Response Avatars Get Avatars",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Avatars",
+        "tags": [
+          "avatars"
+        ]
+      }
+    },
+    "/api/v1/chatbot/chat": {
+      "post": {
+        "description": "Process a chat request using LangGraph.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    chat_request: The chat request containing messages.\n    background_tasks: The background tasks to run.\n    session: The current session from the auth token.\n    db: The database service instance (no connection held across LLM/STT calls).\n    text_to_speech_service: The text-to-speech service instance.\n\nReturns:\n    ChatResponse: The processed chat response.\n\nRaises:\n    HTTPException: If there's an error processing the request.",
+        "operationId": "chatbot_chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Chat",
+        "tags": [
+          "chatbot"
+        ]
+      }
+    },
+    "/api/v1/chatbot/chat/stream": {
+      "post": {
+        "description": "Process a chat request using LangGraph with streaming response.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    chat_request: The chat request containing messages.\n    session: The current session from the auth token.\n    db: The database service instance (no connection held across streaming).\n    text_to_speech_service: The text-to-speech service instance.\n\nReturns:\n    StreamingResponse: A streaming response of the chat completion.\n\nRaises:\n    HTTPException: If there's an error processing the request.",
+        "operationId": "chatbot_chat_stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Chat Stream",
+        "tags": [
+          "chatbot"
+        ]
+      }
+    },
+    "/api/v1/chatbot/feedback/{feedback_id}": {
+      "get": {
+        "description": "Get async inline feedback by ID.\n\nThis endpoint is used for polling feedback that is generated asynchronously\nafter the chat response is returned.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    feedback_id: The unique ID of the feedback request.\n    session: The current session from the auth token.\n\nReturns:\n    dict: The feedback status and content if ready.\n        - status: \"pending\" | \"ready\" | \"failed\"\n        - feedback: List of feedback strings (empty if not ready)",
+        "operationId": "chatbot_get_feedback",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedback_id",
+            "required": true,
+            "schema": {
+              "title": "Feedback Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Feedback",
+        "tags": [
+          "chatbot"
+        ]
+      }
+    },
+    "/api/v1/chatbot/messages": {
+      "delete": {
+        "description": "Clear all messages for a session.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    session: The current session from the auth token.\n\nReturns:\n    dict: A message indicating the chat history was cleared.",
+        "operationId": "chatbot_clear_chat_history",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Clear Chat History",
+        "tags": [
+          "chatbot"
+        ]
+      },
+      "get": {
+        "description": "Get all messages for a session.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    session: The current session from the auth token.\n    db: The database service instance.\n    text_to_speech_service: The text-to-speech service instance.\n\nReturns:\n    ChatResponse: All messages in the session.\n\nRaises:\n    HTTPException: If there's an error retrieving the messages.",
+        "operationId": "chatbot_get_session_messages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Session Messages",
+        "tags": [
+          "chatbot"
+        ]
+      }
+    },
+    "/api/v1/gemini-live/summary-feedback": {
+      "post": {
+        "description": "Generate summary feedback for a Gemini Live conversation transcript.",
+        "operationId": "gemini_live_get_summary_feedback",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummaryFeedbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryFeedbackApiResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Summary Feedback",
+        "tags": [
+          "gemini-live"
+        ]
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "description": "Health check endpoint.\n\nReturns:\n    dict: Health status information.",
+        "operationId": "v1_health_check",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Check",
+        "tags": [
+          "v1"
+        ]
+      }
+    },
+    "/api/v1/llm-config": {
+      "get": {
+        "description": "Get all agent-to-LLM configurations.",
+        "operationId": "llm_config_get_agent_llm_configs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentLlmConfigResponse"
+                  },
+                  "title": "Response Llm Config Get Agent Llm Configs",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Agent Llm Configs",
+        "tags": [
+          "llm-config"
+        ]
+      },
+      "post": {
+        "description": "Update the LLM model and validated thinking level for an agent type.",
+        "operationId": "llm_config_update_agent_llm_config",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentLlmConfigUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentLlmConfigResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Agent Llm Config",
+        "tags": [
+          "llm-config"
+        ]
+      }
+    },
+    "/api/v1/llm-models": {
+      "get": {
+        "description": "Get all available LLM models with their supported thinking levels.",
+        "operationId": "llm_models_get_llm_models",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LlmModelResponse"
+                  },
+                  "title": "Response Llm Models Get Llm Models",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Llm Models",
+        "tags": [
+          "llm-models"
+        ]
+      }
+    },
+    "/api/v1/scenario/get-all": {
+      "get": {
+        "description": "Return all scenarios available to the caller (global + local when authenticated).",
+        "operationId": "scenario_get_all_scenarios",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ScenarioWithOwnerResponse"
+                  },
+                  "title": "Response Scenario Get All Scenarios",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get All Scenarios",
+        "tags": [
+          "scenario"
+        ]
+      }
+    },
+    "/api/v1/scenario/get-by-id/{scenario_id}": {
+      "get": {
+        "description": "Return a single scenario by ID after verifying access.",
+        "operationId": "scenario_get_scenario_by_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scenario_id",
+            "required": true,
+            "schema": {
+              "title": "Scenario Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenarioWithOwnerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Scenario By Id",
+        "tags": [
+          "scenario"
+        ]
+      }
+    },
+    "/api/v1/scenario/set-current-by-id": {
+      "post": {
+        "description": "Validate scenario access and persist the selection on the active session when using a session token.\n\nUser-type tokens have no auth session row, so they validate access and return the scenario without persisting.",
+        "operationId": "scenario_set_current_scenario_by_id",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenarioRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenarioWithOwnerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Current Scenario By Id",
+        "tags": [
+          "scenario"
+        ]
+      }
+    },
+    "/api/v1/scenario/{scenario_id}/agents": {
+      "get": {
+        "description": "Get all agents for a specific scenario after verifying scenario access.",
+        "operationId": "scenario_get_scenario_agents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scenario_id",
+            "required": true,
+            "schema": {
+              "title": "Scenario Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentResponse"
+                  },
+                  "title": "Response Scenario Get Scenario Agents",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Scenario Agents",
+        "tags": [
+          "scenario"
+        ]
+      }
+    },
+    "/api/v1/sessions": {
+      "get": {
+        "description": "List paginated summaries of simulation runs owned by the authenticated user.",
+        "operationId": "sessions_list_simulation_sessions",
+        "parameters": [
+          {
+            "description": "Maximum number of runs to return",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of runs to return",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of runs to skip",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of runs to skip",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SimulationSessionSummaryResponse"
+                  },
+                  "title": "Response Sessions List Simulation Sessions",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Simulation Sessions",
+        "tags": [
+          "sessions"
+        ]
+      },
+      "post": {
+        "description": "Create a new simulation run with frozen scenario and LLM configuration snapshots.",
+        "operationId": "sessions_create_simulation_session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulationSessionCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationSessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Simulation Session",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{run_id}": {
+      "delete": {
+        "description": "Delete a simulation run owned by the authenticated user (cascades child records).",
+        "operationId": "sessions_delete_simulation_session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteSimulationSessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Simulation Session",
+        "tags": [
+          "sessions"
+        ]
+      },
+      "get": {
+        "description": "Fetch a single simulation run owned by the authenticated user.",
+        "operationId": "sessions_get_simulation_session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationSessionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Simulation Session",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/tts/{audio_id}": {
+      "get": {
+        "description": "Fetch generated TTS audio for the given audio_id.\n\nReturns:\n- 202 + {status: \"pending\"} while audio is still generating\n- 200 + {status: \"ready\", audio_base64: \"...\"} when available\n- 404 if not found / not owned by session\n- 500 + {status: \"failed\"} if generation failed (still not exposing internal error)",
+        "operationId": "tts_get_tts_audio",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "audio_id",
+            "required": true,
+            "schema": {
+              "title": "Audio Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Tts Audio",
+        "tags": [
+          "tts"
+        ]
+      }
+    },
+    "/api/v1/user-content/agent-personalities": {
+      "get": {
+        "description": "List the caller's local agent personalities.",
+        "operationId": "user_content_list_my_agent_personalities",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentPersonalityResponse"
+                  },
+                  "title": "Response User Content List My Agent Personalities",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List My Agent Personalities",
+        "tags": [
+          "user-content"
+        ]
+      },
+      "post": {
+        "description": "Create a new user-local agent personality.",
+        "operationId": "user_content_create_agent_personality",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPersonalityCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPersonalityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Agent Personality",
+        "tags": [
+          "user-content"
+        ]
+      }
+    },
+    "/api/v1/user-content/agent-personalities/{personality_id}": {
+      "delete": {
+        "description": "Delete one of the caller's local agent personalities.",
+        "operationId": "user_content_delete_agent_personality",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "personality_id",
+            "required": true,
+            "schema": {
+              "title": "Personality Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAgentPersonalityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Agent Personality",
+        "tags": [
+          "user-content"
+        ]
+      },
+      "put": {
+        "description": "Update one of the caller's local agent personalities.",
+        "operationId": "user_content_update_agent_personality",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "personality_id",
+            "required": true,
+            "schema": {
+              "title": "Personality Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPersonalityUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPersonalityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Agent Personality",
+        "tags": [
+          "user-content"
+        ]
+      }
+    },
+    "/api/v1/user-content/agent-personalities/{personality_id}/copy": {
+      "post": {
+        "description": "Copy an accessible agent personality to the caller's local personalities.",
+        "operationId": "user_content_copy_agent_personality_to_local",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "personality_id",
+            "required": true,
+            "schema": {
+              "title": "Personality Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPersonalityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Copy Agent Personality To Local",
+        "tags": [
+          "user-content"
+        ]
+      }
+    },
+    "/api/v1/user-content/agent-voices": {
+      "get": {
+        "description": "Get all available agent voices.",
+        "operationId": "user_content_get_agent_voices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentVoiceResponse"
+                  },
+                  "title": "Response User Content Get Agent Voices",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Agent Voices",
+        "tags": [
+          "user-content",
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/user-content/agents": {
+      "get": {
+        "description": "List the caller's local agents.",
+        "operationId": "user_content_list_my_agents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentResponse"
+                  },
+                  "title": "Response User Content List My Agents",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List My Agents",
+        "tags": [
+          "user-content"
+        ]
+      },
+      "post": {
+        "description": "Create a new user-local agent.",
+        "operationId": "user_content_create_agent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Agent",
+        "tags": [
+          "user-content"
+        ]
+      }
+    },
+    "/api/v1/user-content/agents/{agent_id}": {
+      "delete": {
+        "description": "Delete one of the caller's local agents.",
+        "operationId": "user_content_delete_agent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Agent",
+        "tags": [
+          "user-content"
+        ]
+      },
+      "put": {
+        "description": "Update one of the caller's local agents.",
+        "operationId": "user_content_update_agent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Agent",
+        "tags": [
+          "user-content"
+        ]
+      }
+    },
+    "/api/v1/user-content/agents/{agent_id}/copy": {
+      "post": {
+        "description": "Copy an accessible agent to the caller's local agents.",
+        "operationId": "user_content_copy_agent_to_local",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_scenario_id",
+            "required": true,
+            "schema": {
+              "title": "Target Scenario Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Copy Agent To Local",
+        "tags": [
+          "user-content"
+        ]
+      }
+    },
+    "/api/v1/user-content/feedback": {
+      "get": {
+        "description": "List the caller's local feedback configurations.",
+        "operationId": "user_content_list_my_feedback",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FeedbackResponse"
+                  },
+                  "title": "Response User Content List My Feedback",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List My Feedback",
+        "tags": [
+          "user-content"
+        ]
+      },
+      "post": {
+        "description": "Create a new user-local feedback configuration.",
+        "operationId": "user_content_create_feedback",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Feedback",
+        "tags": [
+          "user-content"
+        ]
+      }
+    },
+    "/api/v1/user-content/feedback/{feedback_id}": {
+      "delete": {
+        "description": "Delete one of the caller's local feedback configurations.",
+        "operationId": "user_content_delete_feedback",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedback_id",
+            "required": true,
+            "schema": {
+              "title": "Feedback Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteFeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Feedback",
+        "tags": [
+          "user-content"
+        ]
+      },
+      "put": {
+        "description": "Update one of the caller's local feedback configurations.",
+        "operationId": "user_content_update_feedback",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedback_id",
+            "required": true,
+            "schema": {
+              "title": "Feedback Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedbackUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Feedback",
+        "tags": [
+          "user-content"
+        ]
+      }
+    },
+    "/api/v1/user-content/feedback/{feedback_id}/copy": {
+      "post": {
+        "description": "Copy an accessible feedback configuration to the caller's local feedback.",
+        "operationId": "user_content_copy_feedback_to_local",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedback_id",
+            "required": true,
+            "schema": {
+              "title": "Feedback Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Copy Feedback To Local",
+        "tags": [
+          "user-content"
+        ]
+      }
+    },
+    "/api/v1/user-content/scenarios": {
+      "get": {
+        "description": "List the caller's local scenarios.",
+        "operationId": "user_content_list_my_scenarios",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ScenarioAdminResponse"
+                  },
+                  "title": "Response User Content List My Scenarios",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List My Scenarios",
+        "tags": [
+          "user-content"
+        ]
+      },
+      "post": {
+        "description": "Create a new user-local scenario.",
+        "operationId": "user_content_create_scenario",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenarioCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenarioAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Scenario",
+        "tags": [
+          "user-content"
+        ]
+      }
+    },
+    "/api/v1/user-content/scenarios/{scenario_id}": {
+      "delete": {
+        "description": "Delete one of the caller's local scenarios.",
+        "operationId": "user_content_delete_scenario",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scenario_id",
+            "required": true,
+            "schema": {
+              "title": "Scenario Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteScenarioResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Scenario",
+        "tags": [
+          "user-content"
+        ]
+      },
+      "put": {
+        "description": "Update one of the caller's local scenarios.",
+        "operationId": "user_content_update_scenario",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scenario_id",
+            "required": true,
+            "schema": {
+              "title": "Scenario Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenarioUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenarioAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Scenario",
+        "tags": [
+          "user-content"
+        ]
+      }
+    },
+    "/api/v1/user-content/scenarios/{scenario_id}/copy": {
+      "post": {
+        "description": "Copy an accessible scenario to the caller's local scenarios.",
+        "operationId": "user_content_copy_scenario_to_local",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scenario_id",
+            "required": true,
+            "schema": {
+              "title": "Scenario Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenarioAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Copy Scenario To Local",
+        "tags": [
+          "user-content"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "description": "Health check endpoint with environment-specific information.\n\nReturns:\n    Dict[str, Any]: Health status information",
+        "operationId": "system_health_check",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Check",
+        "tags": [
+          "system"
+        ]
+      }
+    }
+  }
+}

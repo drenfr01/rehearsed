@@ -4,42 +4,47 @@ import argparse
 import json
 import os
 import sys
+from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
-os.environ.setdefault("APP_ENV", "test")
-
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
-
 DEFAULT_OUTPUT = BACKEND_DIR.parent / "frontend" / "openapi.json"
 HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "options", "head", "trace"})
 
 
+def _bootstrap_backend_env() -> None:
+    """Ensure test env and backend import path are set before importing FastAPI app."""
+    os.environ.setdefault("APP_ENV", "test")
+    backend_str = str(BACKEND_DIR)
+    if backend_str not in sys.path:
+        sys.path.insert(0, backend_str)
+
+
+def _iter_path_operation_ids(path_item: object) -> Iterator[str]:
+    """Yield operationId strings declared on HTTP method entries of a path item."""
+    if not isinstance(path_item, dict):
+        return
+    for method, operation in path_item.items():
+        if method.lower() not in HTTP_METHODS or not isinstance(operation, dict):
+            continue
+        op_id = operation.get("operationId")
+        if isinstance(op_id, str):
+            yield op_id
+
+
 def _find_duplicate_operation_ids(schema: dict[str, object]) -> list[str]:
     """Return sorted duplicate operationId values across all paths and methods."""
-    seen: set[str] = set()
-    duplicates: set[str] = set()
-    paths = schema.get("paths", {})
+    paths = schema.get("paths")
     if not isinstance(paths, dict):
         return []
-    for path_item in paths.values():
-        if not isinstance(path_item, dict):
-            continue
-        for method, operation in path_item.items():
-            if method.lower() not in HTTP_METHODS or not isinstance(operation, dict):
-                continue
-            op_id = operation.get("operationId")
-            if not isinstance(op_id, str):
-                continue
-            if op_id in seen:
-                duplicates.add(op_id)
-            seen.add(op_id)
-    return sorted(duplicates)
+    counts = Counter(op_id for path_item in paths.values() for op_id in _iter_path_operation_ids(path_item))
+    return sorted(op_id for op_id, count in counts.items() if count > 1)
 
 
 def export_openapi(output_path: Path) -> None:
     """Export FastAPI's OpenAPI schema deterministically to ``output_path``."""
+    _bootstrap_backend_env()
     from app.main import app
 
     schema = app.openapi()
@@ -53,6 +58,7 @@ def export_openapi(output_path: Path) -> None:
 
 def main() -> None:
     """CLI entrypoint for offline OpenAPI export."""
+    _bootstrap_backend_env()
     parser = argparse.ArgumentParser(description="Export Rehearsed OpenAPI schema offline.")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Target JSON path")
     args = parser.parse_args()

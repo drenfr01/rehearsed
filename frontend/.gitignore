@@ -44,7 +44,7 @@ testem.log
 /typings
 __screenshots__/
 
-# Generated Hey API client (regenerate with `npm run api:generate`)
+# Generated Hey API types (regenerate with `npm run api:generate`)
 src/app/core/api/
 
 # System files

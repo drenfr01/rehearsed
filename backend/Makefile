@@ -29,23 +29,17 @@ dev:
 	@bash -c "source scripts/set_env.sh development && uv run uvicorn app.main:app --reload --port 8000"
 
 # Evaluation commands
-eval:
-	@echo "Running evaluation with interactive mode"
-	@bash -c "source scripts/set_env.sh ${ENV:-development} && python -m evals.main --interactive"
+eval-golden-dry:
+	uv run python -m evals.golden --backend dry-run
 
-eval-quick:
-	@echo "Running evaluation with default settings"
-	@bash -c "source scripts/set_env.sh ${ENV:-development} && python -m evals.main --quick"
-
-eval-no-report:
-	@echo "Running evaluation without generating report"
-	@bash -c "source scripts/set_env.sh ${ENV:-development} && python -m evals.main --no-report"
+eval-golden:
+	uv run python -m evals.golden --backend langgraph
 
 lint:
-	uv run ruff check app tests migrations/env.py
+	uv run ruff check app tests evals scripts/export_openapi.py migrations/env.py
 
 format:
-	uv run ruff format app tests migrations/env.py
+	uv run ruff format app tests evals scripts/export_openapi.py migrations/env.py
 
 migrate:
 	uv run alembic upgrade head
@@ -188,9 +182,8 @@ help:
 	@echo "  prod: Run server in production environment"
 	@echo "  staging: Run server in staging environment"
 	@echo "  dev: Run server in development environment"
-	@echo "  eval: Run evaluation with interactive mode"
-	@echo "  eval-quick: Run evaluation with default settings"
-	@echo "  eval-no-report: Run evaluation without generating report"
+	@echo "  eval-golden-dry: Run offline golden pedagogical eval suite"
+	@echo "  eval-golden: Run golden pedagogical eval suite against LangGraph"
 	@echo "  test: Run tests"
 	@echo "  seed: Seed the database"
 	@echo "  export-openapi: Export FastAPI OpenAPI schema to frontend/openapi.json"

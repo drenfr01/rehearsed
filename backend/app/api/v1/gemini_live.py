@@ -14,7 +14,7 @@ from google.genai import types
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api.v1.deps import get_database_service, get_live_orchestrator
+from app.api.v1.deps import can_access_owned_resource, get_database_service, get_live_orchestrator
 from app.core.adk.live_orchestrator import ADKLiveOrchestrator, LiveSessionSpec
 from app.core.adk.prompts import OneOnOnePromptParams, build_one_on_one_system_prompt
 from app.core.config import Environment, compute_research_subject_id, settings
@@ -109,16 +109,21 @@ async def _resolve_user_id_from_token(
     token_type: str,
     db: DatabaseService,
 ) -> int | None:
-    """Resolve an authenticated ``user_id`` from a verified session or user token subject."""
+    """Resolve an authenticated, approved ``user_id`` from a verified token subject."""
     clean_subject = sanitize_string(subject)
     async with db.unit_of_work() as uow:
         if token_type == "session":  # noqa: S105
             session = await uow.sessions.get_session(clean_subject)
-            return session.user_id if session is not None else None
-        if not clean_subject.isdigit():
+            if session is None:
+                return None
+            user = await uow.users.get_user(session.user_id)
+        else:
+            if not clean_subject.isdigit():
+                return None
+            user = await uow.users.get_user(int(clean_subject))
+        if user is None or not user.is_approved:
             return None
-        user = await uow.users.get_user(int(clean_subject))
-        return user.id if user is not None else None
+        return user.id
 
 
 async def _authenticate_setup_token(
@@ -148,7 +153,7 @@ async def _authenticate_setup_token(
 
 async def _build_scenario_snapshot(uow: UnitOfWork, scenario: Any, agent: Any) -> dict[str, Any]:
     """Capture minimal frozen metadata when auto-creating a 1-on-1 ``SimulationSession``."""
-    llm_snapshot = await uow.agent_llm_config.get_all_configs_with_models()
+    llm_snapshot = await uow.agent_llm_config.get_config_snapshot()
     return {
         "scenario": {
             "id": scenario.id,
@@ -219,8 +224,8 @@ async def _resolve_live_spec(
             return None, "Scenario or agent not found"
         if scenario.owner_id is not None and scenario.owner_id != user_id:
             return None, "Access denied to this scenario"
-        if agent.scenario_id != scenario.id:
-            return None, "Agent does not belong to scenario"
+        if agent.scenario_id != scenario.id or not can_access_owned_resource(agent.owner_id, user_id):
+            return None, "Access denied to this agent"
         run, handle, run_err = await _resolve_or_create_run(
             uow,
             user_id=user_id,

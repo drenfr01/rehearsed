@@ -1,9 +1,12 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
+import {
+  DEFAULT_PCM_SAMPLE_RATE,
+  PcmAudioPlayerService,
+} from '@core/services/pcm-audio-player.service';
 import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { SummaryFeedbackResponse } from '../models/chat-graph.model';
-import { PcmAudioPlayerService } from './pcm-audio-player.service';
 
 export interface TranscriptEntry {
   role: 'user' | 'agent';
@@ -43,7 +46,7 @@ export class GeminiLiveService {
   private sourceNode: MediaStreamAudioSourceNode | null = null;
 
   private readonly SAMPLE_RATE_INPUT = 16000;
-  private readonly SAMPLE_RATE_OUTPUT = 24000;
+  private readonly SAMPLE_RATE_OUTPUT = DEFAULT_PCM_SAMPLE_RATE;
   private readonly NATIVE_SAMPLE_RATE = 48000;
   private readonly UPLINK_CHUNK_MS = 30;
 
@@ -63,6 +66,9 @@ export class GeminiLiveService {
   private currentAgentUtterance = '';
 
   async connect(scenarioId: number, agentId: string, runId?: string): Promise<void> {
+    if (this.ws) {
+      this.disconnect();
+    }
     this._connectionState.set('connecting');
     this._error.set('');
     this._transcript.set([]);
@@ -81,6 +87,20 @@ export class GeminiLiveService {
     const wsUrl = `${wsBase}/api/v1/gemini-live/ws`;
 
     return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const resolveOnce = (): void => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+      const rejectOnce = (err: Error): void => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      };
+
       const socket = new WebSocket(wsUrl);
       socket.binaryType = 'arraybuffer';
       this.ws = socket;
@@ -98,18 +118,25 @@ export class GeminiLiveService {
       };
 
       socket.onmessage = (event: MessageEvent) => {
-        this.handleIncomingFrame(event.data, resolve);
+        this.handleIncomingFrame(event.data, resolveOnce);
       };
 
       socket.onerror = () => {
         this._error.set('WebSocket connection failed');
         this._connectionState.set('error');
-        reject(new Error('WebSocket connection failed'));
+        rejectOnce(new Error('WebSocket connection failed'));
       };
 
       socket.onclose = () => {
         this.stopRecording();
         this.pcmPlayer.stop();
+        if (!settled) {
+          const message = this._error() || 'WebSocket connection closed before setup completed';
+          this._error.set(message);
+          this._connectionState.set('error');
+          rejectOnce(new Error(message));
+          return;
+        }
         if (this._connectionState() !== 'error') {
           this._connectionState.set('disconnected');
         }
@@ -249,7 +276,9 @@ export class GeminiLiveService {
       const nativeSampleRate = this.audioContext.sampleRate;
 
       this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
-      await this.audioContext.audioWorklet.addModule('/worklets/pcm-processor.js');
+      await this.audioContext.audioWorklet.addModule(
+        new URL('worklets/pcm-processor.js', document.baseURI).href,
+      );
 
       this.audioWorkletNode = new AudioWorkletNode(this.audioContext, 'pcm-processor', {
         processorOptions: {
@@ -271,6 +300,7 @@ export class GeminiLiveService {
       this.currentUserUtterance = '';
       this._isRecording.set(true);
     } catch (err) {
+      this.stopRecording();
       this._error.set('Microphone access denied');
       throw err;
     }
@@ -314,7 +344,7 @@ export class GeminiLiveService {
       this.ws.close();
       this.ws = null;
     }
-    this.pcmPlayer.dispose();
+    this.pcmPlayer.stop();
     this._connectionState.set('disconnected');
   }
 

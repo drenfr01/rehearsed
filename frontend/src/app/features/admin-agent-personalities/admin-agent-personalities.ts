@@ -1,7 +1,7 @@
-import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
-
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterModule } from '@angular/router';
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -9,16 +9,23 @@ import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatDialogModule, MatDialog } from '@angular/material/dialog';
-import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { LoadingSpinner } from '../../shared/loading-spinner/loading-spinner';
-import { AdminService } from '../../core/services/admin.service';
-import { AgentPersonality, AgentPersonalityCreate } from '../../core/models/agent.model';
+import {
+  AgentPersonalityCreate,
+  AgentPersonalityResponse,
+  AgentPersonalityUpdate,
+} from '@core/api';
+import { AdminService } from '@core/services/admin.service';
+import { buildCreatePersonalityForm } from '@core/utils/content-forms.util';
+import { createCrudList } from '@core/utils/crud-list.util';
+import { LoadingSpinner } from '@shared/loading-spinner/loading-spinner';
+import { DisplayDatePipe } from '@shared/pipes/display-date.pipe';
 import {
   EditPersonalityDialog,
   EditPersonalityDialogData,
   EditPersonalityDialogResult,
-} from '../../shared/dialogs/edit-personality-dialog/edit-personality-dialog';
+} from '@shared/dialogs/edit-personality-dialog/edit-personality-dialog';
 
 @Component({
   selector: 'app-admin-agent-personalities',
@@ -35,130 +42,81 @@ import {
     MatSnackBarModule,
     MatTooltipModule,
     LoadingSpinner,
+    DisplayDatePipe,
   ],
   templateUrl: './admin-agent-personalities.html',
   styleUrl: './admin-agent-personalities.css',
 })
-export class AdminAgentPersonalities implements OnInit {
-  private adminService = inject(AdminService);
-  private destroyRef = inject(DestroyRef);
-  private fb = inject(FormBuilder);
-  private snackBar = inject(MatSnackBar);
-  private dialog = inject(MatDialog);
+export class AdminAgentPersonalities {
+  private readonly adminService = inject(AdminService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly fb = inject(FormBuilder).nonNullable;
+  private readonly dialog = inject(MatDialog);
 
-  personalities = signal<AgentPersonality[]>([]);
-  displayedColumns: string[] = ['id', 'name', 'personality_description', 'created_at', 'actions'];
-  isLoading = signal(false);
-  showCreateForm = signal(false);
+  private readonly personalitiesList = createCrudList<
+    AgentPersonalityResponse,
+    number,
+    AgentPersonalityCreate,
+    AgentPersonalityUpdate
+  >({
+    resource: this.adminService.createAgentPersonalitiesResource(),
+    getId: (p) => p.id,
+    entityLabel: 'Agent personality',
+    loadErrorMessage: 'Failed to load agent personalities',
+    create: (data) => this.adminService.createAgentPersonality(data),
+    update: (id, data) => this.adminService.updateAgentPersonality(id, data),
+    remove: (id) => this.adminService.deleteAgentPersonality(id),
+  });
 
-  createPersonalityForm: FormGroup;
+  readonly personalities = this.personalitiesList.items;
+  readonly isLoading = this.personalitiesList.isLoading;
+  readonly showCreateForm = signal(false);
+  readonly displayedColumns: string[] = [
+    'id',
+    'name',
+    'personality_description',
+    'created_at',
+    'actions',
+  ];
 
-  constructor() {
-    this.createPersonalityForm = this.fb.group({
-      name: ['', [Validators.required, Validators.minLength(2)]],
-      personality_description: ['', [Validators.required, Validators.minLength(10)]],
-    });
-  }
+  readonly createPersonalityForm = buildCreatePersonalityForm(this.fb);
 
-  ngOnInit() {
-    this.loadPersonalities();
-  }
-
-  loadPersonalities() {
-    this.isLoading.set(true);
-    const subscription = this.adminService.getAllAgentPersonalities().subscribe({
-      next: (personalities) => {
-        this.personalities.set(personalities);
-        this.isLoading.set(false);
-      },
-      error: (error) => {
-        console.error('Failed to load agent personalities', error);
-        this.snackBar.open('Failed to load agent personalities', 'Close', { duration: 3000 });
-        this.isLoading.set(false);
-      },
-    });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
-  }
-
-  toggleCreateForm() {
+  toggleCreateForm(): void {
     this.showCreateForm.set(!this.showCreateForm());
     if (!this.showCreateForm()) {
       this.createPersonalityForm.reset();
     }
   }
 
-  createPersonality() {
-    if (this.createPersonalityForm.valid) {
-      const personalityData: AgentPersonalityCreate = this.createPersonalityForm.value;
-      const subscription = this.adminService.createAgentPersonality(personalityData).subscribe({
-        next: (personality) => {
-          this.personalities.update((personalities) => [...personalities, personality]);
-          this.snackBar.open('Agent personality created successfully', 'Close', { duration: 3000 });
-          this.createPersonalityForm.reset();
-          this.showCreateForm.set(false);
-        },
-        error: (error) => {
-          console.error('Failed to create agent personality', error);
-          const errorMessage = error.error?.detail || 'Failed to create agent personality';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-        },
-      });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
+  createPersonality(): void {
+    if (!this.createPersonalityForm.valid) return;
+    this.personalitiesList.create(this.createPersonalityForm.getRawValue(), () => {
+      this.createPersonalityForm.reset();
+      this.showCreateForm.set(false);
+    });
   }
 
-  openEditDialog(personality: AgentPersonality) {
+  openEditDialog(personality: AgentPersonalityResponse): void {
     const dialogData: EditPersonalityDialogData = { personality };
     const dialogRef = this.dialog.open(EditPersonalityDialog, {
       width: '600px',
       data: dialogData,
     });
 
-    dialogRef.afterClosed().subscribe((result: EditPersonalityDialogResult | undefined) => {
-      if (result) {
-        this.saveEdit(personality.id, result);
-      }
-    });
-  }
-
-  private saveEdit(personalityId: number, data: EditPersonalityDialogResult) {
-    const subscription = this.adminService.updateAgentPersonality(personalityId, data).subscribe({
-      next: (updatedPersonality) => {
-        this.personalities.update((personalities) =>
-          personalities.map((p) => (p.id === personalityId ? updatedPersonality : p)),
-        );
-        this.snackBar.open('Agent personality updated successfully', 'Close', { duration: 3000 });
-      },
-      error: (error) => {
-        console.error('Failed to update agent personality', error);
-        const errorMessage = error.error?.detail || 'Failed to update agent personality';
-        this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-      },
-    });
-    this.destroyRef.onDestroy(() => subscription.unsubscribe());
-  }
-
-  deletePersonality(personalityId: number, name: string) {
-    if (confirm(`Are you sure you want to delete agent personality "${name}"?`)) {
-      const subscription = this.adminService.deleteAgentPersonality(personalityId).subscribe({
-        next: () => {
-          this.personalities.update((personalities) =>
-            personalities.filter((p) => p.id !== personalityId),
-          );
-          this.snackBar.open('Agent personality deleted successfully', 'Close', { duration: 3000 });
-        },
-        error: (error) => {
-          console.error('Failed to delete agent personality', error);
-          const errorMessage = error.error?.detail || 'Failed to delete agent personality';
-          this.snackBar.open(errorMessage, 'Close', { duration: 5000 });
-        },
+    dialogRef
+      .afterClosed()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: EditPersonalityDialogResult | undefined) => {
+        if (result) {
+          this.personalitiesList.update(personality.id, result);
+        }
       });
-      this.destroyRef.onDestroy(() => subscription.unsubscribe());
-    }
   }
 
-  formatDate(dateString: string | null | undefined): string {
-    if (!dateString) return 'N/A';
-    return new Date(dateString).toLocaleString();
+  deletePersonality(personalityId: number, name: string): void {
+    this.personalitiesList.remove(
+      personalityId,
+      `Are you sure you want to delete agent personality "${name}"?`,
+    );
   }
 }

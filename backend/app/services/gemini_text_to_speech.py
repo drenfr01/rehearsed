@@ -64,26 +64,22 @@ def _build_streaming_config(voice_name: str, model_name: str) -> texttospeech.St
 
 
 class GeminiTextToSpeech:
-    """Service for synthesizing buffered and streaming speech using Google Cloud TTS."""
+    """Async service for buffered and streaming speech using Google Cloud TTS."""
 
-    def __init__(self) -> None:
-        """Initialize the text-to-speech service."""
-        self._client = None
-        self._async_client = None
-
-    @property
-    def client(self):
-        """Lazy-load the sync text-to-speech client on first access."""
-        if self._client is None:
-            self._client = texttospeech.TextToSpeechClient()
-        return self._client
+    def __init__(self, async_client: texttospeech.TextToSpeechAsyncClient | None = None) -> None:
+        """Initialize the text-to-speech service with an optional pre-warmed async client."""
+        self._async_client: texttospeech.TextToSpeechAsyncClient | None = async_client
 
     @property
-    def async_client(self):
-        """Lazy-load the async text-to-speech client on first access."""
+    def async_client(self) -> texttospeech.TextToSpeechAsyncClient:
+        """Return the shared async text-to-speech client, creating it lazily if needed."""
         if self._async_client is None:
             self._async_client = texttospeech.TextToSpeechAsyncClient()
         return self._async_client
+
+    def warmup(self) -> None:
+        """Eagerly initialize the shared async gRPC client during application lifespan."""
+        _ = self.async_client
 
     async def synthesize_async(
         self,

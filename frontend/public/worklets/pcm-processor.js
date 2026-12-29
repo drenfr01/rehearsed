@@ -21,7 +21,7 @@ class PcmProcessor extends AudioWorkletProcessor {
     if (!input || !input[0]) return true;
     const channel = input[0];
 
-    // Linear-interpolation downsample from nativeRate to targetRate
+    // Nearest-neighbor decimation from nativeRate to targetRate
     for (let i = 0; i < channel.length; i++) {
       this.resamplePos++;
       if (this.resamplePos >= this.ratio) {

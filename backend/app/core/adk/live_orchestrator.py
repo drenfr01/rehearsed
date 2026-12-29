@@ -14,11 +14,10 @@ from google.adk.events import Event
 from google.adk.models.base_llm import BaseLlm
 from google.adk.runners import Runner
 from google.adk.sessions import BaseSessionService
-from google.cloud.modelarmor_v1 import ModelArmorAsyncClient
 from google.genai import types
 
 from app.core.adk.models import ConfiguredGemini
-from app.core.adk.orchestrator import ADK_APP_NAME, _build_model_armor_plugins
+from app.core.adk.orchestrator import ADK_APP_NAME
 from app.core.adk.telemetry import adk_trace_context
 from app.core.config import GeminiLiveBackend, settings
 from app.core.logging import logger
@@ -168,12 +167,10 @@ class ADKLiveOrchestrator:
         *,
         session_service: BaseSessionService,
         model_factory: LiveModelFactory | None = None,
-        model_armor_client: ModelArmorAsyncClient | None = None,
     ) -> None:
         """Initialize the Live orchestrator with shared ADK session storage."""
         self._session_service = session_service
         self._model_factory = model_factory or _default_live_model_factory
-        self._model_armor_client = model_armor_client
 
     async def _ensure_session(self, run_id: str, user_id: int) -> None:
         """Ensure an ADK session exists under ``ADK_APP_NAME`` so summary feedback reads it."""
@@ -189,8 +186,8 @@ class ADKLiveOrchestrator:
                 session_id=run_id,
             )
 
-    def _build_runner(self, spec: LiveSessionSpec) -> tuple[Runner, bool]:
-        """Build an ADK ``Runner`` wrapping the Live student agent and ``ModelArmorPlugin``."""
+    def _build_app(self, spec: LiveSessionSpec) -> tuple[App, bool]:
+        """Build an ADK ``App`` wrapping the Live student agent."""
         live_model = self._model_factory()
         model_client = getattr(live_model, "client", None)
         is_vertexai = (
@@ -201,17 +198,12 @@ class ADKLiveOrchestrator:
         agent = LlmAgent(
             name=_safe_agent_name(spec.agent_name),
             model=live_model,
-            instruction=spec.system_prompt,
+            static_instruction=spec.system_prompt,
             generate_content_config=types.GenerateContentConfig(
                 thinking_config=types.ThinkingConfig(thinking_budget=0),
             ),
         )
-        plugins = _build_model_armor_plugins(
-            template_name=settings.MODEL_ARMOR_TEMPLATE,
-            client=self._model_armor_client,
-        )
-        app = App(name=ADK_APP_NAME, root_agent=agent, plugins=plugins)
-        return Runner(app=app, session_service=self._session_service), is_vertexai
+        return App(name=ADK_APP_NAME, root_agent=agent), is_vertexai
 
     async def open_live_stream(
         self,
@@ -220,7 +212,7 @@ class ADKLiveOrchestrator:
     ) -> AsyncIterator[LiveOutboundFrame]:
         """Yield outbound WebSocket frames from an active ADK ``Runner.run_live`` stream."""
         await self._ensure_session(spec.run_id, spec.user_id)
-        runner, is_vertexai = self._build_runner(spec)
+        app, is_vertexai = self._build_app(spec)
         run_config = build_live_run_config(
             spec.voice_name,
             is_vertexai=is_vertexai,
@@ -248,11 +240,12 @@ class ADKLiveOrchestrator:
             metadata=trace_meta,
             trace_name="one_on_one_live",
         ):
-            async for event in runner.run_live(
-                user_id=str(spec.user_id),
-                session_id=spec.run_id,
-                live_request_queue=queue,
-                run_config=run_config,
-            ):
-                for frame in translate_live_event(event):
-                    yield frame
+            async with Runner(app=app, session_service=self._session_service) as runner:
+                async for event in runner.run_live(
+                    user_id=str(spec.user_id),
+                    session_id=spec.run_id,
+                    live_request_queue=queue,
+                    run_config=run_config,
+                ):
+                    for frame in translate_live_event(event):
+                        yield frame

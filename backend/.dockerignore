@@ -2,7 +2,6 @@
 .env*
 .venv/
 tests/
-evals/
 notebooks/
 htmlcov/
 .coverage

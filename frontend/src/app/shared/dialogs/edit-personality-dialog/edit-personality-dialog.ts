@@ -5,13 +5,15 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatIconModule } from '@angular/material/icon';
-import { AgentPersonality } from '../../../core/models/agent.model';
+import { AgentPersonalityResponse, AgentPersonalityUpdate } from '@core/api';
 
 export interface EditPersonalityDialogData {
-  personality: AgentPersonality;
+  personality: AgentPersonalityResponse;
 }
 
-export interface EditPersonalityDialogResult {
+export type EditPersonalityDialogResult = AgentPersonalityUpdate;
+
+interface EditPersonalityFormModel {
   name: string;
   personality_description: string;
 }
@@ -32,14 +34,14 @@ export class EditPersonalityDialog {
   private readonly dialogRef = inject(
     MatDialogRef<EditPersonalityDialog, EditPersonalityDialogResult>,
   );
-  public readonly data: EditPersonalityDialogData = inject(MAT_DIALOG_DATA);
+  protected readonly data: EditPersonalityDialogData = inject(MAT_DIALOG_DATA);
 
-  readonly model = signal<EditPersonalityDialogResult>({
+  private readonly model = signal<EditPersonalityFormModel>({
     name: this.data.personality.name,
     personality_description: this.data.personality.personality_description,
   });
 
-  readonly editForm = form(this.model, (s) => {
+  protected readonly editForm = form(this.model, (s) => {
     required(s.name, { message: 'Name is required' });
     minLength(s.name, 2, { message: 'Name must be at least 2 characters' });
     required(s.personality_description, { message: 'Description is required' });
@@ -48,11 +50,11 @@ export class EditPersonalityDialog {
     });
   });
 
-  onCancel(): void {
+  protected onCancel(): void {
     this.dialogRef.close();
   }
 
-  onSave(): void {
+  protected onSave(): void {
     if (this.editForm().valid()) {
       this.dialogRef.close(this.model());
     }

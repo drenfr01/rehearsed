@@ -11,6 +11,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
+from sqlalchemy.engine import make_url
 from sqlmodel import SQLModel
 
 from app.services.database import DatabaseService
@@ -98,3 +99,54 @@ def test_alembic_env_resolves_database_url_without_jwt_secret():
     )
     assert result.returncode == 0, f"alembic upgrade --sql failed:\nSTDOUT: {result.stdout}\nSTDERR: {result.stderr}"
     assert "CREATE TABLE" in result.stdout
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("env_name", ["staging", "production"])
+def test_database_service_uses_cloud_sql_socket_and_configured_db(monkeypatch, env_name: str):
+    """DatabaseService.get_connection_url must use /cloudsql and POSTGRES_DB in staging and production."""
+    from app.core.config import Environment
+
+    monkeypatch.delenv("TEST_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    service = DatabaseService()
+
+    with patch("app.services.database.base.settings") as mock_settings:
+        mock_settings.ENVIRONMENT = Environment(env_name)
+        mock_settings.POSTGRES_HOST = "proj:us-central1:inst"
+        mock_settings.POSTGRES_PORT = 5432
+        mock_settings.POSTGRES_DB = f"rehearsed_{env_name}"
+        mock_settings.POSTGRES_USER = "postgres"
+        mock_settings.POSTGRES_PASSWORD = "secret"
+
+        parsed = make_url(service.get_connection_url())
+
+    assert parsed.drivername == "postgresql+psycopg2"
+    assert parsed.database == f"rehearsed_{env_name}"
+    assert parsed.query["host"] == "/cloudsql/proj:us-central1:inst"
+
+
+@pytest.mark.unit
+def test_alembic_env_resolves_postgres_env_vars_without_jwt_secret():
+    """Alembic offline CLI must resolve staging POSTGRES_* env vars without JWT_SECRET_KEY or DATABASE_URL."""
+    env = os.environ.copy()
+    env.pop("JWT_SECRET_KEY", None)
+    env.pop("TEST_DATABASE_URL", None)
+    env.pop("DATABASE_URL", None)
+    env["APP_ENV"] = "staging"
+    env["POSTGRES_HOST"] = "proj:us-central1:inst"
+    env["POSTGRES_DB"] = "rehearsed_staging"
+    env["POSTGRES_USER"] = "postgres"
+    env["POSTGRES_PASSWORD"] = "secret"
+
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "upgrade", "--sql", "head"],
+        cwd=str(BACKEND_DIR.parent),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, f"alembic upgrade --sql failed:\nSTDOUT: {result.stdout}\nSTDERR: {result.stderr}"
+    assert "CREATE TABLE" in result.stdout
+    assert "TIMESTAMP WITH TIME ZONE" in result.stdout

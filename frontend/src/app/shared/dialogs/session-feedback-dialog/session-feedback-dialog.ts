@@ -3,7 +3,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { Router } from '@angular/router';
-import { SummaryFeedbackResponse } from '../../../core/models/chat-graph.model';
+import { SummaryFeedbackResponse } from '@core/api';
 import { downloadFeedbackAsPdf } from '../../../core/utils/pdf-download.util';
 import { FeedbackDisplay } from '../../feedback-display/feedback-display';
 

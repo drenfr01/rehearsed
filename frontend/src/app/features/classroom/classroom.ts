@@ -4,6 +4,8 @@ import { AgentResponse } from '@core/api';
 import { ChatGraphService } from '@core/services/chat-graph.service';
 import { ScenarioService } from '@core/services/scenario.service';
 import { ChatRequest } from '@core/models/chat-graph.model';
+import { getAgentColorClass } from '@core/utils/agent-display-colors.util';
+import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
 import { safeResourceValue } from '@core/utils/resource.util';
 import { firstValueFrom } from 'rxjs';
 import { MatCardModule } from '@angular/material/card';
@@ -21,7 +23,6 @@ import {
   SessionFeedbackDialog,
   SessionFeedbackDialogData,
 } from '../../shared/dialogs/session-feedback-dialog/session-feedback-dialog';
-import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
 
 @Component({
   selector: 'app-classroom',
@@ -52,7 +53,12 @@ export class Classroom {
   private readonly agentsResource = this.scenarioService.createAgentsByScenarioResource(
     () => this.scenarioService.loadedCurrentScenario()?.id ?? null,
   );
-  private readonly agents = computed(() => safeResourceValue(this.agentsResource, []));
+  protected readonly agents = computed(() => safeResourceValue(this.agentsResource, []));
+  protected readonly isAgentsLoading = this.agentsResource.isLoading;
+  protected readonly agentsError = computed(() => {
+    if (!this.scenarioService.loadedCurrentScenario()) return 'No scenario selected';
+    return this.agentsResource.error() ? 'Failed to load students' : '';
+  });
 
   // Map of agent name to their display_text_color
   private readonly agentColorMap = computed(() => {
@@ -108,35 +114,13 @@ export class Classroom {
   // Get avatar URL for a student by name
   getStudentAvatarUrl(studentName: string | undefined): string {
     if (!studentName) return '';
-    const agent = this.agentMap().get(studentName);
-    if (agent && agent.avatar_gcs_uri) {
-      // If it's a GCS URI (starts with gs://), convert it to HTTP URL
-      if (agent.avatar_gcs_uri.startsWith('gs://')) {
-        return gcsUriToHttpUrl(agent.avatar_gcs_uri);
-      }
-      // Otherwise, treat it as a public filename and prepend /
-      return `/${agent.avatar_gcs_uri}`;
-    }
-    return '';
+    return resolveAvatarUrl(this.agentMap().get(studentName)?.avatar_gcs_uri);
   }
 
   // Get color class for an agent by name
   getAgentColorClass(studentName: string | undefined): string {
-    if (!studentName) return 'agent-teal';
-
-    const color = this.agentColorMap().get(studentName);
-    if (!color) return 'agent-teal';
-
-    const colorMap: Record<string, string> = {
-      teal: 'agent-teal',
-      'light purple': 'agent-light-purple',
-      'dark purple': 'agent-dark-purple',
-      mustard: 'agent-mustard',
-      'light blue': 'agent-light-blue',
-      coral: 'agent-coral',
-    };
-
-    return colorMap[color.toLowerCase()] || 'agent-teal';
+    const color = studentName ? this.agentColorMap().get(studentName) : undefined;
+    return getAgentColorClass(color, 'agent');
   }
 
   private async getOrCreateAudioUrl(

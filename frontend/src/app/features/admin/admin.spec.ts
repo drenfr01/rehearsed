@@ -11,6 +11,21 @@ describe('Admin', () => {
   let httpTesting: HttpTestingController;
   const adminUrl = `${environment.baseUrl}/api/v1/admin`;
 
+  const approvedUser = {
+    id: 1,
+    email: 'admin@example.com',
+    is_admin: true,
+    is_approved: true,
+    created_at: '2026-01-01T00:00:00Z',
+  };
+  const pendingUser = {
+    id: 2,
+    email: 'pending@example.com',
+    is_admin: false,
+    is_approved: false,
+    created_at: '2026-01-02T00:00:00Z',
+  };
+
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [Admin],
@@ -35,21 +50,6 @@ describe('Admin', () => {
   }
 
   it('should create and load users and pending users', async () => {
-    const approvedUser = {
-      id: 1,
-      email: 'admin@example.com',
-      is_admin: true,
-      is_approved: true,
-      created_at: '2026-01-01T00:00:00Z',
-    };
-    const pendingUser = {
-      id: 2,
-      email: 'pending@example.com',
-      is_admin: false,
-      is_approved: false,
-      created_at: '2026-01-02T00:00:00Z',
-    };
-
     await flushInit([approvedUser], [pendingUser]);
     expect(component).toBeTruthy();
     expect(component.users()).toEqual([approvedUser]);
@@ -58,15 +58,8 @@ describe('Admin', () => {
     expect(component.isPendingLoading()).toBeFalse();
   });
 
-  it('should move approved user from pendingUsers to users', async () => {
-    const pendingUser = {
-      id: 2,
-      email: 'pending@example.com',
-      is_admin: false,
-      is_approved: false,
-      created_at: '2026-01-02T00:00:00Z',
-    };
-    await flushInit([], [pendingUser]);
+  it('should update an existing user in place without duplicating when approved', async () => {
+    await flushInit([approvedUser, pendingUser], [pendingUser]);
 
     component.approveUser(2, 'pending@example.com');
     const req = httpTesting.expectOne(`${adminUrl}/users/2/approve`);
@@ -74,7 +67,32 @@ describe('Admin', () => {
     req.flush({ ...pendingUser, is_approved: true });
 
     expect(component.pendingUsers()).toEqual([]);
-    expect(component.users()).toEqual([{ ...pendingUser, is_approved: true }]);
+    expect(component.users()).toEqual([approvedUser, { ...pendingUser, is_approved: true }]);
+  });
+
+  it('should append approved user when not yet present in users list', async () => {
+    await flushInit([approvedUser], [pendingUser]);
+
+    component.approveUser(2, 'pending@example.com');
+    httpTesting
+      .expectOne(`${adminUrl}/users/2/approve`)
+      .flush({ ...pendingUser, is_approved: true });
+
+    expect(component.pendingUsers()).toEqual([]);
+    expect(component.users()).toEqual([approvedUser, { ...pendingUser, is_approved: true }]);
+  });
+
+  it('should remove rejected pending user from both pendingUsers and users lists', async () => {
+    spyOn(window, 'confirm').and.returnValue(true);
+    await flushInit([approvedUser, pendingUser], [pendingUser]);
+
+    component.rejectUser(2, 'pending@example.com');
+    const req = httpTesting.expectOne(`${adminUrl}/users/2/reject`);
+    expect(req.request.method).toBe('POST');
+    req.flush({ message: 'User rejected' });
+
+    expect(component.pendingUsers()).toEqual([]);
+    expect(component.users()).toEqual([approvedUser]);
   });
 
   it('should handle load errors safely without throwing from resource.value()', async () => {

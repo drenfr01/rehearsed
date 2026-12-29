@@ -14,7 +14,7 @@
     </div>
 
     <!-- Scenarios Grid -->
-    <form [formGroup]="form" (ngSubmit)="onSubmit()" class="scenario-form-container">
+    <div class="scenario-form-container">
       <div class="scenarios-grid">
         @for (scenario of allScenarios(); track scenario.id) {
           <mat-card class="scenario-card">
@@ -68,7 +68,7 @@
           </mat-card>
         }
       </div>
-    </form>
+    </div>
 
     @if (error()) {
       <div class="error-message">

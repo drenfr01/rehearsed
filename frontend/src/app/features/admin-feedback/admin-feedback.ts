@@ -1,7 +1,7 @@
-import { Component, computed, DestroyRef, effect, inject, signal } from '@angular/core';
+import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterModule } from '@angular/router';
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -10,15 +10,19 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatDialogModule, MatDialog } from '@angular/material/dialog';
-import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
+import { MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatChipsModule } from '@angular/material/chips';
-import { FeedbackCreate, FeedbackResponse, FeedbackType } from '@core/api';
+import { FeedbackCreate, FeedbackResponse, FeedbackType, FeedbackUpdate } from '@core/api';
 import { AdminService } from '@core/services/admin.service';
 import { ScenarioService } from '@core/services/scenario.service';
-import { extractHttpErrorMessage } from '@core/utils/http-error.util';
-import { safeResourceValue, updateResourceValue } from '@core/utils/resource.util';
+import { buildCreateFeedbackForm, toFeedbackCreatePayload } from '@core/utils/content-forms.util';
+import { createCrudList } from '@core/utils/crud-list.util';
+import { buildNameLookup, FEEDBACK_TYPE_LABELS } from '@core/utils/format.util';
+import { safeResourceValue } from '@core/utils/resource.util';
 import { LoadingSpinner } from '@shared/loading-spinner/loading-spinner';
+import { DisplayDatePipe } from '@shared/pipes/display-date.pipe';
+import { TruncatePipe } from '@shared/pipes/truncate.pipe';
 import {
   EditFeedbackDialog,
   EditFeedbackDialogData,
@@ -42,6 +46,8 @@ import {
     MatTooltipModule,
     MatChipsModule,
     LoadingSpinner,
+    DisplayDatePipe,
+    TruncatePipe,
   ],
   templateUrl: './admin-feedback.html',
   styleUrl: './admin-feedback.css',
@@ -50,21 +56,35 @@ export class AdminFeedback {
   private readonly adminService = inject(AdminService);
   private readonly scenarioService = inject(ScenarioService);
   private readonly destroyRef = inject(DestroyRef);
-  private readonly fb = inject(FormBuilder);
-  private readonly snackBar = inject(MatSnackBar);
+  private readonly fb = inject(FormBuilder).nonNullable;
   private readonly dialog = inject(MatDialog);
 
-  private readonly feedbacksResource = this.adminService.createFeedbackResource();
   private readonly scenariosResource = this.scenarioService.createScenariosResource();
-  private loadErrorShown = false;
+  private readonly feedbacksList = createCrudList<
+    FeedbackResponse,
+    number,
+    FeedbackCreate,
+    FeedbackUpdate
+  >({
+    resource: this.adminService.createFeedbackResource(),
+    getId: (f) => f.id,
+    entityLabel: 'Feedback',
+    loadErrorMessage: 'Failed to load data',
+    extraErrorWatchers: [{ resource: this.scenariosResource, message: 'Failed to load data' }],
+    create: (data) => this.adminService.createFeedback(data),
+    update: (id, data) => this.adminService.updateFeedback(id, data),
+    remove: (id) => this.adminService.deleteFeedback(id),
+  });
 
-  readonly feedbacks = computed(() => safeResourceValue(this.feedbacksResource, []));
+  readonly feedbacks = this.feedbacksList.items;
   readonly scenarios = computed(() => safeResourceValue(this.scenariosResource, []));
+  readonly scenarioNames = computed(() => buildNameLookup(this.scenarios()));
   readonly isLoading = computed(
-    () => this.feedbacksResource.isLoading() || this.scenariosResource.isLoading(),
+    () => this.feedbacksList.isLoading() || this.scenariosResource.isLoading(),
   );
   readonly showCreateForm = signal(false);
-  readonly feedbackTypes: FeedbackType[] = ['inline', 'summary'];
+  readonly feedbackTypes: readonly FeedbackType[] = ['inline', 'summary'];
+  readonly feedbackTypeLabels = FEEDBACK_TYPE_LABELS;
   readonly displayedColumns: string[] = [
     'id',
     'feedback_type',
@@ -74,61 +94,26 @@ export class AdminFeedback {
     'actions',
   ];
 
-  createFeedbackForm: FormGroup;
+  readonly createFeedbackForm = buildCreateFeedbackForm(this.fb);
 
-  constructor() {
-    this.createFeedbackForm = this.fb.group({
-      feedback_type: ['inline', [Validators.required]],
-      scenario_id: [null, [Validators.required]],
-      objective: ['', [Validators.required, Validators.minLength(1)]],
-      instructions: ['', [Validators.required, Validators.minLength(1)]],
-      constraints: ['', [Validators.required, Validators.minLength(1)]],
-      context: ['', [Validators.required, Validators.minLength(1)]],
-      output_format: [''],
-    });
-
-    effect(() => {
-      const error = this.feedbacksResource.error() ?? this.scenariosResource.error();
-      if (error && !this.loadErrorShown) {
-        this.loadErrorShown = true;
-        console.error('Failed to load data', error);
-        this.snackBar.open('Failed to load data', 'Close', { duration: 3000 });
-      } else if (!error) {
-        this.loadErrorShown = false;
-      }
-    });
-  }
-
-  toggleCreateForm() {
+  toggleCreateForm(): void {
     this.showCreateForm.set(!this.showCreateForm());
     if (!this.showCreateForm()) {
       this.createFeedbackForm.reset({ feedback_type: 'inline', scenario_id: null });
     }
   }
 
-  createFeedback() {
+  createFeedback(): void {
     if (!this.createFeedbackForm.valid) return;
-    const feedbackData: FeedbackCreate = this.createFeedbackForm.value;
-    this.adminService
-      .createFeedback(feedbackData)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (feedback) => {
-          updateResourceValue(this.feedbacksResource, [], (feedbacks) => [...feedbacks, feedback]);
-          this.snackBar.open('Feedback created successfully', 'Close', { duration: 3000 });
-          this.createFeedbackForm.reset({ feedback_type: 'inline', scenario_id: null });
-          this.showCreateForm.set(false);
-        },
-        error: (error: unknown) => {
-          console.error('Failed to create feedback', error);
-          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to create feedback'), 'Close', {
-            duration: 5000,
-          });
-        },
-      });
+    const payload = toFeedbackCreatePayload(this.createFeedbackForm);
+    if (!payload) return;
+    this.feedbacksList.create(payload, () => {
+      this.createFeedbackForm.reset({ feedback_type: 'inline', scenario_id: null });
+      this.showCreateForm.set(false);
+    });
   }
 
-  openEditDialog(feedback: FeedbackResponse) {
+  openEditDialog(feedback: FeedbackResponse): void {
     const dialogData: EditFeedbackDialogData = {
       feedback,
       scenarios: this.scenarios(),
@@ -144,68 +129,15 @@ export class AdminFeedback {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((result: EditFeedbackDialogResult | undefined) => {
         if (result) {
-          this.saveEdit(feedback.id, result);
+          this.feedbacksList.update(feedback.id, result);
         }
       });
   }
 
-  private saveEdit(feedbackId: number, data: EditFeedbackDialogResult) {
-    this.adminService
-      .updateFeedback(feedbackId, data)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (updatedFeedback) => {
-          updateResourceValue(this.feedbacksResource, [], (feedbacks) =>
-            feedbacks.map((f) => (f.id === feedbackId ? updatedFeedback : f)),
-          );
-          this.snackBar.open('Feedback updated successfully', 'Close', { duration: 3000 });
-        },
-        error: (error: unknown) => {
-          console.error('Failed to update feedback', error);
-          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to update feedback'), 'Close', {
-            duration: 5000,
-          });
-        },
-      });
-  }
-
-  deleteFeedback(feedbackId: number, feedbackType: FeedbackType) {
-    if (!confirm(`Are you sure you want to delete the "${feedbackType}" feedback?`)) return;
-    this.adminService
-      .deleteFeedback(feedbackId)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: () => {
-          updateResourceValue(this.feedbacksResource, [], (feedbacks) =>
-            feedbacks.filter((f) => f.id !== feedbackId),
-          );
-          this.snackBar.open('Feedback deleted successfully', 'Close', { duration: 3000 });
-        },
-        error: (error: unknown) => {
-          console.error('Failed to delete feedback', error);
-          this.snackBar.open(extractHttpErrorMessage(error, 'Failed to delete feedback'), 'Close', {
-            duration: 5000,
-          });
-        },
-      });
-  }
-
-  getFeedbackTypeLabel(type: FeedbackType): string {
-    return type === 'inline' ? 'Inline' : 'Summary';
-  }
-
-  truncateText(text: string, maxLength: number = 100): string {
-    if (!text) return '-';
-    return text.length > maxLength ? text.substring(0, maxLength) + '...' : text;
-  }
-
-  getScenarioName(scenarioId: number): string {
-    const scenario = this.scenarios().find((s) => s.id === scenarioId);
-    return scenario?.name || 'Unknown';
-  }
-
-  formatDate(dateString: string | null | undefined): string {
-    if (!dateString) return 'N/A';
-    return new Date(dateString).toLocaleString();
+  deleteFeedback(feedbackId: number, feedbackType: FeedbackType): void {
+    this.feedbacksList.remove(
+      feedbackId,
+      `Are you sure you want to delete the "${feedbackType}" feedback?`,
+    );
   }
 }

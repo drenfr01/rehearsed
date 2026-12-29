@@ -59,17 +59,4 @@ describe('UserPersonalities', () => {
     expect(component.createPersonalityForm.controls['name']).toBeTruthy();
     expect(component.createPersonalityForm.controls['personality_description']).toBeTruthy();
   });
-
-  describe('formatDate', () => {
-    it('should return N/A for null/undefined', async () => {
-      await flushInit();
-      expect(component.formatDate(null)).toBe('N/A');
-      expect(component.formatDate(undefined)).toBe('N/A');
-    });
-
-    it('should format valid date', async () => {
-      await flushInit();
-      expect(component.formatDate('2025-01-01')).not.toBe('N/A');
-    });
-  });
 });

@@ -10,12 +10,13 @@ import {
   FeedbackResponse,
   FeedbackType,
   FeedbackUpdate,
+  ScenarioAdminResponse,
   ScenarioWithOwnerResponse,
 } from '@core/api';
 
 export interface EditFeedbackDialogData {
   feedback: FeedbackResponse;
-  scenarios: ScenarioWithOwnerResponse[];
+  scenarios: readonly (ScenarioAdminResponse | ScenarioWithOwnerResponse)[];
 }
 
 export type EditFeedbackDialogResult = FeedbackUpdate;

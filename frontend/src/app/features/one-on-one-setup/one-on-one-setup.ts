@@ -9,9 +9,9 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { AgentResponse, ScenarioWithOwnerResponse } from '@core/api';
 import { ScenarioService } from '@core/services/scenario.service';
-import { gcsUriToHttpUrl } from '@core/utils/gcs-uri.util';
 import { extractHttpErrorMessage } from '@core/utils/http-error.util';
 import { safeResourceValue } from '@core/utils/resource.util';
+import { AvatarUrlPipe } from '@shared/pipes/avatar-url.pipe';
 
 @Component({
   selector: 'app-one-on-one-setup',
@@ -22,6 +22,7 @@ import { safeResourceValue } from '@core/utils/resource.util';
     MatSelectModule,
     MatFormFieldModule,
     FormsModule,
+    AvatarUrlPipe,
   ],
   templateUrl: './one-on-one-setup.html',
   styleUrl: './one-on-one-setup.css',
@@ -49,6 +50,7 @@ export class OneOnOneSetup {
 
   protected readonly scenarios = computed(() => safeResourceValue(this.scenariosResource, []));
   protected readonly agents = computed(() => safeResourceValue(this.agentsResource, []));
+  protected readonly isLoadingAgents = this.agentsResource.isLoading;
   protected readonly isLoading = computed(
     () => this.scenariosResource.isLoading() || this.isSubmitting(),
   );
@@ -67,26 +69,16 @@ export class OneOnOneSetup {
     () => this.selectedScenario() !== null && this.selectedAgent() !== null,
   );
 
-  onScenarioChange(scenario: ScenarioWithOwnerResponse) {
+  onScenarioChange(scenario: ScenarioWithOwnerResponse): void {
     this.submitError.set('');
     this.selectedScenario.set(scenario);
   }
 
-  onAgentSelect(agent: AgentResponse) {
+  onAgentSelect(agent: AgentResponse): void {
     this.selectedAgent.set(agent);
   }
 
-  getAvatarUrl(agent: AgentResponse): string {
-    if (agent.avatar_gcs_uri) {
-      if (agent.avatar_gcs_uri.startsWith('gs://')) {
-        return gcsUriToHttpUrl(agent.avatar_gcs_uri);
-      }
-      return `/${agent.avatar_gcs_uri}`;
-    }
-    return '';
-  }
-
-  onBegin() {
+  onBegin(): void {
     const scenario = this.selectedScenario();
     const agent = this.selectedAgent();
     if (!scenario || !agent) return;

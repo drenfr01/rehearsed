@@ -8,7 +8,6 @@ import {
   AgentPersonalityUpdate,
   AgentResponse,
   AgentUpdate,
-  AgentVoiceResponse,
   AvatarResponse,
   DeleteAgentPersonalityResponse,
   DeleteAgentResponse,
@@ -116,15 +115,7 @@ export class AdminService {
     );
   }
 
-  // ========== AgentVoice & Avatar Methods ==========
-
-  /** Create a reactive resource for available agent voices. */
-  createAgentVoicesResource(): HttpResourceRef<AgentVoiceResponse[]> {
-    return httpResource<AgentVoiceResponse[]>(
-      () => `${environment.baseUrl}/api/v1/user-content/agent-voices`,
-      { defaultValue: [] },
-    );
-  }
+  // ========== Avatar Methods ==========
 
   /** Create a reactive resource for available avatars. */
   createAvatarsResource(): HttpResourceRef<AvatarResponse[]> {

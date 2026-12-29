@@ -1,11 +1,7 @@
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatInputModule } from '@angular/material/input';
-import { MatSelectModule } from '@angular/material/select';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -20,11 +16,7 @@ import { LoadingSpinner } from '@shared/loading-spinner/loading-spinner';
 @Component({
   selector: 'app-scenario-selection',
   imports: [
-    ReactiveFormsModule,
     MatCardModule,
-    MatFormFieldModule,
-    MatInputModule,
-    MatSelectModule,
     MatButtonModule,
     MatIconModule,
     MatTooltipModule,
@@ -57,29 +49,12 @@ export class ScenarioSelection {
     return loadErr ? extractHttpErrorMessage(loadErr, 'Failed to load scenarios') : '';
   });
 
-  protected readonly globalScenarios = computed(() =>
-    this.allScenarios().filter((s) => s.is_global === true || s.owner_id === null),
-  );
-  protected readonly myScenarios = computed(() =>
-    this.allScenarios().filter((s) => s.is_global === false && s.owner_id !== null),
-  );
-
-  form = new FormGroup({
-    selectedScenario: new FormControl<ScenarioWithOwnerResponse | null>(null, [
-      Validators.required,
-    ]),
-  });
-
-  loadScenarios() {
+  loadScenarios(): void {
     this.submitError.set('');
     this.scenariosResource.reload();
   }
 
-  get selectedScenario(): ScenarioWithOwnerResponse | null {
-    return this.form.get('selectedScenario')?.value || null;
-  }
-
-  copyToMyScenarios(scenario: ScenarioWithOwnerResponse) {
+  copyToMyScenarios(scenario: ScenarioWithOwnerResponse): void {
     this.copyingScenarioId.set(scenario.id);
     this.userContentService
       .copyGlobalScenario(scenario.id)
@@ -102,21 +77,11 @@ export class ScenarioSelection {
       });
   }
 
-  selectScenario(scenario: ScenarioWithOwnerResponse) {
-    this.form.patchValue({ selectedScenario: scenario });
-    this.onSubmit();
-  }
-
-  onSubmit() {
-    if (this.form.invalid) return;
-
-    const selectedScenario = this.form.value.selectedScenario;
-    if (!selectedScenario) return;
-
+  selectScenario(scenario: ScenarioWithOwnerResponse): void {
     this.isSubmitting.set(true);
     this.submitError.set('');
     this.scenarioService
-      .setCurrentScenario(selectedScenario.id)
+      .setCurrentScenario(scenario.id)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         error: (error: unknown) => {

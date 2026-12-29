@@ -11,6 +11,16 @@ describe('OneOnOneSetup', () => {
   let fixture: ComponentFixture<OneOnOneSetup>;
   let httpTesting: HttpTestingController;
 
+  const scenario1: ScenarioWithOwnerResponse = {
+    id: 1,
+    name: 'S1',
+    description: 'd',
+    overview: 'o',
+    system_instructions: 'si',
+    initial_prompt: 'ip',
+    teaching_objectives: 'to',
+  };
+
   beforeEach(async () => {
     localStorage.clear();
     await TestBed.configureTestingModule({
@@ -41,31 +51,26 @@ describe('OneOnOneSetup', () => {
   });
 
   it('should load scenarios on init', async () => {
-    const scenarios: ScenarioWithOwnerResponse[] = [
-      {
-        id: 1,
-        name: 'S1',
-        description: 'd',
-        overview: 'o',
-        system_instructions: 'si',
-        initial_prompt: 'ip',
-        teaching_objectives: 'to',
-      },
-    ];
-    await flushInit(scenarios);
-    expect(component['scenarios']()).toEqual(scenarios);
+    await flushInit([scenario1]);
+    expect(component['scenarios']()).toEqual([scenario1]);
+  });
+
+  it('should show loading state while fetching agents and empty state when 0 students return', async () => {
+    await flushInit([scenario1]);
+
+    component.onScenarioChange(scenario1);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Loading students...');
+
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/scenario/1/agents`).flush([]);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('No students found for this scenario');
+    expect(fixture.nativeElement.textContent).not.toContain('Loading students...');
   });
 
   it('should fetch agents reactively and reset selectedAgent when scenario changes', async () => {
-    const scenario1: ScenarioWithOwnerResponse = {
-      id: 1,
-      name: 'S1',
-      description: 'd',
-      overview: 'o',
-      system_instructions: 'si',
-      initial_prompt: 'ip',
-      teaching_objectives: 'to',
-    };
     const scenario2: ScenarioWithOwnerResponse = { ...scenario1, id: 2, name: 'S2' };
     const agent1: AgentResponse = {
       id: 'a1',
@@ -99,26 +104,5 @@ describe('OneOnOneSetup', () => {
     fixture.detectChanges();
 
     expect(component['selectedAgent']()).toBeNull();
-  });
-
-  describe('getAvatarUrl', () => {
-    it('should return empty string when no avatar', async () => {
-      await flushInit();
-      expect(component.getAvatarUrl({ id: 'a1', name: 'A' } as AgentResponse)).toBe('');
-    });
-
-    it('should convert GCS URI', async () => {
-      await flushInit();
-      expect(component.getAvatarUrl({ avatar_gcs_uri: 'gs://b/p.png' } as AgentResponse)).toContain(
-        'storage.cloud.google.com',
-      );
-    });
-
-    it('should prepend / for non-GCS paths', async () => {
-      await flushInit();
-      expect(component.getAvatarUrl({ avatar_gcs_uri: 'img.png' } as AgentResponse)).toBe(
-        '/img.png',
-      );
-    });
   });
 });

@@ -4,9 +4,9 @@
       <!-- Agent Info Bar -->
       <div class="agent-bar">
         <div class="agent-bar-left">
-          @if (getAgentAvatarUrl()) {
+          @if (agentAvatarUrl()) {
             <img
-              [src]="getAgentAvatarUrl()"
+              [src]="agentAvatarUrl()"
               [alt]="agent()?.name ?? 'Student'"
               class="agent-bar-avatar"
             />
@@ -75,9 +75,9 @@
               </div>
             } @else {
               <div class="entry-content-wrapper">
-                @if (getAgentAvatarUrl()) {
+                @if (agentAvatarUrl()) {
                   <img
-                    [src]="getAgentAvatarUrl()"
+                    [src]="agentAvatarUrl()"
                     [alt]="agent()?.name ?? 'Student'"
                     class="entry-avatar-img"
                   />

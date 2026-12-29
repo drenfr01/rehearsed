@@ -60,16 +60,4 @@ describe('UserScenarios', () => {
     expect(form.controls['initial_prompt']).toBeTruthy();
     expect(form.controls['teaching_objectives']).toBeTruthy();
   });
-
-  describe('formatDate', () => {
-    it('should return N/A for null', async () => {
-      await flushInit();
-      expect(component.formatDate(null)).toBe('N/A');
-    });
-
-    it('should format valid date', async () => {
-      await flushInit();
-      expect(component.formatDate('2025-03-15')).not.toBe('N/A');
-    });
-  });
 });

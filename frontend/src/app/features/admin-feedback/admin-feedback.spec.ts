@@ -60,49 +60,18 @@ describe('AdminFeedback', () => {
     expect(component.showCreateForm()).toBeFalse();
   });
 
-  describe('getFeedbackTypeLabel', () => {
-    it('should return Inline for inline type', async () => {
-      await flushInit();
-      expect(component.getFeedbackTypeLabel('inline')).toBe('Inline');
-    });
+  it('should map feedback types and scenario names', async () => {
+    fixture.detectChanges();
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/admin/feedback`).flush([]);
+    httpTesting
+      .expectOne(`${environment.baseUrl}/api/v1/scenario/get-all`)
+      .flush([{ id: 7, name: 'Fish Tank' }]);
+    await fixture.whenStable();
+    fixture.detectChanges();
 
-    it('should return Summary for summary type', async () => {
-      await flushInit();
-      expect(component.getFeedbackTypeLabel('summary')).toBe('Summary');
-    });
-  });
-
-  describe('truncateText', () => {
-    it('should return dash for empty text', async () => {
-      await flushInit();
-      expect(component.truncateText('')).toBe('-');
-    });
-
-    it('should return text as-is when short', async () => {
-      await flushInit();
-      expect(component.truncateText('short')).toBe('short');
-    });
-
-    it('should truncate long text', async () => {
-      await flushInit();
-      const longText = 'a'.repeat(150);
-      const result = component.truncateText(longText, 100);
-      expect(result.length).toBe(103);
-      expect(result.endsWith('...')).toBeTrue();
-    });
-  });
-
-  describe('getScenarioName', () => {
-    it('should return Unknown for missing scenario', async () => {
-      await flushInit();
-      expect(component.getScenarioName(999)).toBe('Unknown');
-    });
-  });
-
-  describe('formatDate', () => {
-    it('should return N/A for null', async () => {
-      await flushInit();
-      expect(component.formatDate(null)).toBe('N/A');
-    });
+    expect(component.feedbackTypeLabels.inline).toBe('Inline');
+    expect(component.feedbackTypeLabels.summary).toBe('Summary');
+    expect(component.scenarioNames().get(7)).toBe('Fish Tank');
+    expect(component.scenarioNames().get(999)).toBeUndefined();
   });
 });

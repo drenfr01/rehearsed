@@ -9,21 +9,25 @@ import { MatSelectModule } from '@angular/material/select';
 import {
   AgentPersonalityResponse,
   AgentResponse,
+  AgentUpdate,
   AgentVoiceResponse,
   AvatarResponse,
+  ScenarioAdminResponse,
   ScenarioWithOwnerResponse,
 } from '@core/api';
 import { AGENT_DISPLAY_COLORS } from '@core/utils/agent-display-colors.util';
 
 export interface EditAgentDialogData {
   agent: AgentResponse;
-  scenarios: ScenarioWithOwnerResponse[];
-  personalities: AgentPersonalityResponse[];
-  voices: AgentVoiceResponse[];
-  avatars?: AvatarResponse[];
+  scenarios: readonly (ScenarioAdminResponse | ScenarioWithOwnerResponse)[];
+  personalities: readonly AgentPersonalityResponse[];
+  voices: readonly AgentVoiceResponse[];
+  avatars?: readonly AvatarResponse[];
 }
 
-export interface EditAgentDialogResult {
+export type EditAgentDialogResult = AgentUpdate;
+
+interface EditAgentFormModel {
   name: string;
   scenario_id: number;
   agent_personality_id: number;
@@ -55,7 +59,7 @@ export class EditAgentDialog {
 
   protected readonly displayColors = AGENT_DISPLAY_COLORS;
 
-  private readonly model = signal<EditAgentDialogResult>({
+  private readonly model = signal<EditAgentFormModel>({
     name: this.data.agent.name,
     scenario_id: this.data.agent.scenario_id,
     agent_personality_id: this.data.agent.agent_personality_id,

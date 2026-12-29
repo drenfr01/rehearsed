@@ -140,7 +140,7 @@
             <ng-container matColumnDef="created_at">
               <th mat-header-cell *matHeaderCellDef>Created At</th>
               <td mat-cell *matCellDef="let personality">
-                {{ formatDate(personality.created_at) }}
+                {{ personality.created_at | displayDate }}
               </td>
             </ng-container>
 

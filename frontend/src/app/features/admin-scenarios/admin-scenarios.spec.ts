@@ -73,17 +73,4 @@ describe('AdminScenarios', () => {
     expect(form.controls['initial_prompt']).toBeTruthy();
     expect(form.controls['teaching_objectives']).toBeTruthy();
   });
-
-  describe('formatDate', () => {
-    it('should return N/A for null/undefined', async () => {
-      await flushInit();
-      expect(component.formatDate(null)).toBe('N/A');
-      expect(component.formatDate(undefined)).toBe('N/A');
-    });
-
-    it('should format valid date', async () => {
-      await flushInit();
-      expect(component.formatDate('2025-06-01T00:00:00Z')).not.toBe('N/A');
-    });
-  });
 });

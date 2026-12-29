@@ -5,17 +5,23 @@ import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatIconModule } from '@angular/material/icon';
-import { AgentResponse } from '@core/api';
 import { Message } from '@core/models/chat-graph.model';
 import { ChatGraphService } from '@core/services/chat-graph.service';
 import { ScenarioService } from '@core/services/scenario.service';
-import { gcsUriToHttpUrl } from '@core/utils/gcs-uri.util';
 import { extractHttpErrorMessage } from '@core/utils/http-error.util';
 import { safeResourceValue } from '@core/utils/resource.util';
+import { AvatarUrlPipe } from '@shared/pipes/avatar-url.pipe';
 
 @Component({
   selector: 'app-scenario-overview',
-  imports: [MatCardModule, MatButtonModule, MatChipsModule, MatIconModule, RouterModule],
+  imports: [
+    MatCardModule,
+    MatButtonModule,
+    MatChipsModule,
+    MatIconModule,
+    RouterModule,
+    AvatarUrlPipe,
+  ],
   templateUrl: './scenario-overview.html',
   styleUrl: './scenario-overview.css',
 })
@@ -41,30 +47,7 @@ export class ScenarioOverview {
       : '';
   });
 
-  getAvatarUrl(agent: AgentResponse): string {
-    if (agent.avatar_gcs_uri) {
-      if (agent.avatar_gcs_uri.startsWith('gs://')) {
-        return gcsUriToHttpUrl(agent.avatar_gcs_uri);
-      }
-      return `/${agent.avatar_gcs_uri}`;
-    }
-    return '';
-  }
-
-  getDifficultyColor(difficulty: string): string {
-    switch (difficulty) {
-      case 'Beginner':
-        return 'difficulty-beginner';
-      case 'Intermediate':
-        return 'difficulty-intermediate';
-      case 'Advanced':
-        return 'difficulty-advanced';
-      default:
-        return 'difficulty-default';
-    }
-  }
-
-  onBeginSimulation() {
+  onBeginSimulation(): void {
     const currentScenario = this.scenario();
     if (!currentScenario) return;
 

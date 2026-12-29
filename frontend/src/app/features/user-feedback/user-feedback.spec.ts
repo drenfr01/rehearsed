@@ -53,37 +53,18 @@ describe('UserFeedback', () => {
     expect(component.showCreateForm()).toBeTrue();
   });
 
-  describe('getFeedbackTypeLabel', () => {
-    it('should map types correctly', async () => {
-      await flushInit();
-      expect(component.getFeedbackTypeLabel('inline')).toBe('Inline');
-      expect(component.getFeedbackTypeLabel('summary')).toBe('Summary');
-    });
-  });
+  it('should map feedback types and scenario names', async () => {
+    fixture.detectChanges();
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/user-content/feedback`).flush([]);
+    httpTesting
+      .expectOne(`${environment.baseUrl}/api/v1/scenario/get-all`)
+      .flush([{ id: 3, name: 'Ratio Tables' }]);
+    await fixture.whenStable();
+    fixture.detectChanges();
 
-  describe('truncateText', () => {
-    it('should return dash for empty', async () => {
-      await flushInit();
-      expect(component.truncateText('')).toBe('-');
-    });
-
-    it('should truncate at custom length', async () => {
-      await flushInit();
-      expect(component.truncateText('abcdefghij', 5)).toBe('abcde...');
-    });
-  });
-
-  describe('getScenarioName', () => {
-    it('should return Unknown for missing', async () => {
-      await flushInit();
-      expect(component.getScenarioName(1)).toBe('Unknown');
-    });
-  });
-
-  describe('formatDate', () => {
-    it('should return N/A for null', async () => {
-      await flushInit();
-      expect(component.formatDate(null)).toBe('N/A');
-    });
+    expect(component.feedbackTypeLabels.inline).toBe('Inline');
+    expect(component.feedbackTypeLabels.summary).toBe('Summary');
+    expect(component.scenarioNames().get(3)).toBe('Ratio Tables');
+    expect(component.scenarioNames().get(1)).toBeUndefined();
   });
 });

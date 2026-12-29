@@ -84,19 +84,4 @@ describe('AdminAgentPersonalities', () => {
     expect(component.createPersonalityForm.controls['name']).toBeTruthy();
     expect(component.createPersonalityForm.controls['personality_description']).toBeTruthy();
   });
-
-  describe('formatDate', () => {
-    it('should return N/A for null/undefined', async () => {
-      await flushInit();
-      expect(component.formatDate(null)).toBe('N/A');
-      expect(component.formatDate(undefined)).toBe('N/A');
-    });
-
-    it('should format valid date string', async () => {
-      await flushInit();
-      const result = component.formatDate('2025-01-15T10:30:00Z');
-      expect(result).toBeTruthy();
-      expect(result).not.toBe('N/A');
-    });
-  });
 });

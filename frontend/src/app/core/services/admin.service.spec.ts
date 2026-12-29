@@ -139,19 +139,9 @@ describe('AdminService', () => {
     });
   });
 
-  // ========== AgentVoice & Avatar Methods ==========
+  // ========== Avatar Methods ==========
 
-  describe('AgentVoice and Avatar methods', () => {
-    it('createAgentVoicesResource should GET /user-content/agent-voices', async () => {
-      const resource = TestBed.runInInjectionContext(() => service.createAgentVoicesResource());
-      TestBed.tick();
-      const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/user-content/agent-voices`);
-      expect(req.request.method).toBe('GET');
-      req.flush([]);
-      await TestBed.inject(ApplicationRef).whenStable();
-      expect(resource.value()).toEqual([]);
-    });
-
+  describe('Avatar methods', () => {
     it('createAvatarsResource should GET /avatars', async () => {
       const resource = TestBed.runInInjectionContext(() => service.createAvatarsResource());
       TestBed.tick();

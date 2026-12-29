@@ -63,29 +63,20 @@ describe('UserAgents', () => {
     expect(component.showCreateForm()).toBeTrue();
   });
 
-  describe('getScenarioName', () => {
-    it('should return Unknown for missing scenario', async () => {
-      await flushInit();
-      expect(component.getScenarioName(999)).toBe('Unknown');
-    });
-  });
+  it('should build scenarioNames and personalityNames lookups', async () => {
+    fixture.detectChanges();
+    httpTesting.expectOne(`${ucUrl}/agents`).flush([]);
+    httpTesting
+      .expectOne(`${environment.baseUrl}/api/v1/scenario/get-all`)
+      .flush([{ id: 4, name: 'Linear Systems' }]);
+    httpTesting.expectOne(`${ucUrl}/agent-personalities`).flush([{ id: 5, name: 'Playful' }]);
+    httpTesting.expectOne(`${ucUrl}/agent-voices`).flush([]);
+    await fixture.whenStable();
+    fixture.detectChanges();
 
-  describe('getPersonalityName', () => {
-    it('should return Unknown for missing personality', async () => {
-      await flushInit();
-      expect(component.getPersonalityName(999)).toBe('Unknown');
-    });
-  });
-
-  describe('formatDate', () => {
-    it('should return N/A for null', async () => {
-      await flushInit();
-      expect(component.formatDate(null)).toBe('N/A');
-    });
-
-    it('should format valid date', async () => {
-      await flushInit();
-      expect(component.formatDate('2025-01-01')).not.toBe('N/A');
-    });
+    expect(component.scenarioNames().get(4)).toBe('Linear Systems');
+    expect(component.scenarioNames().get(999)).toBeUndefined();
+    expect(component.personalityNames().get(5)).toBe('Playful');
+    expect(component.personalityNames().get(999)).toBeUndefined();
   });
 });

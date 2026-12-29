@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { environment } from '../../../environments/environment';
 import { AdminAgents } from './admin-agents';
 
@@ -68,24 +69,38 @@ describe('AdminAgents', () => {
     expect(component.createAgentForm.controls['avatar_gcs_uri']).toBeTruthy();
   });
 
-  describe('getScenarioName', () => {
-    it('should return Unknown for missing scenario', async () => {
-      await flushInit();
-      expect(component.getScenarioName(999)).toBe('Unknown');
-    });
+  it('should build scenarioNames and personalityNames lookups', async () => {
+    fixture.detectChanges();
+    httpTesting.expectOne(`${adminUrl}/agents`).flush([]);
+    httpTesting.expectOne(`${adminUrl}/scenarios`).flush([{ id: 1, name: 'Fish Tank' }]);
+    httpTesting.expectOne(`${adminUrl}/agent-personalities`).flush([{ id: 2, name: 'Curious' }]);
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/user-content/agent-voices`).flush([]);
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/avatars`).flush([]);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(component.scenarioNames().get(1)).toBe('Fish Tank');
+    expect(component.scenarioNames().get(999)).toBeUndefined();
+    expect(component.personalityNames().get(2)).toBe('Curious');
+    expect(component.personalityNames().get(999)).toBeUndefined();
   });
 
-  describe('getPersonalityName', () => {
-    it('should return Unknown for missing personality', async () => {
-      await flushInit();
-      expect(component.getPersonalityName(999)).toBe('Unknown');
-    });
-  });
+  it('should surface errors when lookup resources fail to load', async () => {
+    const snackBar = fixture.debugElement.injector.get(MatSnackBar);
+    const openSpy = spyOn(snackBar, 'open');
+    spyOn(console, 'error');
 
-  describe('formatDate', () => {
-    it('should return N/A for null', async () => {
-      await flushInit();
-      expect(component.formatDate(null)).toBe('N/A');
-    });
+    fixture.detectChanges();
+    httpTesting.expectOne(`${adminUrl}/agents`).flush([]);
+    httpTesting
+      .expectOne(`${adminUrl}/scenarios`)
+      .flush({ detail: 'boom' }, { status: 500, statusText: 'Server Error' });
+    httpTesting.expectOne(`${adminUrl}/agent-personalities`).flush([]);
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/user-content/agent-voices`).flush([]);
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/avatars`).flush([]);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(openSpy).toHaveBeenCalledWith('Failed to load scenarios', 'Close', { duration: 3000 });
   });
 });

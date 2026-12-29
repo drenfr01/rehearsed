@@ -11,11 +11,10 @@ import {
 } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
-import { AgentResponse, ScenarioWithOwnerResponse } from '@core/api';
+import { AgentResponse, ScenarioWithOwnerResponse, SummaryFeedbackResponse } from '@core/api';
 import { GeminiLiveService } from '@core/services/gemini-live.service';
 import { ScenarioService } from '@core/services/scenario.service';
-import { SummaryFeedbackResponse } from '@core/models/chat-graph.model';
-import { gcsUriToHttpUrl } from '@core/utils/gcs-uri.util';
+import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
 import { safeResourceValue } from '@core/utils/resource.util';
 import {
   SessionFeedbackDialog,
@@ -69,6 +68,9 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     if (!targetId) return null;
     return safeResourceValue(this.agentsResource, []).find((a) => a.id === targetId) ?? null;
   });
+  protected readonly agentAvatarUrl = computed(() =>
+    resolveAvatarUrl(this.agent()?.avatar_gcs_uri),
+  );
   protected scenario = signal<ScenarioWithOwnerResponse | null>(null);
   protected textInput = signal('');
   protected isConnecting = signal(false);
@@ -119,13 +121,6 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     } finally {
       this.isConnecting.set(false);
     }
-  }
-
-  getAgentAvatarUrl(): string {
-    const a = this.agent();
-    if (!a?.avatar_gcs_uri) return '';
-    if (a.avatar_gcs_uri.startsWith('gs://')) return gcsUriToHttpUrl(a.avatar_gcs_uri);
-    return `/${a.avatar_gcs_uri}`;
   }
 
   toggleMic() {

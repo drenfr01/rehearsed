@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { SummaryFeedbackResponse } from '../../core/models/chat-graph.model';
+import { SummaryFeedbackResponse } from '@core/api';
 import { ChatGraphService } from '../../core/services/chat-graph.service';
 import { ScenarioFeedback } from './scenario-feedback';
 

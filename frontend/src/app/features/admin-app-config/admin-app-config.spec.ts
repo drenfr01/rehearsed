@@ -73,10 +73,10 @@ describe('AdminAppConfig', () => {
     localStorage.clear();
   });
 
-  async function flushInit() {
+  async function flushInit(configs = mockConfigs) {
     fixture.detectChanges();
     httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-models`).flush(mockModels);
-    httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-config`).flush(mockConfigs);
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-config`).flush(configs);
     await fixture.whenStable();
     fixture.detectChanges();
   }
@@ -89,8 +89,8 @@ describe('AdminAppConfig', () => {
   it('should load models and all 5 agent configs including voice_ingress', async () => {
     await flushInit();
     expect(component.llmModels().length).toBe(2);
-    expect(component.agentRows().length).toBe(5);
-    expect(component.agentRows().map((r) => r.agent_type)).toEqual([
+    expect(component.displayRows().length).toBe(5);
+    expect(component.displayRows().map((r) => r.agent_type)).toEqual([
       'student_agent',
       'student_choice_agent',
       'voice_ingress',
@@ -102,7 +102,7 @@ describe('AdminAppConfig', () => {
 
   it('should clamp thinking level when switching to a model that disallows minimal', async () => {
     await flushInit();
-    const voiceRow = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    const voiceRow = component.displayRows().find((r) => r.agent_type === 'voice_ingress')!;
     expect(voiceRow.selectedThinkingLevel).toBe('minimal');
 
     component.onModelChange(voiceRow, 2);
@@ -120,14 +120,14 @@ describe('AdminAppConfig', () => {
       llm_model_name: 'gemini-4-neon',
       thinking_level: 'low',
     });
-    const updatedRow = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    const updatedRow = component.displayRows().find((r) => r.agent_type === 'voice_ingress')!;
     expect(updatedRow.selectedModelId).toBe(2);
     expect(updatedRow.selectedThinkingLevel).toBe('low');
   });
 
   it('should persist thinking level change for the active model', async () => {
     await flushInit();
-    const summaryRow = component.agentRows().find((r) => r.agent_type === 'summary_feedback')!;
+    const summaryRow = component.displayRows().find((r) => r.agent_type === 'summary_feedback')!;
     component.onThinkingLevelChange(summaryRow, 'xhigh');
 
     const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-config`);
@@ -142,7 +142,7 @@ describe('AdminAppConfig', () => {
       llm_model_name: 'gemini-4-neon',
       thinking_level: 'xhigh',
     });
-    const updatedRow = component.agentRows().find((r) => r.agent_type === 'summary_feedback')!;
+    const updatedRow = component.displayRows().find((r) => r.agent_type === 'summary_feedback')!;
     expect(updatedRow.selectedThinkingLevel).toBe('xhigh');
   });
 
@@ -158,10 +158,10 @@ describe('AdminAppConfig', () => {
 
   it('should roll back model and thinking level when update fails', async () => {
     await flushInit();
-    const voiceRow = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    const voiceRow = component.displayRows().find((r) => r.agent_type === 'voice_ingress')!;
     component.onModelChange(voiceRow, 2);
 
-    const optimistic = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    const optimistic = component.displayRows().find((r) => r.agent_type === 'voice_ingress')!;
     expect(optimistic.selectedModelId).toBe(2);
     expect(optimistic.selectedThinkingLevel).toBe('low');
 
@@ -169,25 +169,61 @@ describe('AdminAppConfig', () => {
       .expectOne(`${environment.baseUrl}/api/v1/llm-config`)
       .flush({ detail: 'Server error' }, { status: 500, statusText: 'Internal Server Error' });
 
-    const rolledBack = component.agentRows().find((r) => r.agent_type === 'voice_ingress')!;
+    const rolledBack = component.displayRows().find((r) => r.agent_type === 'voice_ingress')!;
     expect(rolledBack.selectedModelId).toBe(1);
     expect(rolledBack.selectedThinkingLevel).toBe('minimal');
-    expect(component.savingAgentType()).toBeNull();
+    expect(component.savingAgentTypes().size).toBe(0);
   });
 
-  it('should set savingAgentType during update', async () => {
-    await flushInit();
-    const row = component.agentRows()[0];
-    component.onModelChange(row, 2);
-    expect(component.savingAgentType()).toBe('student_agent');
+  it('should roll back an initially unconfigured role when update fails', async () => {
+    await flushInit(mockConfigs.filter((c) => c.agent_type !== 'voice_ingress'));
+    const voiceRow = component.displayRows().find((r) => r.agent_type === 'voice_ingress')!;
+    expect(voiceRow.selectedModelId).toBeNull();
 
-    httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-config`).flush({
+    component.onModelChange(voiceRow, 2);
+    expect(
+      component.displayRows().find((r) => r.agent_type === 'voice_ingress')!.selectedModelId,
+    ).toBe(2);
+
+    httpTesting
+      .expectOne(`${environment.baseUrl}/api/v1/llm-config`)
+      .flush({ detail: 'Save failed' }, { status: 500, statusText: 'Server Error' });
+
+    expect(
+      component.displayRows().find((r) => r.agent_type === 'voice_ingress')!.selectedModelId,
+    ).toBeNull();
+  });
+
+  it('should track savingAgentTypes independently for concurrent saves', async () => {
+    await flushInit();
+    const studentRow = component.displayRows().find((r) => r.agent_type === 'student_agent')!;
+    const inlineRow = component.displayRows().find((r) => r.agent_type === 'inline_feedback')!;
+
+    component.onModelChange(studentRow, 2);
+    component.onModelChange(inlineRow, 2);
+
+    expect(component.savingAgentTypes().has('student_agent')).toBeTrue();
+    expect(component.savingAgentTypes().has('inline_feedback')).toBeTrue();
+
+    const requests = httpTesting.match(`${environment.baseUrl}/api/v1/llm-config`);
+    expect(requests.length).toBe(2);
+
+    requests[0].flush({
       agent_type: 'student_agent',
       llm_model_id: 2,
       llm_model_name: 'gemini-4-neon',
       thinking_level: 'low',
     });
-    expect(component.savingAgentType()).toBeNull();
+    expect(component.savingAgentTypes().has('student_agent')).toBeFalse();
+    expect(component.savingAgentTypes().has('inline_feedback')).toBeTrue();
+
+    requests[1].flush({
+      agent_type: 'inline_feedback',
+      llm_model_id: 2,
+      llm_model_name: 'gemini-4-neon',
+      thinking_level: 'low',
+    });
+    expect(component.savingAgentTypes().size).toBe(0);
   });
 
   it('should handle load error gracefully', async () => {
@@ -203,6 +239,6 @@ describe('AdminAppConfig', () => {
 
     expect(component.isLoading()).toBeFalse();
     expect(component.llmModels()).toEqual([]);
-    expect(component.agentRows()).toEqual([]);
+    expect(component.displayRows()).toEqual([]);
   });
 });

@@ -276,89 +276,77 @@ export class ChatGraphService {
 
     return this.httpClient
       .post<ChatResponse>(`${environment.baseUrl}/api/v1/chatbot/chat`, chatRequest)
-      .pipe(
-        tap((response: ChatResponse) => {
-          console.log('Response: ', response);
-          console.log(
-            'inline_feedback:',
-            response.inline_feedback,
-            'length:',
-            response.inline_feedback?.length,
-          );
-          console.log('feedback_request_id:', response.feedback_request_id);
+      .pipe(tap((response: ChatResponse) => this.handleChatResponse(response, isAudioMessage)));
+  }
 
-          // Inline feedback is now async - set from response if available, or poll
-          if (response.inline_feedback && response.inline_feedback.length > 0) {
-            console.log('Branch: inline_feedback has content');
-            this.inlineFeedback.set(response.inline_feedback);
-            this.feedbackStatus.set('ready');
-          } else if (response.feedback_request_id) {
-            console.log('Branch: starting async feedback polling');
-            // Clear previous feedback and start async polling for new feedback
-            this.inlineFeedback.set([]);
-            this.feedbackStatus.set('pending');
-            this.ensureInlineFeedback(response.feedback_request_id).subscribe();
-          } else {
-            console.log(
-              'Branch: no feedback handling (no inline_feedback and no feedback_request_id)',
-            );
-          }
-          this.summaryFeedback.set(response.summary_feedback);
-          this.studentResponses.set(
-            (response.student_responses || []).map((r) => ({ ...r, audio_base64: '' })),
-          );
-          this.transcribedText.set(response.transcribed_text || '');
+  private handleChatResponse(response: ChatResponse, isAudioMessage: boolean): void {
+    this.applyInlineFeedback(response);
+    this.summaryFeedback.set(response.summary_feedback);
+    this.studentResponses.set(
+      (response.student_responses || []).map((r) => ({ ...r, audio_base64: '' })),
+    );
+    this.transcribedText.set(response.transcribed_text || '');
 
-          // If this was an audio message, update the user message with the transcribed text
-          if (isAudioMessage && response.transcribed_text) {
-            const messages = this.graphMessages();
-            // Find the last user message and update its content
-            const lastUserIndex = messages.map((m) => m.role).lastIndexOf('user');
-            if (lastUserIndex !== -1) {
-              const updatedMessages = [...messages];
-              updatedMessages[lastUserIndex] = {
-                ...updatedMessages[lastUserIndex],
-                content: response.transcribed_text,
-              };
-              this.graphMessages.set(updatedMessages);
-            }
-          }
+    if (isAudioMessage && response.transcribed_text) {
+      this.replaceLastUserMessage(response.transcribed_text);
+    }
 
-          if (response.interrupt_task && response.student_responses?.length > 0) {
-            // Always use the last (most recent) student response since student_responses is cumulative
-            const studentResponse =
-              response.student_responses[response.student_responses.length - 1];
-            const responseMessage: Message = {
-              role: 'assistant',
-              content: response.interrupt_value,
-              student_name: studentResponse.student_details.name,
-              audio_id: studentResponse.audio_id || undefined,
-              ...(studentResponse.audio_id
-                ? {}
-                : { audio_base64: studentResponse.audio_base64 || undefined }),
-            };
-            this.interruptionContent.set(response.interrupt_value);
-            this.interruptionType.set(response.interrupt_value_type);
-            this.graphMessages.set([...this.graphMessages(), responseMessage]);
+    if (response.interrupt_task && response.student_responses?.length > 0) {
+      this.appendStudentInterruptMessage(response);
+    } else if (response.interrupt_task) {
+      const responseMessage: Message = { role: 'assistant', content: response.interrupt_value };
+      this.interruptionContent.set(response.interrupt_value);
+      this.interruptionType.set(response.interrupt_value_type);
+      this.graphMessages.set([...this.graphMessages(), responseMessage]);
+    }
+  }
 
-            // Store audio keyed by audio_id solely in the bounded in-memory LRU cache.
-            if (studentResponse.audio_id && studentResponse.audio_base64) {
-              this.cacheAudio(studentResponse.audio_id, studentResponse.audio_base64);
-              this.setTtsStatus(studentResponse.audio_id, 'ready');
-            } else if (studentResponse.audio_id) {
-              this.ensureTtsAudio(studentResponse.audio_id).subscribe();
-            }
-          } else if (response.interrupt_task) {
-            // Handle case where there's an interrupt but no student responses
-            const responseMessage: Message = {
-              role: 'assistant',
-              content: response.interrupt_value,
-            };
-            this.interruptionContent.set(response.interrupt_value);
-            this.interruptionType.set(response.interrupt_value_type);
-            this.graphMessages.set([...this.graphMessages(), responseMessage]);
-          }
-        }),
-      );
+  private applyInlineFeedback(response: ChatResponse): void {
+    if (response.inline_feedback && response.inline_feedback.length > 0) {
+      this.inlineFeedback.set(response.inline_feedback);
+      this.feedbackStatus.set('ready');
+      return;
+    }
+    if (response.feedback_request_id) {
+      this.inlineFeedback.set([]);
+      this.feedbackStatus.set('pending');
+      this.ensureInlineFeedback(response.feedback_request_id).subscribe();
+    }
+  }
+
+  private replaceLastUserMessage(transcribedText: string): void {
+    const messages = this.graphMessages();
+    const lastUserIndex = messages.map((m) => m.role).lastIndexOf('user');
+    if (lastUserIndex === -1) return;
+    const updatedMessages = [...messages];
+    updatedMessages[lastUserIndex] = {
+      ...updatedMessages[lastUserIndex],
+      content: transcribedText,
+    };
+    this.graphMessages.set(updatedMessages);
+  }
+
+  private appendStudentInterruptMessage(response: ChatResponse): void {
+    const studentResponse = response.student_responses[response.student_responses.length - 1];
+    const responseMessage: Message = {
+      role: 'assistant',
+      content: response.interrupt_value,
+      student_name: studentResponse.student_details.name,
+      audio_id: studentResponse.audio_id || undefined,
+      ...(studentResponse.audio_id
+        ? {}
+        : { audio_base64: studentResponse.audio_base64 || undefined }),
+    };
+    this.interruptionContent.set(response.interrupt_value);
+    this.interruptionType.set(response.interrupt_value_type);
+    this.graphMessages.set([...this.graphMessages(), responseMessage]);
+
+    // Store audio keyed by audio_id solely in the bounded in-memory LRU cache.
+    if (studentResponse.audio_id && studentResponse.audio_base64) {
+      this.cacheAudio(studentResponse.audio_id, studentResponse.audio_base64);
+      this.setTtsStatus(studentResponse.audio_id, 'ready');
+    } else if (studentResponse.audio_id) {
+      this.ensureTtsAudio(studentResponse.audio_id).subscribe();
+    }
   }
 }

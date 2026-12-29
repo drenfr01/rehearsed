@@ -1,7 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
 import { AdminScenarios } from './admin-scenarios';
 import { environment } from '../../../environments/environment';
@@ -14,12 +13,7 @@ describe('AdminScenarios', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [AdminScenarios],
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideAnimations(),
-        provideRouter([]),
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
 
     httpTesting = TestBed.inject(HttpTestingController);

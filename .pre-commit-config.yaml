@@ -35,6 +35,20 @@ repos:
         files: ^frontend/
         pass_filenames: false
 
+      - id: frontend-eslint
+        name: Frontend lint (angular-eslint)
+        entry: bash -c 'cd frontend && npm run lint'
+        language: system
+        files: ^frontend/
+        pass_filenames: false
+
+      - id: frontend-knip
+        name: Frontend dead code check (knip)
+        entry: bash -c 'cd frontend && npm run knip'
+        language: system
+        files: ^frontend/
+        pass_filenames: false
+
       # --- Infra fast static gates (pre-commit) ---
       - id: terraform-fmt
         name: Terraform format check

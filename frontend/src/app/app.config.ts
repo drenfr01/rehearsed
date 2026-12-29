@@ -5,7 +5,6 @@ import {
   provideZoneChangeDetection,
 } from '@angular/core';
 import { provideRouter } from '@angular/router';
-
 import { routes } from './app.routes';
 import {
   HttpErrorResponse,
@@ -19,9 +18,9 @@ import { Observable, tap } from 'rxjs';
 import { AuthService } from './core/services/auth.service';
 
 export function bearerTokenInterceptor(
-  request: HttpRequest<any>,
+  request: HttpRequest<unknown>,
   next: HttpHandlerFn,
-): Observable<HttpEvent<any>> {
+): Observable<HttpEvent<unknown>> {
   const isSessionCreation =
     request.url.includes('/api/v1/auth/session') && request.method === 'POST';
   const token = isSessionCreation
@@ -37,9 +36,9 @@ export function bearerTokenInterceptor(
 }
 
 export function unauthorizedInterceptor(
-  request: HttpRequest<any>,
+  request: HttpRequest<unknown>,
   next: HttpHandlerFn,
-): Observable<HttpEvent<any>> {
+): Observable<HttpEvent<unknown>> {
   const authService = inject(AuthService);
   const isLoginRequest = request.url.includes('/api/v1/auth/login');
 

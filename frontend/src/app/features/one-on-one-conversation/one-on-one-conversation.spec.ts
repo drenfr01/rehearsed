@@ -1,8 +1,7 @@
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter, ActivatedRoute, Router } from '@angular/router';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { signal } from '@angular/core';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { of } from 'rxjs';
@@ -75,7 +74,6 @@ function createFixture(queryParams: Record<string, string>) {
     providers: [
       provideHttpClient(),
       provideHttpClientTesting(),
-      provideAnimations(),
       provideRouter([]),
       { provide: ActivatedRoute, useValue: { snapshot: { queryParams } } },
       { provide: GeminiLiveService, useValue: geminiSpy },

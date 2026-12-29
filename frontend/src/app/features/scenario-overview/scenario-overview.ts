@@ -6,7 +6,6 @@ import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatIconModule } from '@angular/material/icon';
-import { CommonModule } from '@angular/common';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { Scenario } from '../../core/models/scenario.model';
 import { Agent } from '../../core/models/agent.model';
@@ -14,14 +13,7 @@ import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
 
 @Component({
   selector: 'app-scenario-overview',
-  imports: [
-    MatCardModule,
-    MatButtonModule,
-    MatChipsModule,
-    MatIconModule,
-    CommonModule,
-    RouterModule,
-  ],
+  imports: [MatCardModule, MatButtonModule, MatChipsModule, MatIconModule, RouterModule],
   templateUrl: './scenario-overview.html',
   styleUrl: './scenario-overview.css',
 })

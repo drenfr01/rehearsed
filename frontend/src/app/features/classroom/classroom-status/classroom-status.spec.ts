@@ -3,7 +3,6 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { ClassroomStatus } from './classroom-status';
-import { ScenarioService } from '../../../core/services/scenario.service';
 import { Scenario } from '../../../core/models/scenario.model';
 import { Agent } from '../../../core/models/agent.model';
 import { environment } from '../../../../environments/environment';

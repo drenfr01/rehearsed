@@ -6,18 +6,21 @@ import {
   OnInit,
   OnDestroy,
   ElementRef,
-  ViewChild,
   effect,
+  viewChild,
 } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
-import { GeminiLiveService, TranscriptEntry } from '../../core/services/gemini-live.service';
+import { GeminiLiveService } from '../../core/services/gemini-live.service';
 import { ScenarioService } from '../../core/services/scenario.service';
 import { SummaryFeedbackResponse } from '../../core/models/chat-graph.model';
 import { Agent } from '../../core/models/agent.model';
 import { Scenario } from '../../core/models/scenario.model';
 import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
-import { OneOnOneFeedbackDialog } from './one-on-one-feedback-dialog';
+import {
+  SessionFeedbackDialog,
+  SessionFeedbackDialogData,
+} from '../../shared/dialogs/session-feedback-dialog/session-feedback-dialog';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -25,7 +28,6 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 
 @Component({
@@ -38,14 +40,13 @@ import { FormsModule } from '@angular/forms';
     MatInputModule,
     MatTooltipModule,
     MatProgressSpinnerModule,
-    CommonModule,
     FormsModule,
   ],
   templateUrl: './one-on-one-conversation.html',
   styleUrl: './one-on-one-conversation.css',
 })
 export class OneOnOneConversation implements OnInit, OnDestroy {
-  @ViewChild('transcriptContainer') transcriptContainer!: ElementRef;
+  private readonly transcriptContainer = viewChild<ElementRef<HTMLElement>>('transcriptContainer');
 
   private route = inject(ActivatedRoute);
   private router = inject(Router);
@@ -67,6 +68,7 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
 
   private scenarioId: number | null = null;
   private agentId: string | null = null;
+  private scrollTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     effect(() => {
@@ -91,6 +93,10 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    if (this.scrollTimeoutId !== null) {
+      clearTimeout(this.scrollTimeoutId);
+      this.scrollTimeoutId = null;
+    }
     this.geminiLive.disconnect();
   }
 
@@ -166,8 +172,12 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   }
 
   private openFeedbackDialog(feedback: SummaryFeedbackResponse | string) {
-    const dialogRef = this.dialog.open(OneOnOneFeedbackDialog, {
-      data: { feedback },
+    const data: SessionFeedbackDialogData = {
+      feedback,
+      newSessionRoute: '/app/one-on-one-setup',
+    };
+    const dialogRef = this.dialog.open(SessionFeedbackDialog, {
+      data,
       width: '90vw',
       maxWidth: '1200px',
       height: '90vh',
@@ -182,8 +192,12 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   }
 
   private scrollToBottom() {
-    setTimeout(() => {
-      const el = this.transcriptContainer?.nativeElement;
+    if (this.scrollTimeoutId !== null) {
+      clearTimeout(this.scrollTimeoutId);
+    }
+    this.scrollTimeoutId = setTimeout(() => {
+      this.scrollTimeoutId = null;
+      const el = this.transcriptContainer()?.nativeElement;
       if (el) el.scrollTop = el.scrollHeight;
     }, 50);
   }

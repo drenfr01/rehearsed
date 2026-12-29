@@ -62,7 +62,7 @@ class MockAudioContext {
     disconnect: jasmine.createSpy('disconnect'),
   };
   audioWorklet = {
-    addModule: () => Promise.resolve(),
+    addModule: jasmine.createSpy('addModule').and.resolveTo(),
   };
   close = jasmine.createSpy('close').and.callFake(() => {
     this.state = 'closed';
@@ -106,14 +106,18 @@ function stubMediaDevices(getUserMedia: jasmine.Spy): () => void {
   };
 }
 
-function stubAudioWorkletNode(node: {
-  connect: jasmine.Spy;
-  disconnect: jasmine.Spy;
-  port: { onmessage: ((ev: MessageEvent) => void) | null };
-}): () => void {
+function stubAudioWorkletNode(
+  node: {
+    connect: jasmine.Spy;
+    disconnect: jasmine.Spy;
+    port: { onmessage: ((ev: MessageEvent) => void) | null };
+  },
+  onConstruct?: (name: string) => void,
+): () => void {
   const win = window as unknown as { AudioWorkletNode?: unknown };
   const original = win.AudioWorkletNode;
-  win.AudioWorkletNode = function () {
+  win.AudioWorkletNode = function (_ctx: AudioContext, name: string) {
+    onConstruct?.(name);
     return node;
   };
   return () => {
@@ -337,15 +341,23 @@ describe('GeminiLiveService', () => {
         port: { onmessage: null as ((ev: MessageEvent) => void) | null },
       };
 
+      let capturedProcessorName = '';
       cleanups.push(
         stubMediaDevices(
           jasmine.createSpy('getUserMedia').and.resolveTo({ getTracks: () => [mockTrack] }),
         ),
-        stubAudioWorkletNode(mockWorkletNode),
+        stubAudioWorkletNode(mockWorkletNode, (name) => {
+          capturedProcessorName = name;
+        }),
       );
 
       await service.startRecording();
       expect(service.isRecording()).toBeTrue();
+      const recordingCtx = MockAudioContext.instances[MockAudioContext.instances.length - 1];
+      expect(recordingCtx.audioWorklet.addModule).toHaveBeenCalledOnceWith(
+        new URL('worklets/pcm-processor.js', document.baseURI).href,
+      );
+      expect(capturedProcessorName).toBe('pcm-processor');
 
       mockWorkletNode.port.onmessage!({
         data: new Float32Array([0, 0.5, -0.5, 1, -1]),

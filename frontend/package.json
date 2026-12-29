@@ -8,8 +8,10 @@
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
     "e2e": "playwright test",
-    "format": "prettier --write \"src/**/*.{ts,html,scss,css}\" \"e2e/**/*.ts\" playwright.config.ts",
-    "format:check": "prettier --check \"src/**/*.{ts,html,scss,css}\" \"e2e/**/*.ts\" playwright.config.ts"
+    "format": "prettier --write \"src/**/*.{ts,html,scss,css}\" \"public/worklets/*.js\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.js knip.json",
+    "format:check": "prettier --check \"src/**/*.{ts,html,scss,css}\" \"public/worklets/*.js\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.js knip.json",
+    "lint": "eslint --max-warnings=0 \"src/**/*.{ts,html}\" \"e2e/**/*.ts\"",
+    "knip": "knip && knip --production --exclude binaries,exports"
   },
   "prettier": {
     "printWidth": 100,
@@ -25,17 +27,14 @@
   },
   "private": true,
   "dependencies": {
-    "@angular/animations": "^20.3.10",
-    "@angular/cdk": "^20.2.12",
-    "@angular/common": "^20.3.0",
-    "@angular/compiler": "^20.3.0",
-    "@angular/core": "^20.3.0",
-    "@angular/forms": "^20.3.0",
-    "@angular/material": "^20.2.12",
-    "@angular/platform-browser": "^20.3.0",
-    "@angular/router": "^20.3.0",
-    "@types/marked": "^5.0.2",
-    "firebase": "^12.6.0",
+    "@angular/cdk": "^22.3.5",
+    "@angular/common": "^22.3.4",
+    "@angular/compiler": "^22.3.4",
+    "@angular/core": "^22.3.4",
+    "@angular/forms": "^22.3.4",
+    "@angular/material": "^22.3.5",
+    "@angular/platform-browser": "^22.3.4",
+    "@angular/router": "^22.3.4",
     "jspdf": "^4.2.0",
     "marked": "^17.0.0",
     "rxjs": "~7.8.0",
@@ -43,18 +42,24 @@
     "zone.js": "~0.15.0"
   },
   "devDependencies": {
-    "@angular/build": "^20.3.9",
-    "@angular/cli": "^20.3.9",
-    "@angular/compiler-cli": "^20.3.0",
+    "@angular/build": "^22.3.2",
+    "@angular/cli": "^22.3.2",
+    "@angular/compiler-cli": "^22.3.4",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.66.1",
     "@types/jasmine": "~5.1.0",
+    "angular-eslint": "^22.9.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-sonarjs": "^4.2.3",
     "jasmine-core": "~5.9.0",
     "karma": "~6.4.0",
     "karma-chrome-launcher": "~3.2.0",
     "karma-coverage": "~2.2.0",
     "karma-jasmine": "~5.1.0",
     "karma-jasmine-html-reporter": "~2.1.0",
+    "knip": "^6.59.0",
     "prettier": "^3.10.3",
-    "typescript": "~5.9.2"
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.77.0"
   }
 }

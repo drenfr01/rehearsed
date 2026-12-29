@@ -1,8 +1,9 @@
+import type { jsPDF } from 'jspdf';
 import { downloadFeedbackAsPdf, pdfDeps } from './pdf-download.util';
 import { SummaryFeedbackResponse } from '../models/chat-graph.model';
 
 describe('downloadFeedbackAsPdf', () => {
-  let mockPdf: jasmine.SpyObj<any>;
+  let mockPdf: jasmine.SpyObj<jsPDF>;
 
   const structuredFeedback: SummaryFeedbackResponse = {
     lesson_summary: 'The lesson covered **active listening** techniques.',
@@ -47,13 +48,13 @@ describe('downloadFeedbackAsPdf', () => {
   it('should render the title "Session Summary"', async () => {
     await downloadFeedbackAsPdf(structuredFeedback);
     const textCalls = mockPdf.text.calls.allArgs();
-    const titleCall = textCalls.find((args: any[]) => args[0] === 'Session Summary');
+    const titleCall = textCalls.find((args) => args[0] === 'Session Summary');
     expect(titleCall).toBeTruthy();
   });
 
   it('should render all section headers for structured feedback', async () => {
     await downloadFeedbackAsPdf(structuredFeedback);
-    const textCalls = mockPdf.text.calls.allArgs().map((a: any[]) => a[0]);
+    const textCalls = mockPdf.text.calls.allArgs().map((a) => a[0]);
     expect(textCalls).toContain('Lesson Summary');
     expect(textCalls).toContain('Key Moments');
     expect(textCalls).toContain('Overall Feedback');
@@ -65,8 +66,8 @@ describe('downloadFeedbackAsPdf', () => {
 
   it('should strip markdown from section body text', async () => {
     await downloadFeedbackAsPdf(structuredFeedback);
-    const splitCalls = mockPdf.splitTextToSize.calls.allArgs().map((a: any[]) => a[0]);
-    const lessonText = splitCalls.find((t: string) => t.includes('active listening'));
+    const splitCalls = mockPdf.splitTextToSize.calls.allArgs().map((a) => String(a[0]));
+    const lessonText = splitCalls.find((t) => t.includes('active listening'));
     expect(lessonText).toBeTruthy();
     expect(lessonText).not.toContain('**');
   });
@@ -74,8 +75,8 @@ describe('downloadFeedbackAsPdf', () => {
   it('should handle plain string feedback', async () => {
     await downloadFeedbackAsPdf('Some **markdown** feedback text.');
     expect(mockPdf.save).toHaveBeenCalledWith('session-feedback.pdf');
-    const splitCalls = mockPdf.splitTextToSize.calls.allArgs().map((a: any[]) => a[0]);
-    const bodyText = splitCalls.find((t: string) => t.includes('markdown'));
+    const splitCalls = mockPdf.splitTextToSize.calls.allArgs().map((a) => String(a[0]));
+    const bodyText = splitCalls.find((t) => t.includes('markdown'));
     expect(bodyText).not.toContain('**');
   });
 
@@ -86,7 +87,7 @@ describe('downloadFeedbackAsPdf', () => {
       next_steps: '   ',
     };
     await downloadFeedbackAsPdf(partial);
-    const textCalls = mockPdf.text.calls.allArgs().map((a: any[]) => a[0]);
+    const textCalls = mockPdf.text.calls.allArgs().map((a) => a[0]);
     expect(textCalls).not.toContain('Celebration');
     expect(textCalls).not.toContain('Next Steps');
   });

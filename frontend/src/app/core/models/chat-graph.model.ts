@@ -1,4 +1,4 @@
-export type role = 'user' | 'assistant';
+type role = 'user' | 'assistant';
 
 export interface Message {
   role: role;
@@ -8,7 +8,7 @@ export interface Message {
   audio_id?: string;
 }
 
-export interface Agent {
+interface Agent {
   id: string;
   name: string;
   objective: string;
@@ -16,7 +16,7 @@ export interface Agent {
   constraints: string;
 }
 
-export interface AgentPersonality {
+interface AgentPersonality {
   id: string;
   name: string;
   personality_description: string;
@@ -30,7 +30,7 @@ export interface ChatRequest {
   audio_base64?: string;
 }
 
-export interface StudentResponse {
+interface StudentResponse {
   student_response: string;
   student_details: Agent;
   student_personality: AgentPersonality;

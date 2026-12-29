@@ -50,8 +50,12 @@
             @for (agent of agents(); track agent.id) {
               <div
                 class="agent-card"
+                role="button"
+                tabindex="0"
                 [class.selected]="selectedAgent()?.id === agent.id"
                 (click)="onAgentSelect(agent)"
+                (keydown.enter)="onAgentSelect(agent)"
+                (keydown.space)="onAgentSelect(agent); $event.preventDefault()"
               >
                 @if (getAvatarUrl(agent)) {
                   <img [src]="getAvatarUrl(agent)" [alt]="agent.name" class="agent-avatar" />

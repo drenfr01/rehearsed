@@ -1,9 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
-import { UserAgents, AGENT_DISPLAY_COLORS } from './user-agents';
+import { UserAgents } from './user-agents';
+import { AGENT_DISPLAY_COLORS } from '../../core/models/agent.model';
 import { environment } from '../../../environments/environment';
 
 describe('UserAgents', () => {
@@ -16,12 +16,7 @@ describe('UserAgents', () => {
     localStorage.clear();
     await TestBed.configureTestingModule({
       imports: [UserAgents],
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideAnimations(),
-        provideRouter([]),
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
 
     httpTesting = TestBed.inject(HttpTestingController);

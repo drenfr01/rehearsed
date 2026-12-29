@@ -9,7 +9,6 @@ import {
 } from '@angular/router';
 import { CanActivateFn } from '@angular/router';
 import { authGuard } from './auth-guard';
-import { AuthService } from './auth.service';
 
 describe('authGuard', () => {
   let router: Router;

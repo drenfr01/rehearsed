@@ -1,7 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
@@ -156,7 +155,6 @@ describe('Classroom', () => {
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
-        provideAnimations(),
         provideRouter([]),
         { provide: ChatGraphService, useValue: chatGraphSpy },
         { provide: ScenarioService, useValue: scenarioServiceSpy },
@@ -308,11 +306,9 @@ describe('Classroom', () => {
     const revokeSpy = spyOn(URL, 'revokeObjectURL');
     const createUrlSpy = spyOn(URL, 'createObjectURL').and.returnValue('blob:http://localhost/rec');
 
-    let stub!: RecordingStub;
-    const getUserMedia = jasmine
-      .createSpy('getUserMedia')
-      .and.callFake(() => Promise.resolve({ getTracks: () => [stub.mockTrack] }));
-    stub = stubRecordingBrowserApis(getUserMedia);
+    const getUserMedia = jasmine.createSpy('getUserMedia');
+    const stub = stubRecordingBrowserApis(getUserMedia);
+    getUserMedia.and.callFake(() => Promise.resolve({ getTracks: () => [stub.mockTrack] }));
     cleanups.push(stub.restore);
     chatGraphSpy.sendGraphRequest.and.returnValue(of({} as ChatResponse));
 

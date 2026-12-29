@@ -1,7 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
 import { AdminAgentPersonalities } from './admin-agent-personalities';
 import { environment } from '../../../environments/environment';
@@ -14,12 +13,7 @@ describe('AdminAgentPersonalities', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [AdminAgentPersonalities],
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideAnimations(),
-        provideRouter([]),
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
 
     httpTesting = TestBed.inject(HttpTestingController);
@@ -47,7 +41,7 @@ describe('AdminAgentPersonalities', () => {
     httpTesting
       .expectOne(`${environment.baseUrl}/api/v1/admin/agent-personalities`)
       .flush(mockPersonalities);
-    expect(component.personalities()).toEqual(mockPersonalities as any);
+    expect(component.personalities()).toEqual(mockPersonalities);
     expect(component.isLoading()).toBeFalse();
   });
 

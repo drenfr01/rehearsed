@@ -1,5 +1,4 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { EditFeedbackDialog, EditFeedbackDialogData } from './edit-feedback-dialog';
 
@@ -39,7 +38,6 @@ describe('EditFeedbackDialog', () => {
     await TestBed.configureTestingModule({
       imports: [EditFeedbackDialog],
       providers: [
-        provideAnimations(),
         { provide: MatDialogRef, useValue: dialogRefSpy },
         { provide: MAT_DIALOG_DATA, useValue: mockData },
       ],

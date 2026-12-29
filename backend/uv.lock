@@ -1003,22 +1003,6 @@ requests = [
 ]
 
 [[package]]
-name = "google-cloud-modelarmor"
-version = "0.7.5"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "google-api-core", extra = ["grpc"] },
-    { name = "google-auth" },
-    { name = "grpcio" },
-    { name = "proto-plus" },
-    { name = "protobuf" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/02/8e/2d5906ecead11480169879ad73c388a05a48ef283a1561f66898e051c785/google_cloud_modelarmor-0.7.5.tar.gz", hash = "sha256:a4d80b5d07c00af2b8a100ea75302fe37895ea338858b042b69fb5daa4f5f317", size = 173242 }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/bd/6fa6321af55823881ec8da0a312328bdf29bb3c7cb482eb74541496f819a/google_cloud_modelarmor-0.7.5-py3-none-any.whl", hash = "sha256:b32158c0b2b9cf300aa31e42f789e9c0d379623343d8ae8695508140471e5334", size = 148691 },
-]
-
-[[package]]
 name = "google-cloud-speech"
 version = "2.41.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2719,7 +2703,6 @@ dependencies = [
     { name = "email-validator" },
     { name = "fastapi", extra = ["standard"] },
     { name = "google-adk" },
-    { name = "google-cloud-modelarmor" },
     { name = "google-cloud-speech" },
     { name = "google-cloud-texttospeech" },
     { name = "google-genai" },
@@ -2772,10 +2755,9 @@ requires-dist = [
     { name = "email-validator", specifier = ">=2.2.0" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.115.12" },
     { name = "google-adk", specifier = ">=2.0.0" },
-    { name = "google-cloud-modelarmor", specifier = ">=0.1.0" },
     { name = "google-cloud-speech", specifier = ">=2.34.0" },
     { name = "google-cloud-texttospeech", specifier = ">=2.33.0" },
-    { name = "google-genai", specifier = ">=1.56.0" },
+    { name = "google-genai", specifier = ">=3.2.0" },
     { name = "greenlet", specifier = ">=3.1.0" },
     { name = "import-linter", marker = "extra == 'dev'" },
     { name = "langchain", specifier = ">=0.3.25" },

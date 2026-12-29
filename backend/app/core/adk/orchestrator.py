@@ -11,37 +11,31 @@ from typing import Any
 
 from google import genai
 from google.adk.agents.run_config import RunConfig, StreamingMode
-from google.adk.apps.app import App, EventsCompactionConfig
-from google.adk.apps.llm_event_summarizer import LlmEventSummarizer
+from google.adk.apps.app import App
 from google.adk.events import Event
 from google.adk.runners import Runner
-from google.adk.sessions import BaseSessionService, Session
-from google.cloud.modelarmor_v1 import (
-    FilterMatchState,
-    InvocationResult,
-    ModelArmorAsyncClient,
-    SanitizeUserPromptRequest,
-)
-from google.cloud.modelarmor_v1 import types as modelarmor_types
+from google.adk.sessions import BaseSessionService
+from google.adk.sessions.base_session_service import GetSessionConfig
 from google.genai import types
 
 from app.core.adk.classroom_agent import (
-    ROUTING_METADATA_KEY,
     GeminiModelFactory,
-    TurnMetadataPlugin,
-    TurnStateKey,
+    StudentAgentBuildRequest,
     _default_model_factory,
-    build_classroom_turn_agent,
+    build_student_agent,
+    build_student_display_name_map,
     extract_non_thought_text,
     extract_recent_history,
 )
 from app.core.adk.inline_feedback import InlineFeedbackRequest, generate_and_persist_inline_feedback
 from app.core.adk.models import build_vertex_client
+from app.core.adk.routing import fast_path_select_student, route_student_with_llm
 from app.core.adk.snapshot import load_turn_snapshot
 from app.core.adk.telemetry import adk_trace_context
 from app.core.adk.types import (
     HistorySummary,
     InlineFeedbackEntry,
+    RoutingDecision,
     ScenarioTurnSnapshot,
     SessionMessageEntry,
     SessionSnapshot,
@@ -53,11 +47,13 @@ from app.core.domain import TurnRequest, TurnStreamEvent, TurnStreamEventType
 from app.core.logging import logger
 from app.core.tasks import BackgroundTaskRegistry, background_task_registry
 from app.models.agent_llm_config import AgentType
+from app.models.simulation import TurnStatus
 from app.services.database.base import DatabaseService
 
 ADK_APP_NAME = "rehearsed_classroom"
+_ROUTER_HISTORY_EVENT_LIMIT = 8
 _INLINE_FEEDBACK_WAIT_SECONDS = 12.0
-_INPUT_BLOCKED_MESSAGE = "I cannot process that message due to safety policy."
+_EMPTY_STUDENT_REPLY_FALLBACK = "I'm not sure how to explain that yet—could you help me get started?"
 
 
 @dataclass(slots=True)
@@ -66,29 +62,16 @@ class _TurnAccumulator:
 
     turn_start: float
     student_start: float | None = None
-    guardrail_ms: float | None = None
     student_ttft_ms: float | None = None
+    student_total_ms: float | None = None
     chunks: list[str] = field(default_factory=list)
     final_text: str = ""
-    selected_student_id: str | None = None
     router_ms: float = 0.0
     used_fast_path: bool = False
     prompt_tokens: int = 0
     completion_tokens: int = 0
     thoughts_tokens: int = 0
     cached_tokens: int = 0
-
-    def record_routing(self, event: Event) -> bool:
-        """Capture routing telemetry emitted by ``ClassroomTurnAgent`` when present."""
-        routing = (event.custom_metadata or {}).get(ROUTING_METADATA_KEY)
-        if not isinstance(routing, dict):
-            return False
-        selected = routing.get("selected_student_id")
-        if selected:
-            self.selected_student_id = str(selected)
-        self.router_ms = float(routing.get("router_ms", 0.0))
-        self.used_fast_path = bool(routing.get("used_fast_path", False))
-        return True
 
     def record_usage(self, event: Event) -> None:
         """Capture token usage counters from an ADK event when present."""
@@ -109,34 +92,31 @@ def _event_text(event: Event) -> str:
 
 
 def _build_user_content(request: TurnRequest) -> types.Content:
-    """Construct the multimodal GenAI ``Content`` for a teacher turn."""
+    """Construct text-only ``Content`` persisted to ``adk.events`` (raw images stay transient)."""
     parts: list[types.Part] = []
     if request.teacher_text:
         parts.append(types.Part(text=request.teacher_text))
-    if request.whiteboard and request.whiteboard.image_bytes:
-        parts.append(types.Part.from_bytes(data=request.whiteboard.image_bytes, mime_type="image/png"))
     if request.whiteboard and request.whiteboard.narrated_board:
         parts.append(types.Part(text=f"[Whiteboard] {request.whiteboard.narrated_board}"))
+    if request.whiteboard and request.whiteboard.snapshot_key:
+        parts.append(types.Part(text=f"[Whiteboard Snapshot] {request.whiteboard.snapshot_key}"))
     if not parts:
         parts.append(types.Part(text=""))
     return types.Content(role="user", parts=parts)
 
 
-def _resolve_selected_student(students: tuple[StudentProfile, ...], selected_id: str | None) -> StudentProfile:
-    """Resolve the routed student profile, falling back to the first student."""
-    if selected_id:
-        for student in students:
-            if student.id == selected_id:
-                return student
-    return students[0]
-
-
-def _build_turn_state_delta(request: TurnRequest) -> dict[str, str]:
-    """Build invocation-scoped ``temp:*`` state passed into ``Runner.run_async``."""
-    delta: dict[str, str] = {TurnStateKey.TURN_ID: request.turn_id}
-    if request.target_agent_id:
-        delta[TurnStateKey.TARGET_AGENT_ID] = request.target_agent_id
-    return delta
+def _build_run_config(turn_id: str, student: StudentProfile) -> RunConfig:
+    """Construct native ADK ``RunConfig`` with bounded history window and event metadata."""
+    return RunConfig(
+        streaming_mode=StreamingMode.SSE,
+        get_session_config=GetSessionConfig(num_recent_events=settings.ADK_MAX_HISTORY_EVENTS),
+        custom_metadata={
+            "parent_turn_id": turn_id,
+            "selected_student_id": student.id,
+            "student_name": student.name,
+            "turn_status": TurnStatus.COMPLETED.value,
+        },
+    )
 
 
 def _build_student_response_event(
@@ -146,9 +126,13 @@ def _build_student_response_event(
     reply_text: str,
     acc: _TurnAccumulator,
 ) -> TurnStreamEvent:
-    """Build the ``student_response`` SSE event with separated latency and token telemetry."""
+    """Build the ``student_response`` SSE event with strictly separated latency telemetry."""
     base_start = acc.student_start if acc.student_start is not None else acc.turn_start
-    total_ms = round((time.perf_counter() - base_start) * 1000.0, 2)
+    total_ms = (
+        acc.student_total_ms
+        if acc.student_total_ms is not None
+        else round((time.perf_counter() - base_start) * 1000.0, 2)
+    )
     telemetry: dict[str, Any] = {
         "router_ms": acc.router_ms,
         "used_fast_path": acc.used_fast_path,
@@ -159,8 +143,6 @@ def _build_student_response_event(
         "thoughts_tokens": acc.thoughts_tokens,
         "cached_tokens": acc.cached_tokens,
     }
-    if acc.guardrail_ms is not None:
-        telemetry["guardrail_ms"] = acc.guardrail_ms
     return TurnStreamEvent(
         type=TurnStreamEventType.STUDENT_RESPONSE,
         turn_id=turn_id,
@@ -182,24 +164,18 @@ class ADKOrchestratorDeps:
     database_service: DatabaseService
     session_service: BaseSessionService
     genai_client: genai.Client | None = None
-    model_armor_template: str | None = None
-    model_armor_client: ModelArmorAsyncClient | None = None
     task_registry: BackgroundTaskRegistry = background_task_registry
     model_factory: GeminiModelFactory = _default_model_factory
 
 
 class ADKClassroomOrchestrator:
-    """Stateless ADK classroom engine satisfying ``ClassroomOrchestrator``."""
+    """Stateless single-agent ADK classroom engine satisfying ``ClassroomOrchestrator``."""
 
     def __init__(self, deps: ADKOrchestratorDeps) -> None:
         """Initialize the orchestrator with injected DB, ADK session, and model clients."""
         self._db = deps.database_service
         self._session_service = deps.session_service
         self._genai_client = deps.genai_client
-        self._model_armor_template = (
-            deps.model_armor_template if deps.model_armor_template is not None else settings.MODEL_ARMOR_TEMPLATE
-        )
-        self._model_armor_client = deps.model_armor_client
         self._task_registry = deps.task_registry
         self._model_factory = deps.model_factory
 
@@ -209,64 +185,51 @@ class ADKClassroomOrchestrator:
             return self._genai_client
         return build_vertex_client()
 
-    async def _screen_teacher_prompt(self, teacher_text: str, acc: _TurnAccumulator) -> str | None:
-        """Screen teacher input via Model Armor *before* ADK routing or session event append."""
-        if not self._model_armor_template or self._model_armor_client is None or not teacher_text.strip():
-            return None
-        start = time.perf_counter()
-        request = SanitizeUserPromptRequest(
-            name=self._model_armor_template,
-            user_prompt_data=modelarmor_types.DataItem(text=teacher_text),
-        )
-        response = await self._model_armor_client.sanitize_user_prompt(request=request)
-        acc.guardrail_ms = round((time.perf_counter() - start) * 1000.0, 2)
-        result = response.sanitization_result
-        if result.filter_match_state == FilterMatchState.MATCH_FOUND:
-            logger.warning("model_armor_prompt_blocked", guardrail_ms=acc.guardrail_ms)
-            return _INPUT_BLOCKED_MESSAGE
-        if result.invocation_result != InvocationResult.SUCCESS:
-            logger.error("model_armor_screening_failed", invocation_result=str(result.invocation_result))
-            return _INPUT_BLOCKED_MESSAGE
-        return None
-
-    async def _ensure_session(self, run_id: str, user_id: int) -> Session:
-        """Fetch or create the ADK session for ``(user_id, run_id)``."""
-        existing = await self._session_service.get_session(
-            app_name=ADK_APP_NAME,
-            user_id=str(user_id),
-            session_id=run_id,
-        )
-        if existing is not None:
-            return existing
-        return await self._session_service.create_session(
-            app_name=ADK_APP_NAME,
-            user_id=str(user_id),
-            session_id=run_id,
-        )
-
-    def _build_app(
+    async def _load_router_history(
         self,
+        request: TurnRequest,
+        snapshot: ScenarioTurnSnapshot,
+    ) -> list[HistorySummary]:
+        """Fetch only the recent event tail needed by the LLM router."""
+        session = await self._session_service.get_session(
+            app_name=ADK_APP_NAME,
+            user_id=str(request.user_id),
+            session_id=request.run_id,
+            config=GetSessionConfig(num_recent_events=_ROUTER_HISTORY_EVENT_LIMIT),
+        )
+        if session is None or not session.events:
+            return []
+        return extract_recent_history(
+            session.events,
+            student_names=build_student_display_name_map(snapshot.students),
+        )
+
+    async def _select_student(
+        self,
+        request: TurnRequest,
         snapshot: ScenarioTurnSnapshot,
         client: genai.Client,
-    ) -> App:
-        """Assemble the ADK ``App`` with registered student sub-agents, metadata plugin, and compaction."""
-        turn_agent = build_classroom_turn_agent(
-            snapshot=snapshot,
-            genai_client=client,
-            model_factory=self._model_factory,
+    ) -> RoutingDecision:
+        """Select the responding student via 0 ms fast path or Gemini Decision 2 / fallback."""
+        teacher_text = request.teacher_text or ""
+        fast = fast_path_select_student(
+            teacher_text,
+            snapshot.students,
+            target_agent_id=request.target_agent_id,
         )
-        summary_cfg = resolve_agent_config(snapshot.agent_configs, AgentType.STUDENT_AGENT)
-        summarizer = LlmEventSummarizer(llm=self._model_factory(summary_cfg.model_name, client))
-        compaction = EventsCompactionConfig(
-            compaction_interval=settings.ADK_COMPACTION_INTERVAL,
-            overlap_size=settings.ADK_COMPACTION_OVERLAP,
-            summarizer=summarizer,
-        )
-        return App(
-            name=ADK_APP_NAME,
-            root_agent=turn_agent,
-            plugins=[TurnMetadataPlugin(turn_agent_name=turn_agent.name)],
-            events_compaction_config=compaction,
+        if fast is not None:
+            logger.info("adk_student_routed", student_id=fast.id, router_ms=0.0, used_fast_path=True)
+            return RoutingDecision(selected_student=fast, router_ms=0.0, used_fast_path=True)
+
+        recent_history = await self._load_router_history(request, snapshot)
+        router_cfg = resolve_agent_config(snapshot.agent_configs, AgentType.STUDENT_CHOICE_AGENT)
+        return await route_student_with_llm(
+            client=client,
+            model_name=router_cfg.model_name,
+            teacher_text=teacher_text,
+            students=snapshot.students,
+            recent_history=recent_history,
+            thinking_level=router_cfg.thinking_level,
         )
 
     async def _await_inline_feedback(self, task: asyncio.Task[list[str] | None], turn_id: str) -> TurnStreamEvent:
@@ -297,8 +260,12 @@ class ADKClassroomOrchestrator:
         recent_history: list[HistorySummary],
         client: genai.Client,
     ) -> asyncio.Task[list[str] | None] | None:
-        """Start disconnect-safe inline feedback generation when enabled on the scenario."""
-        if not snapshot.in_the_moment_feedback_enabled or snapshot.inline_feedback_config is None:
+        """Start disconnect-safe inline feedback generation when enabled on a persisted run."""
+        if (
+            not snapshot.in_the_moment_feedback_enabled
+            or snapshot.inline_feedback_config is None
+            or not snapshot.has_persisted_run
+        ):
             return None
         cfg = resolve_agent_config(snapshot.agent_configs, AgentType.INLINE_FEEDBACK)
         feedback_request = InlineFeedbackRequest(
@@ -311,6 +278,7 @@ class ADKClassroomOrchestrator:
             student_name=selected_student.name,
             student_reply=reply_text,
             recent_history=recent_history,
+            student_names=build_student_display_name_map(snapshot.students),
         )
         return self._task_registry.spawn(
             generate_and_persist_inline_feedback(feedback_request, client=client, database_service=self._db),
@@ -325,41 +293,53 @@ class ADKClassroomOrchestrator:
         whiteboard_enabled: bool,
         acc: _TurnAccumulator,
     ) -> TurnStreamEvent | None:
-        """Process one ADK event into an optional SSE event and update telemetry."""
-        if acc.record_routing(event):
-            return None
+        """Process one ADK event into an optional SSE delta event and update telemetry."""
         acc.record_usage(event)
         text = _event_text(event)
         if not text:
             return None
+        base_start = acc.student_start if acc.student_start is not None else acc.turn_start
         if not event.partial:
             acc.final_text = text
+            acc.student_total_ms = round((time.perf_counter() - base_start) * 1000.0, 2)
             return None
         if acc.student_ttft_ms is None:
-            base_start = acc.student_start if acc.student_start is not None else acc.turn_start
             acc.student_ttft_ms = round((time.perf_counter() - base_start) * 1000.0, 2)
         acc.chunks.append(text)
         if whiteboard_enabled:
             return None
         return TurnStreamEvent(type=TurnStreamEventType.STUDENT_TEXT_DELTA, turn_id=turn_id, payload={"delta": text})
 
-    async def _run_model_stream(
+    async def _run_student_stream(
         self,
         *,
-        app: App,
         request: TurnRequest,
         snapshot: ScenarioTurnSnapshot,
+        selected_student: StudentProfile,
+        client: genai.Client,
         acc: _TurnAccumulator,
+        prior_history_sink: list[HistorySummary],
     ) -> AsyncGenerator[TurnStreamEvent]:
-        """Consume ADK events inside a managed ``Runner`` context so resources close cleanly."""
+        """Run a single student ``LlmAgent`` inside a managed ADK ``Runner`` context."""
+        image_bytes = request.whiteboard.image_bytes if request.whiteboard else None
+        student_agent = build_student_agent(
+            StudentAgentBuildRequest(
+                student=selected_student,
+                snapshot=snapshot,
+                genai_client=client,
+                model_factory=self._model_factory,
+                current_turn_image_bytes=image_bytes,
+                prior_history_sink=prior_history_sink,
+            )
+        )
+        app = App(name=ADK_APP_NAME, root_agent=student_agent)
         acc.student_start = time.perf_counter()
-        async with Runner(app=app, session_service=self._session_service) as runner:
+        async with Runner(app=app, session_service=self._session_service, auto_create_session=True) as runner:
             async for event in runner.run_async(
                 user_id=str(request.user_id),
                 session_id=request.run_id,
                 new_message=_build_user_content(request),
-                state_delta=_build_turn_state_delta(request),
-                run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+                run_config=_build_run_config(request.turn_id, selected_student),
             ):
                 stream_event = self._handle_model_event(
                     event=event,
@@ -379,47 +359,50 @@ class ADKClassroomOrchestrator:
             "turn_id": turn_id,
         }
 
+    def _resolve_reply_text(self, acc: _TurnAccumulator, request: TurnRequest, student: StudentProfile) -> str:
+        """Return visible student reply text or a safe fallback if the model emitted empty output."""
+        reply_text = (acc.final_text or "".join(acc.chunks)).strip()
+        if reply_text:
+            return reply_text
+        logger.warning(
+            "adk_empty_student_reply",
+            run_id=request.run_id,
+            turn_id=request.turn_id,
+            student_id=student.id,
+        )
+        return _EMPTY_STUDENT_REPLY_FALLBACK
+
     async def stream_turn(self, request: TurnRequest) -> AsyncIterator[TurnStreamEvent]:
         """Execute a classroom turn via ADK and yield typed SSE streaming events."""
         acc = _TurnAccumulator(turn_start=time.perf_counter())
         snapshot = await load_turn_snapshot(self._db, request)
-        blocked_msg = await self._screen_teacher_prompt(request.teacher_text or "", acc)
-        if blocked_msg is not None:
-            yield TurnStreamEvent(
-                type=TurnStreamEventType.GUARDRAIL_BLOCKED,
-                turn_id=request.turn_id,
-                payload={"message": blocked_msg, "guardrail_ms": acc.guardrail_ms},
-            )
-            yield TurnStreamEvent(
-                type=TurnStreamEventType.DONE, turn_id=request.turn_id, payload={"status": "blocked"}
-            )
-            return
-
-        session = await self._ensure_session(request.run_id, request.user_id)
-        prior_history = extract_recent_history(session.events)
         client = self._client()
-        app = self._build_app(snapshot, client)
-        feedback_task: asyncio.Task[list[str] | None] | None = None
+        prior_history: list[HistorySummary] = []
 
         with adk_trace_context(
             run_id=request.run_id,
             research_subject_id=snapshot.research_subject_id,
             metadata=self._trace_metadata(snapshot, request.turn_id),
         ):
+            decision = await self._select_student(request, snapshot, client)
+            acc.router_ms = decision.router_ms
+            acc.used_fast_path = decision.used_fast_path
+            selected_student = decision.selected_student
+
             async with aclosing(
-                self._run_model_stream(
-                    app=app,
+                self._run_student_stream(
                     request=request,
                     snapshot=snapshot,
+                    selected_student=selected_student,
+                    client=client,
                     acc=acc,
+                    prior_history_sink=prior_history,
                 )
             ) as model_stream:
                 async for stream_event in model_stream:
                     yield stream_event
 
-            selected_student = _resolve_selected_student(snapshot.students, acc.selected_student_id)
-            reply_text = acc.final_text or "".join(acc.chunks)
-            # Spawn inline feedback BEFORE yielding student_response so it runs in parallel with TTS.
+            reply_text = self._resolve_reply_text(acc, request, selected_student)
             feedback_task = self._spawn_inline_feedback(
                 snapshot=snapshot,
                 request=request,

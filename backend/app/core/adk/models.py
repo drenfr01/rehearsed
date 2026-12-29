@@ -56,12 +56,20 @@ def build_vertex_client(
     *,
     project: str | None = None,
     location: str | None = None,
+    timeout_ms: int | None = None,
+    retry_attempts: int | None = None,
 ) -> genai.Client:
-    """Construct a ``google.genai.Client`` configured for Vertex AI."""
+    """Construct a ``google.genai.Client`` configured for Vertex AI with timeout and retries."""
+    resolved_timeout = timeout_ms if timeout_ms is not None else settings.LLM_HTTP_TIMEOUT_MS
+    resolved_attempts = retry_attempts if retry_attempts is not None else settings.LLM_HTTP_RETRY_ATTEMPTS
     return genai.Client(
         vertexai=True,
         project=project if project is not None else settings.GOOGLE_CLOUD_PROJECT,
         location=location if location is not None else settings.GOOGLE_CLOUD_LOCATION,
+        http_options=types.HttpOptions(
+            timeout=resolved_timeout,
+            retry_options=types.HttpRetryOptions(attempts=resolved_attempts),
+        ),
     )
 
 

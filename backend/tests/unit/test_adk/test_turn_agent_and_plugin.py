@@ -1,42 +1,47 @@
-"""Self-contained unit tests for stateless ``ClassroomTurnAgent``, ``TurnMetadataPlugin``, and ``Runner`` lifecycle."""
+"""End-to-end ADK tests using real SQLite ``DatabaseSessionService`` and seeded YAML prompts."""
 
+import asyncio
 import logging
+import uuid
+from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from google.adk.agents.run_config import RunConfig, StreamingMode
-from google.adk.apps.app import App
-from google.adk.events import Event
 from google.adk.models.llm_request import LlmRequest
+from google.adk.models.llm_response import LlmResponse
 from google.adk.runners import Runner
-from google.adk.sessions import InMemorySessionService
+from google.adk.sessions import DatabaseSessionService
 from google.genai import types
 
-import app.core.adk.orchestrator as orchestrator_module
-from app.core.adk.classroom_agent import (
-    TurnMetadataPlugin,
-    TurnStateKey,
-    build_classroom_turn_agent,
-)
+from app.core.adk.classroom_agent import CLASSROOM_STUDENT_AGENT_NAME
+from app.core.adk.models import build_vertex_client
 from app.core.adk.orchestrator import ADK_APP_NAME, ADKClassroomOrchestrator, ADKOrchestratorDeps
+from app.core.adk.routing import GEMINI_DECISION_2_MODEL
 from app.core.adk.types import AgentRuntimeConfig, ScenarioTurnSnapshot, StudentProfile
-from app.core.domain import TurnRequest, TurnStreamEventType
+from app.core.config import settings
+from app.core.domain import TurnRequest, TurnStreamEventType, WhiteboardContext
 from app.models.agent_llm_config import AgentType, ThinkingLevel
-from tests.helpers.adk_fakes import CallTracker, FakeStudentLlm, make_mock_genai_client
+from tests.helpers.adk_fakes import (
+    CallTracker,
+    FakeStudentLlm,
+    load_seed_student_profiles,
+    make_decision_response,
+    make_mock_genai_client,
+)
 
 
 def _make_snapshot(
     students: tuple[StudentProfile, ...] | None = None,
     *,
     feedback_enabled: bool = False,
+    representation_rules: str = "",
+    router_model_name: str = GEMINI_DECISION_2_MODEL,
+    has_persisted_run: bool = False,
 ) -> ScenarioTurnSnapshot:
-    resolved_students = students or (
-        StudentProfile(id="student_1_ash", name="Ash", objective="Explores slopes."),
-        StudentProfile(id="student_2_sage", name="Sage", objective="Checks peers' reasoning."),
-    )
+    resolved_students = students or load_seed_student_profiles("Systems of Linear Equations")
     return ScenarioTurnSnapshot(
         scenario_id=1,
-        scenario_name="Linear Systems",
+        scenario_name="Systems of Linear Equations",
         whiteboard_enabled=False,
         in_the_moment_feedback_enabled=feedback_enabled,
         students=resolved_students,
@@ -46,207 +51,562 @@ def _make_snapshot(
                 thinking_level=ThinkingLevel.LOW,
             ),
             AgentType.STUDENT_CHOICE_AGENT.value: AgentRuntimeConfig(
-                model_name="gemini-helium",
+                model_name=router_model_name,
                 thinking_level=ThinkingLevel.MINIMAL,
             ),
         },
         research_subject_id="subj_test_0001",
         app_version="test-v1",
         prompt_template_version="p-v1",
+        representation_rules=representation_rules,
+        has_persisted_run=has_persisted_run,
     )
 
 
-class _ContentsRecorder:
-    """Mutable container immune to Pydantic list-field copying."""
+class _RequestRecorder:
+    """Mutable container recording outbound ``LlmRequest`` details across turns."""
 
     def __init__(self) -> None:
-        self.calls: list[list[str]] = []
+        self.contents_per_call: list[list[str]] = []
+        self.image_counts_per_call: list[int] = []
+        self.system_instructions: list[str] = []
 
 
 class _RecordingStudentLlm(FakeStudentLlm):
-    """Fake student LLM that records outbound ``LlmRequest.contents`` for history assertions."""
+    """Fake student LLM recording outbound contents, inline images, and system instruction."""
 
-    recorder: _ContentsRecorder
+    recorder: _RequestRecorder
 
     async def generate_content_async(self, llm_request: LlmRequest, stream: bool = False):
         snapshot: list[str] = []
+        image_count = 0
         for content in llm_request.contents or []:
             texts = [part.text for part in (content.parts or []) if part.text]
+            for part in content.parts or []:
+                if part.inline_data is not None and (part.inline_data.mime_type or "").startswith("image/"):
+                    image_count += 1
             snapshot.append(f"{content.role}:{' '.join(texts)}")
-        self.recorder.calls.append(snapshot)
+        self.recorder.contents_per_call.append(snapshot)
+        self.recorder.image_counts_per_call.append(image_count)
+        sys_inst = llm_request.config.system_instruction if llm_request.config else ""
+        self.recorder.system_instructions.append(str(sys_inst or ""))
         async for response in super().generate_content_async(llm_request, stream=stream):
             yield response
 
 
+class _ThoughtOnlyLlm(FakeStudentLlm):
+    """Fake student LLM returning only hidden Gemini thought parts (no visible reply)."""
+
+    async def generate_content_async(self, llm_request: LlmRequest, stream: bool = False):
+        del llm_request, stream
+        self.tracker.count += 1
+        yield LlmResponse(
+            content=types.Content(role="model", parts=[types.Part(text="hidden reasoning", thought=True)]),
+            partial=False,
+            turn_complete=True,
+        )
+
+
+async def _make_sqlite_session_service() -> DatabaseSessionService:
+    """Create an isolated in-memory SQLite ``DatabaseSessionService`` with tables prepared."""
+    service = DatabaseSessionService(db_url="sqlite+aiosqlite:///:memory:")
+    await service.prepare_tables()
+    return service
+
+
 @pytest.mark.unit
-class TestStatelessClassroomTurnAgentAndPlugin:
-    """Verify registered ``sub_agents``, ``temp:*`` state isolation, plugin immutability, and runner cleanup."""
+class TestSimplifiedAdkRuntimeWithDatabaseSessionService:
+    """Verify single-agent ADK orchestration on real SQLite ``DatabaseSessionService``."""
 
-    def test_build_classroom_turn_agent_registers_all_students_and_is_stateless(self):
-        colliding_students = (
-            StudentProfile(id="student-a", name="Ash", objective="First"),
-            StudentProfile(id="student/a", name="Sage", objective="Second"),
-        )
-        snapshot = _make_snapshot(students=colliding_students)
-        tracker = CallTracker()
-
-        turn_agent = build_classroom_turn_agent(
-            snapshot=snapshot,
-            genai_client=make_mock_genai_client(),
-            model_factory=lambda name, _client: FakeStudentLlm(
-                model=name,
-                reply_chunks=["Hi."],
-                tracker=tracker,
-            ),
-        )
-
-        assert len(turn_agent.sub_agents) == 2
-        agent_names = [agent.name for agent in turn_agent.sub_agents]
-        assert len(set(agent_names)) == 2
-        assert not hasattr(turn_agent, "last_routing")
-        assert not hasattr(turn_agent, "last_history")
-        assert not hasattr(turn_agent, "turn_id")
-        assert not hasattr(turn_agent, "target_agent_id")
-
-    async def test_multi_turn_cross_student_history_and_no_unknown_agent_warning(
+    async def test_fast_path_turn_uses_single_db_read_two_writes_and_no_routing_rows(
         self,
         caplog: pytest.LogCaptureFixture,
     ):
+        session_service = await _make_sqlite_session_service()
         snapshot = _make_snapshot()
+        recorder = _RequestRecorder()
         tracker = CallTracker()
-        recorded_by_model: list[_ContentsRecorder] = []
+        replies = iter(["I flipped the slope.", "Any different slope works."])
 
-        def _model_factory(name: str, _client: object) -> _RecordingStudentLlm:
-            recorder = _ContentsRecorder()
-            recorded_by_model.append(recorder)
-            reply = "Ash slope answer." if len(recorded_by_model) == 1 else "Sage critique."
-            return _RecordingStudentLlm(
-                model=name,
-                reply_chunks=[reply],
-                tracker=tracker,
-                recorder=recorder,
+        orchestrator = ADKClassroomOrchestrator(
+            ADKOrchestratorDeps(
+                database_service=MagicMock(),
+                session_service=session_service,
+                genai_client=make_mock_genai_client(),
+                model_factory=lambda name, _client: _RecordingStudentLlm(
+                    model=name,
+                    reply_chunks=[next(replies)],
+                    tracker=tracker,
+                    recorder=recorder,
+                ),
             )
-
-        turn_agent = build_classroom_turn_agent(
-            snapshot=snapshot,
-            genai_client=make_mock_genai_client(),
-            model_factory=_model_factory,
         )
-        session_service = InMemorySessionService()
-        await session_service.create_session(app_name=ADK_APP_NAME, user_id="1", session_id="run-1")
-        app = App(name=ADK_APP_NAME, root_agent=turn_agent, plugins=[TurnMetadataPlugin()])
 
+        get_spy = AsyncMock(wraps=session_service.get_session)
+        append_spy = AsyncMock(wraps=session_service.append_event)
         caplog.set_level(logging.WARNING)
-        async with Runner(app=app, session_service=session_service) as runner:
-            for turn_id, target_id, text in [
-                ("turn-1", "student_1_ash", "Ash, what is the slope?"),
-                ("turn-2", "student_2_sage", "Sage, respond to Ash."),
-            ]:
-                async for _ in runner.run_async(
-                    user_id="1",
-                    session_id="run-1",
-                    new_message=types.Content(role="user", parts=[types.Part(text=text)]),
-                    state_delta={
-                        TurnStateKey.TURN_ID: turn_id,
-                        TurnStateKey.TARGET_AGENT_ID: target_id,
-                    },
-                    run_config=RunConfig(streaming_mode=StreamingMode.SSE),
-                ):
-                    pass
+        try:
+            with (
+                patch("app.core.adk.orchestrator.load_turn_snapshot", AsyncMock(return_value=snapshot)),
+                patch.object(session_service, "get_session", side_effect=get_spy),
+                patch.object(session_service, "append_event", side_effect=append_spy),
+            ):
+                events_1 = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-db-1",
+                            user_id=1,
+                            scenario_id=1,
+                            turn_id="turn-1",
+                            teacher_text="Ash, what is the slope?",
+                            target_agent_id="student_1_ash",
+                        )
+                    )
+                ]
+                assert get_spy.await_count == 1
+                assert append_spy.await_count == 2
 
-        assert "unknown agent" not in caplog.text.lower()
-        sage_contents = recorded_by_model[1].calls[0]
-        joined_sage_context = "\n".join(sage_contents)
-        assert "Ash, what is the slope?" in joined_sage_context
-        assert "Ash slope answer." in joined_sage_context
+                events_2 = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-db-1",
+                            user_id=1,
+                            scenario_id=1,
+                            turn_id="turn-2",
+                            teacher_text="Sage, respond to Ash.",
+                            target_agent_id="student_2_sage",
+                        )
+                    )
+                ]
+                assert get_spy.await_count == 2
+                assert append_spy.await_count == 4
 
-        session = await session_service.get_session(app_name=ADK_APP_NAME, user_id="1", session_id="run-1")
-        assert session is not None
-        assert session.state == {}
-        student_events = [event for event in session.events if event.author.startswith("student_")]
-        assert len(student_events) == 2
-        assert student_events[0].custom_metadata == {
-            "parent_turn_id": "turn-1",
-            "selected_student_id": "student_1_ash",
-            "turn_status": "completed",
-        }
-        assert student_events[1].custom_metadata == {
-            "parent_turn_id": "turn-2",
-            "selected_student_id": "student_2_sage",
-            "turn_status": "completed",
-        }
+            assert "unknown agent" not in caplog.text.lower()
+            assert any(e.type == TurnStreamEventType.STUDENT_RESPONSE for e in events_1)
+            assert any(e.type == TurnStreamEventType.STUDENT_RESPONSE for e in events_2)
 
-    async def test_turn_metadata_plugin_does_not_mutate_input_event(self):
-        plugin = TurnMetadataPlugin()
-        original_metadata = {"existing_key": "keep"}
-        event = Event(
-            invocation_id="inv-1",
-            author="student_1_ash",
-            custom_metadata=original_metadata,
-        )
-        ctx = MagicMock()
-        ctx.session.state = {
-            TurnStateKey.TURN_ID: "turn-42",
-            TurnStateKey.SELECTED_STUDENT_ID: "student_1_ash",
-        }
+            # Verify Sage saw clean [Ash]: ... without ADK fencing or raw IDs.
+            sage_context = "\n".join(recorder.contents_per_call[1])
+            assert "[Ash]: I flipped the slope." in sage_context
+            assert "BEGIN_QUOTED_AGENT_CONTENT" not in sage_context
+            assert "student_1_ash" not in sage_context
 
-        updated = await plugin.on_event_callback(invocation_context=ctx, event=event)
+            # Stored DB events must contain ONLY teacher + student rows (zero empty routing rows).
+            session = await session_service.get_session(app_name=ADK_APP_NAME, user_id="1", session_id="run-db-1")
+            assert session is not None
+            assert len(session.events) == 4
+            assert [e.author for e in session.events] == [
+                "user",
+                CLASSROOM_STUDENT_AGENT_NAME,
+                "user",
+                CLASSROOM_STUDENT_AGENT_NAME,
+            ]
+            assert session.events[1].custom_metadata == {
+                "parent_turn_id": "turn-1",
+                "selected_student_id": "student_1_ash",
+                "student_name": "Ash",
+                "turn_status": "completed",
+            }
+            assert session.events[3].custom_metadata == {
+                "parent_turn_id": "turn-2",
+                "selected_student_id": "student_2_sage",
+                "student_name": "Sage",
+                "turn_status": "completed",
+            }
+        finally:
+            await session_service.db_engine.dispose()
 
-        assert updated is not None
-        assert updated is not event
-        assert event.custom_metadata == {"existing_key": "keep"}
-        assert original_metadata == {"existing_key": "keep"}
-        assert updated.custom_metadata == {
-            "existing_key": "keep",
-            "parent_turn_id": "turn-42",
-            "selected_student_id": "student_1_ash",
-            "turn_status": "completed",
-        }
-
-    async def test_orchestrator_closes_runner_on_completion_and_error(self):
-        assert not hasattr(orchestrator_module, "_build_model_armor_plugins")
-
+    async def test_bounded_history_window_limits_prompt_without_compaction_llm_calls(self):
+        session_service = await _make_sqlite_session_service()
         snapshot = _make_snapshot()
-        session_service = InMemorySessionService()
-        deps = ADKOrchestratorDeps(
-            database_service=MagicMock(),
-            session_service=session_service,
-            genai_client=make_mock_genai_client(),
-            model_armor_template="",
-            model_factory=lambda name, _client: FakeStudentLlm(
-                model=name,
-                reply_chunks=["Hello!"],
-                tracker=CallTracker(),
-            ),
-        )
-        orchestrator = ADKClassroomOrchestrator(deps)
-        request = TurnRequest(
-            run_id="run-close",
-            user_id=7,
-            scenario_id=1,
-            turn_id="turn-close",
-            teacher_text="Ash, hi?",
-        )
+        recorder = _RequestRecorder()
+        tracker = CallTracker()
 
-        close_spy = AsyncMock(wraps=Runner.close)
-        with (
-            patch("app.core.adk.orchestrator.load_turn_snapshot", AsyncMock(return_value=snapshot)),
-            patch.object(Runner, "close", autospec=True, side_effect=close_spy),
-        ):
-            events = [event async for event in orchestrator.stream_turn(request)]
-            assert events[-1].type == TurnStreamEventType.DONE
-            assert close_spy.await_count == 1
-
-            stream = orchestrator.stream_turn(
-                TurnRequest(
-                    run_id="run-close",
-                    user_id=7,
-                    scenario_id=1,
-                    turn_id="turn-abort",
-                    teacher_text="Ash, second?",
-                )
+        orchestrator = ADKClassroomOrchestrator(
+            ADKOrchestratorDeps(
+                database_service=MagicMock(),
+                session_service=session_service,
+                genai_client=make_mock_genai_client(),
+                model_factory=lambda name, _client: _RecordingStudentLlm(
+                    model=name,
+                    reply_chunks=[f"Reply {tracker.count + 1}"],
+                    tracker=tracker,
+                    recorder=recorder,
+                ),
             )
-            first_event = await stream.__anext__()
-            assert first_event.type == TurnStreamEventType.STUDENT_TEXT_DELTA
-            await stream.aclose()
-            assert close_spy.await_count == 2
+        )
+        try:
+            with (
+                patch("app.core.adk.orchestrator.load_turn_snapshot", AsyncMock(return_value=snapshot)),
+                patch.object(settings, "ADK_MAX_HISTORY_EVENTS", 4),
+            ):
+                for idx in range(5):
+                    _ = [
+                        e
+                        async for e in orchestrator.stream_turn(
+                            TurnRequest(
+                                run_id="run-window",
+                                user_id=1,
+                                scenario_id=1,
+                                turn_id=f"turn-{idx}",
+                                teacher_text=f"Ash, question number {idx}?",
+                                target_agent_id="student_1_ash",
+                            )
+                        )
+                    ]
+
+            # Exactly 5 student LLM calls (zero extra compaction summarizer LLM calls).
+            assert tracker.count == 5
+            # Turn 5 prompt sees bounded recent window (<= 5 entries: 4 prior + current turn), not Turn 0.
+            last_prompt = "\n".join(recorder.contents_per_call[-1])
+            assert "question number 0?" not in last_prompt
+            assert "question number 4?" in last_prompt
+
+            # All 10 raw events remain intact in DB for transcripts and research export.
+            session = await session_service.get_session(app_name=ADK_APP_NAME, user_id="1", session_id="run-window")
+            assert session is not None
+            assert len(session.events) == 10
+        finally:
+            await session_service.db_engine.dispose()
+
+    async def test_whiteboard_image_is_sent_transiently_and_never_persisted_to_db(self):
+        session_service = await _make_sqlite_session_service()
+        snapshot = _make_snapshot()
+        recorder = _RequestRecorder()
+        tracker = CallTracker()
+
+        orchestrator = ADKClassroomOrchestrator(
+            ADKOrchestratorDeps(
+                database_service=MagicMock(),
+                session_service=session_service,
+                genai_client=make_mock_genai_client(),
+                model_factory=lambda name, _client: _RecordingStudentLlm(
+                    model=name,
+                    reply_chunks=["I see the line on the board."],
+                    tracker=tracker,
+                    recorder=recorder,
+                ),
+            )
+        )
+        try:
+            with patch("app.core.adk.orchestrator.load_turn_snapshot", AsyncMock(return_value=snapshot)):
+                _ = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-wb-img",
+                            user_id=1,
+                            scenario_id=1,
+                            turn_id="wb-1",
+                            teacher_text="Ash, look at this sketch.",
+                            target_agent_id="student_1_ash",
+                            whiteboard=WhiteboardContext(
+                                image_bytes=b"\x89PNG-fake-board-image",
+                                narrated_board="Line y = 2/5 x + 1 plotted.",
+                            ),
+                        )
+                    )
+                ]
+                _ = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-wb-img",
+                            user_id=1,
+                            scenario_id=1,
+                            turn_id="wb-2",
+                            teacher_text="Ash, what about a parallel line?",
+                            target_agent_id="student_1_ash",
+                        )
+                    )
+                ]
+
+            assert recorder.image_counts_per_call == [1, 0]
+            session = await session_service.get_session(app_name=ADK_APP_NAME, user_id="1", session_id="run-wb-img")
+            assert session is not None
+            for event in session.events:
+                for part in (event.content.parts if event.content else []) or []:
+                    assert part.inline_data is None
+        finally:
+            await session_service.db_engine.dispose()
+
+    async def test_router_and_student_latency_telemetry_are_strictly_separated(self):
+        session_service = await _make_sqlite_session_service()
+        snapshot = _make_snapshot()
+        genai_client = make_mock_genai_client(decision_choice="student_2_sage")
+
+        async def _slow_decision(**_kwargs):
+            await asyncio.sleep(0.06)
+            return make_decision_response("student_2_sage")
+
+        genai_client.aio.decisions.create = AsyncMock(side_effect=_slow_decision)
+        orchestrator = ADKClassroomOrchestrator(
+            ADKOrchestratorDeps(
+                database_service=MagicMock(),
+                session_service=session_service,
+                genai_client=genai_client,
+                model_factory=lambda name, _client: FakeStudentLlm(
+                    model=name,
+                    reply_chunks=["Quick reply!"],
+                    tracker=CallTracker(),
+                ),
+            )
+        )
+        try:
+            with patch("app.core.adk.orchestrator.load_turn_snapshot", AsyncMock(return_value=snapshot)):
+                events = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-lat",
+                            user_id=1,
+                            scenario_id=1,
+                            turn_id="lat-1",
+                            teacher_text="Who wants to build on that idea?",
+                        )
+                    )
+                ]
+            resp = next(e for e in events if e.type == TurnStreamEventType.STUDENT_RESPONSE)
+            tel = resp.payload["telemetry"]
+            assert tel["router_ms"] >= 50.0
+            assert tel["student_ttft_ms"] < 40.0
+            assert tel["student_total_ms"] < 40.0
+        finally:
+            await session_service.db_engine.dispose()
+
+    async def test_student_agent_uses_static_instruction_and_survives_latex_braces(self):
+        session_service = await _make_sqlite_session_service()
+        real_students = load_seed_student_profiles("Systems of Linear Equations")
+        latex_students = (
+            replace(real_students[0], objective=real_students[0].objective + r" Compare \frac{x}{2} and {slope}."),
+            real_students[1],
+            real_students[2],
+        )
+        snapshot = _make_snapshot(
+            students=latex_students,
+            representation_rules=r"Write fractions like \frac{y}{x} and slope {m}.",
+        )
+        recorder = _RequestRecorder()
+        orchestrator = ADKClassroomOrchestrator(
+            ADKOrchestratorDeps(
+                database_service=MagicMock(),
+                session_service=session_service,
+                genai_client=make_mock_genai_client(),
+                model_factory=lambda name, _client: _RecordingStudentLlm(
+                    model=name,
+                    reply_chunks=["I flipped the slope."],
+                    tracker=CallTracker(),
+                    recorder=recorder,
+                ),
+            )
+        )
+        try:
+            with patch("app.core.adk.orchestrator.load_turn_snapshot", AsyncMock(return_value=snapshot)):
+                _ = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-latex",
+                            user_id=1,
+                            scenario_id=1,
+                            turn_id="turn-latex",
+                            teacher_text="Ash, explain your line.",
+                            target_agent_id="student_1_ash",
+                        )
+                    )
+                ]
+            assert len(recorder.system_instructions) == 1
+            assert r"\frac{x}{2}" in recorder.system_instructions[0]
+            assert "{slope}" in recorder.system_instructions[0]
+            assert r"\frac{y}{x}" in recorder.system_instructions[0]
+        finally:
+            await session_service.db_engine.dispose()
+
+    async def test_unaddressed_turn_router_excludes_current_turn_and_handles_uuid_students(self):
+        session_service = await _make_sqlite_session_service()
+        real_students = load_seed_student_profiles("Systems of Linear Equations")
+        uuid_students = tuple(replace(student, id=str(uuid.uuid4())) for student in real_students)
+        ash_uuid, sage_uuid = uuid_students[0].id, uuid_students[1].id
+        snapshot = _make_snapshot(students=uuid_students)
+        genai_client = make_mock_genai_client(decision_choice=sage_uuid)
+        recorder = _RequestRecorder()
+        replies = iter(
+            ["I used the opposite reciprocal slope.", "You don't need opposite reciprocals.", "Good point!"]
+        )
+
+        orchestrator = ADKClassroomOrchestrator(
+            ADKOrchestratorDeps(
+                database_service=MagicMock(),
+                session_service=session_service,
+                genai_client=genai_client,
+                model_factory=lambda name, _client: _RecordingStudentLlm(
+                    model=name,
+                    reply_chunks=[next(replies)],
+                    tracker=CallTracker(),
+                    recorder=recorder,
+                ),
+            )
+        )
+        try:
+            with patch("app.core.adk.orchestrator.load_turn_snapshot", AsyncMock(return_value=snapshot)):
+                _ = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-uuid",
+                            user_id=1,
+                            scenario_id=1,
+                            turn_id="t1",
+                            teacher_text="Ash, share your line.",
+                        )
+                    )
+                ]
+                turn_2_text = "Who can add on to what Ash just said?"
+                _ = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-uuid",
+                            user_id=1,
+                            scenario_id=1,
+                            turn_id="t2",
+                            teacher_text=turn_2_text,
+                        )
+                    )
+                ]
+                _ = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-uuid",
+                            user_id=1,
+                            scenario_id=1,
+                            turn_id="t3",
+                            teacher_text="Ash, what do you think now?",
+                            target_agent_id=ash_uuid,
+                        )
+                    )
+                ]
+
+            genai_client.aio.decisions.create.assert_awaited_once()
+            router_input = genai_client.aio.decisions.create.call_args.kwargs["input"]
+            recent_block, latest_block = router_input.split("Teacher latest utterance:", maxsplit=1)
+            assert turn_2_text not in recent_block
+            assert turn_2_text in latest_block
+            assert "[Ash]: I used the opposite reciprocal slope." in recent_block
+            assert ash_uuid not in recent_block
+
+            # Sage saw clean [Ash]: ... without UUID or ADK fencing.
+            sage_context = "\n".join(recorder.contents_per_call[1])
+            assert "[Ash]: I used the opposite reciprocal slope." in sage_context
+            assert ash_uuid not in sage_context
+            assert "BEGIN_QUOTED_AGENT_CONTENT" not in sage_context
+
+            # Ash on turn 3 sees its own prior turn as model role and Sage as [Sage]: ...
+            ash_turn_3 = recorder.contents_per_call[2]
+            assert "model:I used the opposite reciprocal slope." in ash_turn_3
+            assert "user:[Sage]: You don't need opposite reciprocals." in ash_turn_3
+            assert sage_uuid not in "\n".join(ash_turn_3)
+        finally:
+            await session_service.db_engine.dispose()
+
+    async def test_empty_or_thought_only_student_reply_uses_safe_fallback(self):
+        session_service = await _make_sqlite_session_service()
+        snapshot = _make_snapshot()
+        orchestrator = ADKClassroomOrchestrator(
+            ADKOrchestratorDeps(
+                database_service=MagicMock(),
+                session_service=session_service,
+                genai_client=make_mock_genai_client(),
+                model_factory=lambda name, _client: _ThoughtOnlyLlm(
+                    model=name,
+                    reply_chunks=[],
+                    tracker=CallTracker(),
+                ),
+            )
+        )
+        try:
+            with patch("app.core.adk.orchestrator.load_turn_snapshot", AsyncMock(return_value=snapshot)):
+                events = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-empty",
+                            user_id=1,
+                            scenario_id=1,
+                            turn_id="empty-1",
+                            teacher_text="Ash, explain?",
+                            target_agent_id="student_1_ash",
+                        )
+                    )
+                ]
+            resp = next(e for e in events if e.type == TurnStreamEventType.STUDENT_RESPONSE)
+            assert resp.payload["text"].strip() != ""
+            assert "hidden reasoning" not in resp.payload["text"]
+        finally:
+            await session_service.db_engine.dispose()
+
+    async def test_orchestrator_closes_runner_on_completion_and_early_abort(self):
+        session_service = await _make_sqlite_session_service()
+        snapshot = _make_snapshot()
+        orchestrator = ADKClassroomOrchestrator(
+            ADKOrchestratorDeps(
+                database_service=MagicMock(),
+                session_service=session_service,
+                genai_client=make_mock_genai_client(),
+                model_factory=lambda name, _client: FakeStudentLlm(
+                    model=name,
+                    reply_chunks=["Hello!"],
+                    tracker=CallTracker(),
+                ),
+            )
+        )
+        close_spy = AsyncMock(wraps=Runner.close)
+        try:
+            with (
+                patch("app.core.adk.orchestrator.load_turn_snapshot", AsyncMock(return_value=snapshot)),
+                patch.object(Runner, "close", autospec=True, side_effect=close_spy),
+            ):
+                events = [
+                    e
+                    async for e in orchestrator.stream_turn(
+                        TurnRequest(
+                            run_id="run-close",
+                            user_id=7,
+                            scenario_id=1,
+                            turn_id="turn-close",
+                            teacher_text="Ash, hi?",
+                        )
+                    )
+                ]
+                assert events[-1].type == TurnStreamEventType.DONE
+                assert close_spy.await_count == 1
+
+                stream = orchestrator.stream_turn(
+                    TurnRequest(
+                        run_id="run-close",
+                        user_id=7,
+                        scenario_id=1,
+                        turn_id="turn-abort",
+                        teacher_text="Ash, second?",
+                    )
+                )
+                first_event = await stream.__anext__()
+                assert first_event.type == TurnStreamEventType.STUDENT_TEXT_DELTA
+                await stream.aclose()
+                assert close_spy.await_count == 2
+        finally:
+            await session_service.db_engine.dispose()
+
+    def test_build_vertex_client_configures_http_timeout_and_retries(self):
+        with patch("app.core.adk.models.genai.Client") as mock_client_cls:
+            build_vertex_client(project="test-proj", location="us-central1")
+            kwargs = mock_client_cls.call_args.kwargs
+            assert kwargs["vertexai"] is True
+            http_opts = kwargs["http_options"]
+            assert http_opts is not None
+            assert http_opts.timeout == settings.LLM_HTTP_TIMEOUT_MS
+            assert http_opts.retry_options is not None
+            assert http_opts.retry_options.attempts == settings.LLM_HTTP_RETRY_ATTEMPTS

@@ -9,7 +9,11 @@ import {
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { CapturedSnapshot, WhiteboardCommand } from '@core/models/whiteboard.model';
+import {
+  CapturedSnapshot,
+  WhiteboardCommand,
+  WhiteboardSnapshotMimeType,
+} from '@core/models/whiteboard.model';
 import { WhiteboardService } from '@core/services/whiteboard.service';
 import { extractHttpErrorMessage } from '@core/utils/http-error.util';
 import { WhiteboardComponent } from '@shared/whiteboard/whiteboard.component';
@@ -81,8 +85,10 @@ export class SessionWhiteboardComponent {
     });
   }
 
-  captureSnapshot(): CapturedSnapshot | null {
-    return this.whiteboardRef()?.captureSnapshot() ?? null;
+  captureSnapshot(
+    preferredMimeType: WhiteboardSnapshotMimeType = 'image/webp',
+  ): CapturedSnapshot | null {
+    return this.whiteboardRef()?.captureSnapshot(preferredMimeType) ?? null;
   }
 
   protected onAction(command: WhiteboardCommand): void {

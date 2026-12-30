@@ -499,6 +499,25 @@ class TestPydanticInvariantsAndEdgeCases:
         assert "y = 2x + -3" in line_text
         assert "Teacher focused element 'el_other'." in line_text
 
+        student_focus = narrate_board(
+            [
+                {
+                    "id": "el_tank_1",
+                    "kind": "equal_groups",
+                    "created_by": "student_maya",
+                    "params": {"item_count": 3, "label": "Tank 1"},
+                }
+            ],
+            focused_element_id="el_tank_1",
+            focused_by="student",
+        )
+        assert "focused by student this turn" in student_focus
+        assert "pinned by teacher" not in student_focus
+
+        student_missing = narrate_board([], focused_element_id="el_gone", focused_by="student")
+        assert "Student focused element 'el_gone'." in student_missing
+        assert "Teacher focused" not in student_missing
+
     def test_empty_group_and_new_primitives_schema_reducer_and_validation(self) -> None:
         from pydantic import ValidationError
 

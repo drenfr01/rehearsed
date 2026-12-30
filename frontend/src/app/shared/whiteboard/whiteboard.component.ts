@@ -18,6 +18,7 @@ import {
   FreehandStroke,
   WhiteboardCommand,
   WhiteboardElement,
+  WhiteboardSnapshotMimeType,
   WhiteboardTool,
   WhiteboardViewState,
 } from '@core/models/whiteboard.model';
@@ -170,8 +171,10 @@ export class WhiteboardComponent {
     this.handleElementClick(elementId);
   }
 
-  captureSnapshot(): CapturedSnapshot | null {
-    return captureStageSnapshot(this.stage);
+  captureSnapshot(
+    preferredMimeType: WhiteboardSnapshotMimeType = 'image/webp',
+  ): CapturedSnapshot | null {
+    return captureStageSnapshot(this.stage, preferredMimeType);
   }
 
   private initializeStage(): void {

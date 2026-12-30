@@ -26,6 +26,7 @@ def load_scenario_data() -> list[Scenario]:
             initial_prompt=scenario_data["initial_prompt"],
             teaching_objectives=scenario_data.get("teaching_objectives", ""),
             whiteboard_enabled=scenario_data.get("whiteboard_enabled", True),
+            representation_rules=scenario_data.get("representation_rules", ""),
             owner_id=scenario_data.get("owner_id"),  # None for global scenarios
         )
         scenarios.append(scenario)

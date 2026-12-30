@@ -71,6 +71,11 @@ describe('WhiteboardComponent', () => {
     expect(snap).not.toBeNull();
     expect(snap?.base64.length).toBeGreaterThan(0);
 
+    const jpegSnap = fixture.componentInstance.captureSnapshot('image/jpeg');
+    expect(jpegSnap).not.toBeNull();
+    expect(jpegSnap?.mimeType).toBe('image/jpeg');
+    expect(jpegSnap?.base64.length).toBeGreaterThan(0);
+
     // Regression check: student equal-group Konva.Group stays at origin (0,0) so overlays align.
     const studentGroup = getStage(fixture.componentInstance).findOne('#el_s1');
     expect(studentGroup).toBeTruthy();

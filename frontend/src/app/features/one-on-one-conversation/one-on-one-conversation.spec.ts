@@ -297,4 +297,50 @@ describe('OneOnOneConversation', () => {
     expect(stageRect.width).toBeLessThanOrEqual(frameRect.width + 1);
     httpTesting.verify();
   });
+
+  it('requests image/jpeg snapshots when scheduling Live whiteboard sync', async () => {
+    const { fixture, component, geminiSpy, flushAgents, httpTesting } = createFixture({
+      scenarioId: '1',
+      agentId: 'agent-1',
+    });
+    const wbScenario: ScenarioWithOwnerResponse = {
+      id: 1,
+      name: 'Fish Tank',
+      description: 'Equal groups',
+      overview: 'Overview',
+      system_instructions: 'Instructions',
+      initial_prompt: 'Hi',
+      teaching_objectives: 'Obj',
+      created_at: new Date().toISOString(),
+      owner_id: null,
+      is_global: true,
+      whiteboard_enabled: true,
+    };
+    component['scenario'].set(wbScenario);
+
+    await flushAgents();
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/sessions/live-run-1/whiteboard`).flush({
+      run_id: 'live-run-1',
+      board_version: 0,
+      elements: [],
+      freehand_strokes: [],
+      narrated_board: 'Board is empty.',
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const wbComp = component['whiteboardRef']();
+    expect(wbComp).toBeTruthy();
+    const captureSpy = spyOn(wbComp!, 'captureSnapshot').and.returnValue({
+      base64: 'YWJj',
+      mimeType: 'image/jpeg',
+    });
+
+    component['onBoardMutated']();
+    expect(geminiSpy.scheduleWhiteboardSync).toHaveBeenCalledTimes(1);
+    const captureFn = geminiSpy.scheduleWhiteboardSync.calls.mostRecent().args[0];
+    expect(captureFn()).toEqual({ base64: 'YWJj', mimeType: 'image/jpeg' });
+    expect(captureSpy).toHaveBeenCalledWith('image/jpeg');
+    httpTesting.verify();
+  });
 });

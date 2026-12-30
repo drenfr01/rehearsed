@@ -38,13 +38,36 @@ export interface SceneRenderOptions {
 
 const MIN_HIT_STROKE_CSS_PX = 24;
 const MIN_HIT_STROKE_LOGICAL_PX = 16;
+const DEFAULT_WEBP_QUALITY = 0.78;
+const DEFAULT_JPEG_QUALITY = 0.85;
 
 function computeHitStrokeWidth(stageScale: number): number {
   const safeScale = stageScale > 0 ? stageScale : 1;
   return Math.max(MIN_HIT_STROKE_LOGICAL_PX, Math.round(MIN_HIT_STROKE_CSS_PX / safeScale));
 }
 
-export function captureStageSnapshot(stage: Konva.Stage | null): CapturedSnapshot | null {
+function encodeCanvasSnapshot(
+  canvas: HTMLCanvasElement,
+  preferredMimeType: WhiteboardSnapshotMimeType,
+): { dataUrl: string; mimeType: WhiteboardSnapshotMimeType } {
+  let mimeType: WhiteboardSnapshotMimeType = preferredMimeType;
+  let dataUrl =
+    preferredMimeType === 'image/jpeg'
+      ? canvas.toDataURL('image/jpeg', DEFAULT_JPEG_QUALITY)
+      : preferredMimeType === 'image/png'
+        ? canvas.toDataURL('image/png')
+        : canvas.toDataURL('image/webp', DEFAULT_WEBP_QUALITY);
+  if (!dataUrl.startsWith(`data:${mimeType}`)) {
+    dataUrl = canvas.toDataURL('image/jpeg', DEFAULT_JPEG_QUALITY);
+    mimeType = 'image/jpeg';
+  }
+  return { dataUrl, mimeType };
+}
+
+export function captureStageSnapshot(
+  stage: Konva.Stage | null,
+  preferredMimeType: WhiteboardSnapshotMimeType = 'image/webp',
+): CapturedSnapshot | null {
   if (!stage) {
     return null;
   }
@@ -64,12 +87,7 @@ export function captureStageSnapshot(stage: Konva.Stage | null): CapturedSnapsho
     ctx.fillRect(0, 0, SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
     ctx.drawImage(source, 0, 0, SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
 
-    let dataUrl = offscreen.toDataURL('image/webp', 0.78);
-    let mimeType: WhiteboardSnapshotMimeType = 'image/webp';
-    if (!dataUrl.startsWith('data:image/webp')) {
-      dataUrl = offscreen.toDataURL('image/jpeg', 0.8);
-      mimeType = 'image/jpeg';
-    }
+    const { dataUrl, mimeType } = encodeCanvasSnapshot(offscreen, preferredMimeType);
     const commaIdx = dataUrl.indexOf(',');
     return commaIdx >= 0 ? { base64: dataUrl.slice(commaIdx + 1), mimeType } : null;
   } catch {

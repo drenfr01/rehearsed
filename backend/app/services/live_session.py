@@ -65,6 +65,18 @@ class LiveSessionDeps:
     connection_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class _TeacherBoardLiveUpdate:
+    """Bundled board narration and optional snapshot forwarded to an active Live stream."""
+
+    board_version: int
+    narrated_board: str
+    op_count: int
+    freehand_changed: bool
+    snapshot_bytes: bytes | None
+    snapshot_mime: str
+
+
 @dataclass(slots=True)
 class _LiveSessionState:
     """Mutable per-connection activity timestamps, resumption handle, and close state."""
@@ -394,18 +406,46 @@ class LiveSessionBridge:
         if outcome.update_payload is None:
             return
 
-        narrated = outcome.update_payload.narrated_board
-        self._queue.send_content(
-            types.Content(role="user", parts=[types.Part(text=f"[Whiteboard Update] {narrated}")])
+        self._forward_teacher_board_to_live(
+            _TeacherBoardLiveUpdate(
+                board_version=outcome.board_version,
+                narrated_board=outcome.update_payload.narrated_board,
+                op_count=len(update.board_diff),
+                freehand_changed=freehand_changed,
+                snapshot_bytes=snapshot_bytes,
+                snapshot_mime=snapshot_mime,
+            )
         )
-        if freehand_changed and snapshot_bytes:
-            self._queue.send_realtime(types.Blob(data=snapshot_bytes, mime_type=snapshot_mime))
         await self._websocket.send_json(
             {
                 "type": "whiteboard_update",
                 "turn_id": update.turn_id,
                 **outcome.update_payload.model_dump(mode="json"),
             }
+        )
+
+    def _forward_teacher_board_to_live(self, board_update: _TeacherBoardLiveUpdate) -> None:
+        """Stream visual snapshot first, then silent (non-turn-completing) board narration to Live."""
+        logger.info(
+            "live_whiteboard_teacher_update",
+            run_id=self._spec.run_id,
+            board_version=board_update.board_version,
+            op_count=board_update.op_count,
+            freehand_changed=board_update.freehand_changed,
+            has_snapshot=bool(board_update.snapshot_bytes),
+            snapshot_mime=board_update.snapshot_mime if board_update.snapshot_bytes else None,
+            snapshot_bytes=len(board_update.snapshot_bytes) if board_update.snapshot_bytes else 0,
+        )
+        if board_update.snapshot_bytes:
+            self._queue.send_realtime(
+                types.Blob(data=board_update.snapshot_bytes, mime_type=board_update.snapshot_mime)
+            )
+        self._queue.send_content(
+            types.Content(
+                role="user",
+                parts=[types.Part(text=f"[Whiteboard Update] {board_update.narrated_board}")],
+            ),
+            partial=True,
         )
 
     async def _pump_downlink(self) -> None:

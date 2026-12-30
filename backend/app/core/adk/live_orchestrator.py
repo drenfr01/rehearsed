@@ -19,7 +19,7 @@ from google.adk.runners import Runner
 from google.adk.sessions import BaseSessionService
 from google.genai import types
 
-from app.core.adk.live_whiteboard import LiveWhiteboardToolDeps, build_live_whiteboard_tool
+from app.core.adk.live_whiteboard import LiveWhiteboardToolDeps, build_live_whiteboard_tools
 from app.core.adk.models import ConfiguredGemini, build_thinking_config, resolve_live_backend
 from app.core.adk.orchestrator import ADK_APP_NAME
 from app.core.adk.telemetry import adk_trace_context
@@ -74,6 +74,13 @@ def safe_agent_name(raw_name: str) -> str:
     if cleaned[0].isdigit():
         return f"student_{cleaned}"
     return cleaned
+
+
+def _resolve_live_thinking_level(spec: LiveSessionSpec) -> ThinkingLevel:
+    """Floor thinking level to ``LOW`` when whiteboard tools are enabled."""
+    if spec.whiteboard_enabled and spec.thinking_level == ThinkingLevel.MINIMAL:
+        return ThinkingLevel.LOW
+    return spec.thinking_level
 
 
 def _build_default_model_factory(
@@ -249,15 +256,20 @@ class ADKLiveOrchestrator:
             )
 
     def _build_instruction(self, spec: LiveSessionSpec) -> str:
-        """Append concise whiteboard tool guidance when ``whiteboard_enabled`` is True."""
+        """Append structured whiteboard tool rules when ``whiteboard_enabled`` is True."""
         if not spec.whiteboard_enabled:
             return spec.system_prompt
         extra = (
             "\n\n## Shared Whiteboard\n"
-            "You can call `draw_on_whiteboard` non-blockingly while speaking to draw equal groups "
-            "(`add_group`, with `item_count` 0–50 including empty groups), empty labeled boxes (`add_box`), "
-            "equation/text notes (`add_text_note`), row×column arrays (`add_array`), number lines "
-            "(`add_number_line`), plot lines (`plot_linear_equation`), or annotate/highlight elements."
+            "You have blocking whiteboard tools that immediately update the shared board:\n"
+            "- Use `add_text_note(text, label)` for equations (like '12 ÷ 3 = 4'), expressions, or written notes—never `draw_equal_groups`.\n"
+            "- Use `add_boxes(count, label_prefix)` for empty containers/tanks (e.g., 4 empty tanks -> `add_boxes(count=4, label_prefix='Tank')`), "
+            "or `draw_equal_groups(group_count, items_per_group, label_prefix)` with `items_per_group=0` for empty groups.\n"
+            "- Never represent N empty containers by drawing 1 group with N items inside it.\n"
+            "- Use `draw_equal_groups(group_count, items_per_group, label_prefix)` in a single call for multiple equal groups (e.g., 3 tanks of 3 fish -> `group_count=3, items_per_group=3`).\n"
+            "- Use `plot_linear_equation`, `add_array`, or `add_number_line` for lines, grids, and number lines.\n"
+            "- Use `update_whiteboard_element`, `annotate_whiteboard_element`, `erase_whiteboard_element`, or `clear_whiteboard` with exact `element_id` values from `[Whiteboard Update]` or prior tool responses.\n"
+            "- Never claim you drew, updated, or erased something unless you actually called the tool and received `status: 'ok'`. If a tool returns `status: 'rejected'`, fix the arguments and retry."
         )
         if spec.representation_rules.strip():
             extra += f"\nRepresentation rules: {spec.representation_rules.strip()}"
@@ -275,30 +287,28 @@ class ADKLiveOrchestrator:
         spec: LiveSessionSpec,
         out_queue: asyncio.Queue[LiveOutboundFrame | object] | None,
     ) -> list[Any]:
-        """Return the ``NON_BLOCKING`` whiteboard tool when enabled and backed by DB + queue."""
+        """Return the blocking whiteboard toolset when enabled and backed by DB + queue."""
         if not spec.whiteboard_enabled or self._db is None or out_queue is None:
             return []
 
         async def _emit_board_update(payload: dict[str, Any]) -> None:
             await out_queue.put(LiveOutboundFrame(json_payload=payload, is_conversation_activity=True))
 
-        return [
-            build_live_whiteboard_tool(
-                LiveWhiteboardToolDeps(
-                    run_id=spec.run_id,
-                    student_id=spec.agent_id,
-                    database_service=self._db,
-                    on_board_updated=_emit_board_update,
-                )
+        return build_live_whiteboard_tools(
+            LiveWhiteboardToolDeps(
+                run_id=spec.run_id,
+                student_id=spec.agent_id,
+                database_service=self._db,
+                on_board_updated=_emit_board_update,
             )
-        ]
+        )
 
     def _build_app(
         self,
         spec: LiveSessionSpec,
         out_queue: asyncio.Queue[LiveOutboundFrame | object] | None = None,
     ) -> tuple[App, bool]:
-        """Build an ADK ``App`` wrapping the Live student agent and optional whiteboard tool."""
+        """Build an ADK ``App`` wrapping the Live student agent and optional whiteboard tools."""
         resolved_model = spec.model_name or settings.GEMINI_LIVE_MODEL
         live_model = self._create_live_model(resolved_model)
         model_client = getattr(live_model, "client", None)
@@ -307,8 +317,9 @@ class ADKLiveOrchestrator:
             if model_client is not None
             else settings.GEMINI_LIVE_BACKEND == GeminiLiveBackend.VERTEXAI
         )
+        effective_thinking = _resolve_live_thinking_level(spec)
         generate_content_config = (
-            types.GenerateContentConfig(thinking_config=build_thinking_config(spec.thinking_level))
+            types.GenerateContentConfig(thinking_config=build_thinking_config(effective_thinking))
             if supports_live_thinking_level(resolved_model)
             else None
         )
@@ -395,13 +406,14 @@ class ADKLiveOrchestrator:
             resumption_handle=spec.resumption_handle,
         )
         resolved_model = spec.model_name or settings.GEMINI_LIVE_MODEL
+        effective_thinking = _resolve_live_thinking_level(spec)
         trace_meta = {
             "scenario_id": spec.scenario_id,
             "scenario_name": spec.scenario_name,
             "agent_id": spec.agent_id,
             "agent_name": spec.agent_name,
             "model": resolved_model,
-            "thinking_level": spec.thinking_level.value,
+            "thinking_level": effective_thinking.value,
             "live_backend": (GeminiLiveBackend.VERTEXAI.value if is_vertexai else GeminiLiveBackend.AI_STUDIO.value),
             "whiteboard_enabled": spec.whiteboard_enabled,
         }
@@ -411,7 +423,7 @@ class ADKLiveOrchestrator:
             scenario_id=spec.scenario_id,
             agent_id=spec.agent_id,
             model=resolved_model,
-            thinking_level=spec.thinking_level.value,
+            thinking_level=effective_thinking.value,
             resumed=bool(spec.resumption_handle),
             whiteboard_enabled=spec.whiteboard_enabled,
         )

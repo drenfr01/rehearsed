@@ -40,7 +40,7 @@ def _describe_element_body(kind: str, label: str, el_id: str, owner: str, params
     return f"element '{label}' ({el_id}, {kind}, by {owner})"
 
 
-def _describe_element(el: dict[str, Any], *, is_focused: bool) -> str:
+def _describe_element(el: dict[str, Any], *, is_focused: bool, focused_by: str = "teacher") -> str:
     """Format a single structured element into concise mathematical prose."""
     el_id = str(el.get("id", "unknown"))
     kind = str(el.get("kind", ""))
@@ -51,7 +51,7 @@ def _describe_element(el: dict[str, Any], *, is_focused: bool) -> str:
 
     tags: list[str] = []
     if is_focused:
-        tags.append("pinned by teacher this turn")
+        tags.append("pinned by teacher this turn" if focused_by == "teacher" else f"focused by {focused_by} this turn")
     if params.get("highlighted"):
         tags.append("highlighted")
     if params.get("linked_concept"):
@@ -77,6 +77,7 @@ def narrate_board(
     *,
     current_turn_diff: Sequence[dict[str, Any]] = (),
     focused_element_id: str | None = None,
+    focused_by: str = "teacher",
     freehand_stroke_count: int = 0,
 ) -> str:
     """Compile a deterministic, cache-local summary of board state and current-turn changes."""
@@ -89,13 +90,14 @@ def narrate_board(
         for el in elements:
             is_focused = bool(focused_element_id and el.get("id") == focused_element_id)
             focused_found = focused_found or is_focused
-            described.append(_describe_element(el, is_focused=is_focused))
+            described.append(_describe_element(el, is_focused=is_focused, focused_by=focused_by))
         sections.append(f"Board contains {len(elements)} element(s): " + "; ".join(described) + ".")
 
     if current_turn_diff:
         sections.append("Current turn changes: " + _describe_diff(current_turn_diff) + ".")
     if focused_element_id and not focused_found:
-        sections.append(f"Teacher focused element '{focused_element_id}'.")
+        actor_label = "Teacher" if focused_by == "teacher" else focused_by.capitalize()
+        sections.append(f"{actor_label} focused element '{focused_element_id}'.")
     if freehand_stroke_count > 0:
         sections.append(f"Freehand ink strokes present: {freehand_stroke_count}.")
     return " ".join(sections)

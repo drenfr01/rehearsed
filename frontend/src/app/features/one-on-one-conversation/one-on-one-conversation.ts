@@ -205,7 +205,9 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   }
 
   protected onBoardMutated(): void {
-    this.geminiLive.scheduleWhiteboardSync(() => this.whiteboardRef()?.captureSnapshot() ?? null);
+    this.geminiLive.scheduleWhiteboardSync(
+      () => this.whiteboardRef()?.captureSnapshot('image/jpeg') ?? null,
+    );
   }
 
   protected onWhiteboardLoadError(message: string): void {

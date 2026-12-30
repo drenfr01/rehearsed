@@ -25,6 +25,7 @@ class TestScenarioSeedData:
         scenarios = load_scenario_data()
         assert len(scenarios) >= 2
         assert all(s.whiteboard_enabled is True for s in scenarios)
+        assert all(bool((s.representation_rules or "").strip()) for s in scenarios)
 
     def test_loader_defaults_whiteboard_enabled_to_true_when_omitted(self, tmp_path: Path):
         """YAML entries without whiteboard_enabled should default to True."""

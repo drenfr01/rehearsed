@@ -53,6 +53,7 @@ class _FakeLiveOrchestrator:
         self.received_queues: list[LiveRequestQueue] = []
         self.captured_audio: list[bytes] = []
         self.captured_texts: list[str] = []
+        self.captured_requests: list[tuple[str, object]] = []
 
     async def open_live_stream(
         self,
@@ -69,10 +70,12 @@ class _FakeLiveOrchestrator:
                 return
             if req.blob and req.blob.data:
                 self.captured_audio.append(req.blob.data)
+                self.captured_requests.append(("blob", (req.blob.mime_type, req.blob.data)))
             if req.content and req.content.parts:
                 for part in req.content.parts:
                     if part.text:
                         self.captured_texts.append(part.text)
+                        self.captured_requests.append(("text", (part.text, getattr(req, "partial", False))))
             if not self.hold_open:
                 await asyncio.sleep(0)
 
@@ -478,7 +481,7 @@ class TestGeminiLiveWebSocket:
                 assert setup_msg["type"] == "setup_complete"
                 assert setup_msg["whiteboard_enabled"] is True
 
-                img_b64 = base64.b64encode(b"live-webp-bytes").decode("ascii")
+                img_b64 = base64.b64encode(b"live-jpeg-bytes").decode("ascii")
                 ws.send_json(
                     {
                         "type": "whiteboard_update",
@@ -490,13 +493,29 @@ class TestGeminiLiveWebSocket:
                         "freehand_changed": True,
                         "focused_element_id": "el_live_1",
                         "snapshot_base64": img_b64,
-                        "snapshot_mime_type": "image/webp",
+                        "snapshot_mime_type": "image/jpeg",
                     }
                 )
                 wb_ack = ws.receive_json()
                 assert wb_ack["type"] == "whiteboard_update"
                 assert wb_ack["board_version"] == 1
                 assert wb_ack["snapshot_file"] is not None
+
+                # Structured-only edit (freehand_changed=False) with snapshot also streams image before silent text
+                struct_img_b64 = base64.b64encode(b"live-struct-jpeg").decode("ascii")
+                ws.send_json(
+                    {
+                        "type": "whiteboard_update",
+                        "base_version": 1,
+                        "board_diff": [{"action": "add_box", "element_id": "el_live_2", "label": "Tank 2"}],
+                        "freehand_changed": False,
+                        "snapshot_base64": struct_img_b64,
+                        "snapshot_mime_type": "image/jpeg",
+                    }
+                )
+                wb_ack_2 = ws.receive_json()
+                assert wb_ack_2["type"] == "whiteboard_update"
+                assert wb_ack_2["board_version"] == 2
 
                 ws.send_json(
                     {
@@ -507,14 +526,25 @@ class TestGeminiLiveWebSocket:
                 )
                 conflict = ws.receive_json()
                 assert conflict["type"] == "whiteboard_conflict"
-                assert conflict["board_version"] == 1
+                assert conflict["board_version"] == 2
 
+                ws.send_json({"type": "text", "content": "What do you see?"})
                 ws.send_json({"type": "end"})
                 with pytest.raises(WebSocketDisconnect):
                     ws.receive_text()
 
-            assert any("[Whiteboard Update]" in t for t in fake.captured_texts)
-            assert b"live-webp-bytes" in fake.captured_audio
+            wb_reqs = [
+                r
+                for r in fake.captured_requests
+                if r[0] == "blob" or (r[0] == "text" and "[Whiteboard Update]" in r[1][0])
+            ]
+            # Each snapshot blob must arrive BEFORE its silent (partial=True) [Whiteboard Update] text
+            assert wb_reqs[0] == ("blob", ("image/jpeg", b"live-jpeg-bytes"))
+            assert wb_reqs[1][0] == "text" and wb_reqs[1][1][1] is True
+            assert wb_reqs[2] == ("blob", ("image/jpeg", b"live-struct-jpeg"))
+            assert wb_reqs[3][0] == "text" and wb_reqs[3][1][1] is True
+            # Explicit chat text still completes the turn (partial=False)
+            assert ("text", ("What do you see?", False)) in fake.captured_requests
         finally:
             app.dependency_overrides.pop(get_live_orchestrator, None)
             app.dependency_overrides.pop(get_artifact_service, None)

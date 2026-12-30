@@ -46,3 +46,20 @@ class TestBuildLogHandlers:
         assert len(handlers) == 2
         assert any(isinstance(h, JsonlFileHandler) for h in handlers)
         assert any(isinstance(h, logging.StreamHandler) and not isinstance(h, JsonlFileHandler) for h in handlers)
+
+
+@pytest.mark.unit
+class TestQuietNoisyLoggers:
+    """Clamp verbose third-party SDK and WebSocket loggers so DEBUG stays readable."""
+
+    def test_clamps_websockets_and_adk_loggers_to_info(self) -> None:
+        from app.core.logging import _quiet_noisy_loggers
+
+        for name in ("websockets", "google_adk", "google_genai"):
+            logging.getLogger(name).setLevel(logging.DEBUG)
+
+        _quiet_noisy_loggers()
+
+        assert logging.getLogger("websockets").level == logging.INFO
+        assert logging.getLogger("google_adk").level == logging.INFO
+        assert logging.getLogger("google_genai").level == logging.INFO

@@ -56,12 +56,12 @@ jobs:
       - name: Run linter with ruff
         working-directory: backend
         run: |
-          uv run ruff check app tests evals scripts/export_openapi.py migrations/env.py
-          uv run ruff check --select S101 --ignore-noqa app evals scripts/export_openapi.py
+          uv run ruff check app tests evals scripts/export_openapi.py scripts/run_e2e_server.py migrations/env.py
+          uv run ruff check --select S101 --ignore-noqa app evals scripts/export_openapi.py scripts/run_e2e_server.py
 
       - name: Check formatting with ruff
         working-directory: backend
-        run: uv run ruff format --check app tests evals scripts/export_openapi.py migrations/env.py
+        run: uv run ruff format --check app tests evals scripts/export_openapi.py scripts/run_e2e_server.py migrations/env.py
 
       - name: Byte compile python to check for syntax errors
         working-directory: backend/app
@@ -69,11 +69,11 @@ jobs:
 
       - name: Run type check with ty
         working-directory: backend
-        run: uv run ty check --force-exclude app evals scripts/export_openapi.py
+        run: uv run ty check --force-exclude app evals scripts/export_openapi.py scripts/run_e2e_server.py
 
       - name: Run cognitive complexity check with complexipy
         working-directory: backend
-        run: uv run complexipy app evals scripts/export_openapi.py
+        run: uv run complexipy app evals scripts/export_openapi.py scripts/run_e2e_server.py
 
       - name: Check import architecture contracts
         working-directory: backend

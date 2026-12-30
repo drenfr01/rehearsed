@@ -18,6 +18,7 @@ from app.core.adk.live_orchestrator import (
     LiveOutboundFrame,
     LiveSessionSpec,
     build_live_run_config,
+    safe_agent_name,
     translate_live_event,
 )
 from app.core.adk.models import (
@@ -144,6 +145,7 @@ __all__ = [
     "resolve_agent_config",
     "resolve_event_speaker",
     "route_student_with_llm",
+    "safe_agent_name",
     "setup_adk_telemetry",
     "strip_historical_images_callback",
     "strip_markdown_json_fence",

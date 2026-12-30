@@ -132,7 +132,10 @@
             <ng-container matColumnDef="personality_description">
               <th mat-header-cell *matHeaderCellDef>Description</th>
               <td mat-cell *matCellDef="let personality" class="description-cell">
-                <div class="description-content">{{ personality.personality_description }}</div>
+                <div
+                  class="description-content"
+                  [innerHTML]="personality.personality_description | markdown"
+                ></div>
               </td>
             </ng-container>
 

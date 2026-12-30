@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import asc, or_
+from sqlalchemy import asc, delete, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -10,6 +10,7 @@ from app.core.logging import logger
 from app.models.agent import Agent
 from app.models.feedback import Feedback
 from app.models.scenario import Scenario
+from app.models.simulation import SimulationSession
 from app.services.database.exceptions import EntityNotFoundError
 from app.services.database.params import ScenarioCreateData, ScenarioUpdateData
 
@@ -84,12 +85,17 @@ class ScenarioRepository:
         return scenario
 
     async def delete_scenario(self, scenario_id: int) -> bool:
-        """Delete a scenario by ID, returning False if missing."""
+        """Delete a scenario and its child agents/feedback atomically, returning False if missing."""
         scenario = await self._session.get(Scenario, scenario_id)
         if not scenario:
             return False
 
-        await self._session.delete(scenario)
+        await self._session.execute(
+            update(SimulationSession).where(col(SimulationSession.scenario_id) == scenario_id).values(scenario_id=None)
+        )
+        await self._session.execute(delete(Agent).where(col(Agent.scenario_id) == scenario_id))
+        await self._session.execute(delete(Feedback).where(col(Feedback.scenario_id) == scenario_id))
+        await self._session.execute(delete(Scenario).where(col(Scenario.id) == scenario_id))
         await self._session.flush()
         logger.info("scenario_deleted", scenario_id=scenario_id)
         return True

@@ -97,8 +97,12 @@
                   matInput
                   [formField]="voiceForm.prompt"
                   rows="3"
-                  placeholder="Describe speaker age, timbre, accent, and cadence (e.g., Confident 13-year-old boy with a clear American accent and casual middle-school classroom tone)"
+                  placeholder="A young adult male speaker with a light, bright tenor voice, a crisp British London accent, and a hesitant, thoughtful, curious conversational cadence."
                 ></textarea>
+                <mat-hint>
+                  Include gender, vocal register, accent, and cadence directly in this prompt (avoid
+                  explicit minor ages like "13-year-old", which Vertex AI filters may reject).
+                </mat-hint>
                 @for (err of voiceForm.prompt().errors(); track err.kind) {
                   <mat-error>{{ err.message }}</mat-error>
                 }
@@ -129,35 +133,6 @@
                     }
                   </mat-select>
                 </mat-form-field>
-
-                <mat-form-field appearance="outline">
-                  <mat-label>Gender Hint (Optional)</mat-label>
-                  <mat-select [formField]="voiceForm.gender">
-                    <mat-option value="">-- Unspecified --</mat-option>
-                    @for (option of genderOptions; track option) {
-                      <mat-option [value]="option">{{ option }}</mat-option>
-                    }
-                  </mat-select>
-                </mat-form-field>
-
-                <mat-form-field appearance="outline">
-                  <mat-label>Pitch Hint (Optional)</mat-label>
-                  <mat-select [formField]="voiceForm.pitch">
-                    <mat-option value="">-- Unspecified --</mat-option>
-                    @for (option of pitchOptions; track option) {
-                      <mat-option [value]="option">{{ option }}</mat-option>
-                    }
-                  </mat-select>
-                </mat-form-field>
-
-                <mat-form-field appearance="outline">
-                  <mat-label>Accent (Optional)</mat-label>
-                  <input
-                    matInput
-                    [formField]="voiceForm.accent"
-                    placeholder="e.g., American, British"
-                  />
-                </mat-form-field>
               </div>
 
               <div class="form-actions">
@@ -167,10 +142,19 @@
                   type="submit"
                   [disabled]="voiceForm().invalid() || isCreating()"
                 >
-                  <mat-icon>auto_awesome</mat-icon>
+                  <mat-icon>{{ isCreating() ? 'hourglass_top' : 'auto_awesome' }}</mat-icon>
                   {{ isCreating() ? 'Designing Voice...' : 'Create & Audition Voice' }}
                 </button>
               </div>
+
+              @if (isCreating()) {
+                <div class="design-progress" role="status" aria-live="polite">
+                  <mat-progress-bar mode="indeterminate" />
+                  <span class="progress-label">
+                    Generating custom voice persona with Vertex AI. This can take several seconds...
+                  </span>
+                </div>
+              }
             </form>
           </mat-card-content>
         </mat-card>
@@ -186,6 +170,18 @@
           <p>Loading voices...</p>
         </div>
       } @else {
+        @if (previewingVoiceId() !== null || deletingVoiceId() !== null) {
+          <div class="table-progress" role="status" aria-live="polite">
+            <mat-progress-bar mode="indeterminate" />
+            <span class="progress-label">
+              {{
+                deletingVoiceId() !== null
+                  ? 'Deleting custom voice...'
+                  : 'Synthesizing voice preview...'
+              }}
+            </span>
+          </div>
+        }
         <div class="table-container">
           <table mat-table [dataSource]="voices()" class="voices-table">
             <ng-container matColumnDef="label">
@@ -266,7 +262,11 @@
                   "
                 >
                   <mat-icon>{{
-                    playingKey() === 'voice-' + voice.id ? 'stop' : 'play_arrow'
+                    previewingVoiceId() === voice.id
+                      ? 'hourglass_top'
+                      : playingKey() === 'voice-' + voice.id
+                        ? 'stop'
+                        : 'play_arrow'
                   }}</mat-icon>
                 </button>
 

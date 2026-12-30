@@ -7,7 +7,6 @@ from typing import Any, cast
 
 from google import genai
 
-from app.core.adk.models import build_vertex_client
 from app.core.config import settings
 from app.models.agent import VoicePitch
 
@@ -67,7 +66,6 @@ def _build_voice_create_payload(spec: VoiceDesignSpec) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "type": "prompted",
         "display_name": spec.display_name.strip(),
-        "model": spec.model_name or settings.TTS_VOICE_DESIGN_MODEL,
         "prompted": prompted,
     }
     optional_fields = {
@@ -93,6 +91,8 @@ class GeminiVoiceDesignService:
     def client(self) -> genai.Client:
         """Return the shared Vertex ``genai.Client``, constructing it lazily if needed."""
         if self._genai_client is None:
+            from app.core.adk.models import build_vertex_client
+
             self._genai_client = build_vertex_client(location=settings.TTS_LOCATION)
         return self._genai_client
 

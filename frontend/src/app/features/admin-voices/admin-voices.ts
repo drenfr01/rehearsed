@@ -7,16 +7,12 @@ import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import {
-  AgentVoiceResponse,
-  CustomVoiceCreateRequest,
-  CustomVoiceCreateResponse,
-  VoicePitch,
-} from '@core/api';
+import { AgentVoiceResponse, CustomVoiceCreateRequest, CustomVoiceCreateResponse } from '@core/api';
 import { AdminService } from '@core/services/admin.service';
 import { AudioPreviewService } from '@core/services/audio-preview.service';
 import { formatVoiceLabel } from '@core/utils/format.util';
@@ -32,9 +28,6 @@ interface CustomVoiceFormModel {
   display_name: string;
   prompt: string;
   base_voice: string;
-  gender: string;
-  pitch: VoicePitch | '';
-  accent: string;
   live_fallback_voice_name: string;
 }
 
@@ -45,14 +38,8 @@ const EMPTY_FORM_MODEL: CustomVoiceFormModel = {
   display_name: '',
   prompt: '',
   base_voice: '',
-  gender: '',
-  pitch: '',
-  accent: '',
   live_fallback_voice_name: '',
 };
-
-const GENDER_OPTIONS: readonly string[] = ['female', 'male', 'neutral'];
-const PITCH_OPTIONS: readonly VoicePitch[] = ['low', 'medium', 'high'];
 
 @Component({
   selector: 'app-admin-voices',
@@ -65,6 +52,7 @@ const PITCH_OPTIONS: readonly VoicePitch[] = ['low', 'medium', 'high'];
     MatCardModule,
     MatFormFieldModule,
     MatInputModule,
+    MatProgressBarModule,
     MatSelectModule,
     MatSnackBarModule,
     MatTooltipModule,
@@ -93,8 +81,6 @@ export class AdminVoices {
   readonly previewText = signal(DEFAULT_PREVIEW_LINE);
   readonly playingKey = this.audioPreview.playingKey;
 
-  protected readonly genderOptions = GENDER_OPTIONS;
-  protected readonly pitchOptions = PITCH_OPTIONS;
   protected readonly displayedColumns: string[] = [
     'label',
     'voice_type',
@@ -234,9 +220,6 @@ export class AdminVoices {
       display_name: value.display_name.trim(),
       prompt: value.prompt.trim(),
       base_voice: value.base_voice.trim() || null,
-      gender: value.gender.trim() || null,
-      pitch: value.pitch || null,
-      accent: value.accent.trim() || null,
       live_fallback_voice_name: value.live_fallback_voice_name.trim() || null,
     };
   }

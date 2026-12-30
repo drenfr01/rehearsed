@@ -128,6 +128,7 @@ class TestGeminiVoiceDesignService:
         call = fake_voices.create.call_args
         assert call.kwargs["store"] is True
         voice_payload = call.kwargs["voice"]
+        assert "model" not in voice_payload
         assert voice_payload["type"] == "prompted"
         assert voice_payload["display_name"] == "Sage (8th Grader)"
         assert voice_payload["prompted"] == {

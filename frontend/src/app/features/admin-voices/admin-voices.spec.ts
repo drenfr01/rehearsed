@@ -82,12 +82,10 @@ describe('AdminVoices', () => {
 
     component.openCreateForm();
     component.formModel.set({
-      display_name: 'Sage (8th Grader)',
-      prompt: 'Thoughtful 13-year-old girl with a clear American accent and curious tone.',
+      display_name: 'Sage (Youthful)',
+      prompt:
+        'A young adult female speaker with a warm, bright voice, a clear American accent, and a thoughtful, curious conversational cadence.',
       base_voice: 'Puck',
-      gender: 'female',
-      pitch: 'high',
-      accent: 'American',
       live_fallback_voice_name: 'Puck',
     });
 
@@ -96,25 +94,21 @@ describe('AdminVoices', () => {
     const req = httpTesting.expectOne(VOICES_URL);
     expect(req.request.method).toBe('POST');
     expect(req.request.body).toEqual({
-      display_name: 'Sage (8th Grader)',
-      prompt: 'Thoughtful 13-year-old girl with a clear American accent and curious tone.',
+      display_name: 'Sage (Youthful)',
+      prompt:
+        'A young adult female speaker with a warm, bright voice, a clear American accent, and a thoughtful, curious conversational cadence.',
       base_voice: 'Puck',
-      gender: 'female',
-      pitch: 'high',
-      accent: 'American',
       live_fallback_voice_name: 'Puck',
     });
 
     const created: CustomVoiceCreateResponse = {
       id: 3,
       voice_name: 'voice_sage_02',
-      display_name: 'Sage (8th Grader)',
+      display_name: 'Sage (Youthful)',
       voice_type: 'prompted',
-      prompt: 'Thoughtful 13-year-old girl with a clear American accent and curious tone.',
+      prompt:
+        'A young adult female speaker with a warm, bright voice, a clear American accent, and a thoughtful, curious conversational cadence.',
       base_voice: 'Puck',
-      gender: 'female',
-      pitch: 'high',
-      accent: 'American',
       live_fallback_voice_name: 'Puck',
       sample_audio_base64: btoa('RIFFsampleWAVE'),
       sample_audio_mime_type: 'audio/wav',

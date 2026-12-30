@@ -75,6 +75,24 @@
   justify-content: flex-start;
 }
 
+.design-progress,
+.table-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.table-progress {
+  margin-bottom: 12px;
+}
+
+.progress-label {
+  font-size: 13px;
+  color: #1565c0;
+  font-weight: 500;
+}
+
 .table-card {
   margin-top: 20px;
 }

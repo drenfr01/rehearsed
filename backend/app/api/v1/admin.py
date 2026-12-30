@@ -3,6 +3,7 @@
 import base64
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from google.genai import _interactions_errors
 from google.genai.errors import APIError
 
 from app.api.v1.deps import (
@@ -540,11 +541,26 @@ async def _validate_live_fallback_voice(uow: UnitOfWork, fallback_name: str | No
     return voice.voice_name
 
 
+_VOICE_API_ERRORS = (APIError, _interactions_errors.APIError, RuntimeError)
+
+
+def _extract_voice_bad_request_detail(exc: _interactions_errors.BadRequestError) -> str:
+    """Return a clean human-readable message from a Vertex AI Voices 400 error."""
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        error_obj = body.get("error")
+        if isinstance(error_obj, dict) and isinstance(error_obj.get("message"), str):
+            return error_obj["message"]
+        if isinstance(body.get("message"), str):
+            return body["message"]
+    return "Voice generation request was rejected by Vertex AI. Try rephrasing the prompt."
+
+
 async def _cleanup_provider_voice_quietly(voice_designer: VoiceDesigner, voice_id: str) -> None:
     """Best-effort delete of a freshly created provider voice if DB persistence fails."""
     try:
         await voice_designer.delete_voice(voice_id)
-    except (APIError, RuntimeError) as cleanup_exc:
+    except _VOICE_API_ERRORS as cleanup_exc:
         logger.warning("custom_voice_orphan_cleanup_failed", voice_id=voice_id, error=str(cleanup_exc))
 
 
@@ -581,7 +597,11 @@ async def create_custom_voice(
     )
     try:
         designed = await voice_designer.create_prompted_voice(spec)
-    except (APIError, RuntimeError) as exc:
+    except _interactions_errors.BadRequestError as exc:
+        detail = _extract_voice_bad_request_detail(exc)
+        logger.warning("admin_create_custom_voice_rejected", admin_id=admin_user.id, error=detail)
+        raise HTTPException(status_code=400, detail=detail) from exc
+    except _VOICE_API_ERRORS as exc:
         logger.error("admin_create_custom_voice_failed", admin_id=admin_user.id, error=str(exc))
         raise HTTPException(status_code=502, detail="Failed to design custom voice with Vertex AI") from exc
 
@@ -670,7 +690,7 @@ async def delete_custom_voice(
         )
     try:
         await voice_designer.delete_voice(voice.voice_name)
-    except (APIError, RuntimeError) as exc:
+    except _VOICE_API_ERRORS as exc:
         logger.error("admin_delete_custom_voice_failed", admin_id=admin_user.id, voice_id=voice_id, error=str(exc))
         raise HTTPException(status_code=502, detail="Failed to delete custom voice from Vertex AI") from exc
 

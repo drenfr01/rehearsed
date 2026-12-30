@@ -27,9 +27,24 @@ resource "google_cloud_run_v2_service" "backend" {
         mount_path = "/cloudsql"
       }
 
-      env {
-        name  = "APP_ENV"
-        value = var.environment
+      dynamic "env" {
+        for_each = local.shared_db_env
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+      dynamic "env" {
+        for_each = local.shared_db_secret_env
+        content {
+          name = env.key
+          value_source {
+            secret_key_ref {
+              secret  = env.value
+              version = "latest"
+            }
+          }
+        }
       }
       env {
         name  = "ALLOWED_ORIGINS"
@@ -40,25 +55,12 @@ resource "google_cloud_run_v2_service" "backend" {
         value = google_storage_bucket.artifacts.name
       }
       env {
-        name  = "POSTGRES_HOST"
-        value = var.cloud_sql_connection_name
+        name  = "GOOGLE_CLOUD_PROJECT"
+        value = var.project_id
       }
       env {
-        name  = "POSTGRES_DB"
-        value = var.postgres_db
-      }
-      env {
-        name  = "POSTGRES_USER"
-        value = var.postgres_user
-      }
-      env {
-        name = "POSTGRES_PASSWORD"
-        value_source {
-          secret_key_ref {
-            secret  = var.postgres_password_secret
-            version = "latest"
-          }
-        }
+        name  = "GOOGLE_CLOUD_LOCATION"
+        value = var.region
       }
       env {
         name = "JWT_SECRET_KEY"

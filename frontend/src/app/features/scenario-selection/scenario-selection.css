@@ -126,14 +126,25 @@
   line-height: 1.5;
 }
 
+/* Card Actions */
+.scenario-card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: auto;
+}
+
 /* View Details Button */
 .view-details-button {
   width: 100%;
-  margin-top: auto;
   padding: 0.75rem 1.5rem;
   font-size: 1rem;
   font-weight: 500;
   border-radius: 4px;
+}
+
+.copy-scenario-button {
+  width: 100%;
 }
 
 .view-details-button[color='primary'] {

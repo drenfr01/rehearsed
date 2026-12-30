@@ -10,7 +10,7 @@ from sqlmodel import col, select
 from app.core.config import compute_research_subject_id, settings
 from app.models.agent import Agent
 from app.models.agent_llm_config import AgentLlmConfig, AgentType, ThinkingLevel
-from app.models.feedback import Feedback
+from app.models.feedback import Feedback, FeedbackType
 from app.models.llm_model import LlmModel
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
@@ -19,6 +19,7 @@ from app.models.simulation import (
     InlineFeedbackStatus,
     OrchestratorBackend,
     SimulationMode,
+    SimulationSession,
     TurnIdempotency,
     TurnStatus,
     WhiteboardActor,
@@ -26,6 +27,7 @@ from app.models.simulation import (
     WhiteboardState,
 )
 from app.models.user import User
+from app.services.database.simulation_session import SimulationSessionRepository
 from app.utils.auth import create_access_token
 
 
@@ -78,9 +80,7 @@ class TestSimulationSessionsApi:
 
     async def test_unauthenticated_requests_return_401(self, async_client: AsyncClient, test_scenario: Scenario):
         """All /sessions endpoints require valid authentication."""
-        assert (
-            await async_client.post("/api/v1/sessions", json={"scenario_id": test_scenario.id})
-        ).status_code == 401
+        assert (await async_client.post("/api/v1/sessions", json={"scenario_id": test_scenario.id})).status_code == 401
         assert (await async_client.get("/api/v1/sessions")).status_code == 401
         assert (await async_client.get("/api/v1/sessions/missing-id")).status_code == 401
         assert (await async_client.delete("/api/v1/sessions/missing-id")).status_code == 401
@@ -93,9 +93,11 @@ class TestSimulationSessionsApi:
         test_user: User,
         test_scenario: Scenario,
         test_agent: Agent,
+        monkeypatch: pytest.MonkeyPatch,
     ):
         """POST /sessions creates a run with frozen snapshots, provenance fields, and whiteboard state."""
         assert test_user.id is not None
+        monkeypatch.setattr(settings, "ALLOW_ADK_ORCHESTRATOR", True)
         await _seed_llm_config_for_snapshot(db_session)
 
         test_scenario.whiteboard_enabled = True
@@ -105,7 +107,7 @@ class TestSimulationSessionsApi:
         db_session.add(test_scenario)
 
         fb = Feedback(
-            feedback_type="inline",
+            feedback_type=FeedbackType.INLINE,
             scenario_id=test_scenario.id,
             objective="Check student reasoning",
             instructions="Prompt gently",
@@ -175,9 +177,7 @@ class TestSimulationSessionsApi:
         assert resp.status_code == 201
         run_id = resp.json()["id"]
 
-        wb_result = await db_session.execute(
-            select(WhiteboardState).where(col(WhiteboardState.session_id) == run_id)
-        )
+        wb_result = await db_session.execute(select(WhiteboardState).where(col(WhiteboardState.session_id) == run_id))
         assert wb_result.scalars().first() is None
 
     async def test_list_get_and_delete_session_cascades_children(
@@ -334,3 +334,137 @@ class TestSimulationSessionsApi:
         listed = await async_client.get("/api/v1/sessions", headers=authenticated_headers)
         returned_ids = {r["id"] for r in listed.json()}
         assert {id_1, id_2}.issubset(returned_ids)
+
+    async def test_langgraph_backend_rejected_on_create(
+        self,
+        async_client: AsyncClient,
+        authenticated_headers: dict[str, str],
+        test_scenario: Scenario,
+    ):
+        """Retired langgraph backend cannot be selected on new simulation runs; default is adk."""
+        rejected = await async_client.post(
+            "/api/v1/sessions",
+            headers=authenticated_headers,
+            json={
+                "scenario_id": test_scenario.id,
+                "orchestrator_backend": OrchestratorBackend.LANGGRAPH.value,
+            },
+        )
+        assert rejected.status_code == 400
+        assert "retired" in rejected.json()["detail"].lower()
+
+        default_resp = await async_client.post(
+            "/api/v1/sessions",
+            headers=authenticated_headers,
+            json={"scenario_id": test_scenario.id},
+        )
+        assert default_resp.status_code == 201
+        assert default_resp.json()["orchestrator_backend"] == OrchestratorBackend.ADK.value
+
+    async def test_list_sessions_paginates_and_omits_heavy_snapshots(
+        self,
+        async_client: AsyncClient,
+        authenticated_headers: dict[str, str],
+        test_scenario: Scenario,
+    ):
+        """GET /sessions supports limit/offset pagination and returns lightweight summary DTOs."""
+        for _ in range(3):
+            resp = await async_client.post(
+                "/api/v1/sessions",
+                headers=authenticated_headers,
+                json={"scenario_id": test_scenario.id},
+            )
+            assert resp.status_code == 201
+
+        page_1 = await async_client.get("/api/v1/sessions?limit=2&offset=0", headers=authenticated_headers)
+        page_2 = await async_client.get("/api/v1/sessions?limit=2&offset=2", headers=authenticated_headers)
+        assert page_1.status_code == 200
+        assert page_2.status_code == 200
+        assert len(page_1.json()) == 2
+        assert len(page_2.json()) == 1
+        assert "scenario_snapshot" not in page_1.json()[0]
+        assert "resolved_llm_config" not in page_1.json()[0]
+
+    async def test_deleting_user_cascades_and_deleting_scenario_preserves_run_snapshot(
+        self,
+        async_client: AsyncClient,
+        authenticated_headers: dict[str, str],
+        admin_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_user: User,
+        test_scenario: Scenario,
+    ):
+        """Deleting a scenario nulls scenario_id (keeping snapshot); deleting a user cascades runs."""
+        create_resp = await async_client.post(
+            "/api/v1/sessions",
+            headers=authenticated_headers,
+            json={"scenario_id": test_scenario.id},
+        )
+        assert create_resp.status_code == 201
+        run_id = create_resp.json()["id"]
+
+        await db_session.delete(test_scenario)
+        await db_session.commit()
+
+        preserved = await db_session.get(SimulationSession, run_id)
+        assert preserved is not None
+        assert preserved.scenario_id is None
+        assert preserved.scenario_snapshot["scenario"]["name"] == "Test Scenario"
+
+        del_user_resp = await async_client.delete(f"/api/v1/admin/users/{test_user.id}", headers=admin_headers)
+        assert del_user_resp.status_code == 200
+
+        db_session.expire_all()
+        assert await db_session.get(SimulationSession, run_id) is None
+
+    async def test_malformed_initial_whiteboard_state_validation_and_guard(
+        self,
+        async_client: AsyncClient,
+        admin_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_user: User,
+        test_scenario: Scenario,
+    ):
+        """Scenario creation rejects malformed initial_whiteboard_state; repo guard normalizes bad JSON."""
+        base_payload = {
+            "name": "Whiteboard Test Scenario",
+            "description": "A valid scenario description.",
+            "overview": "A valid scenario overview.",
+            "system_instructions": "Valid system instructions.",
+            "initial_prompt": "Hello class!",
+            "teaching_objectives": "Validate whiteboard state",
+        }
+        null_elements = await async_client.post(
+            "/api/v1/admin/scenarios",
+            headers=admin_headers,
+            json={**base_payload, "initial_whiteboard_state": {"elements": None}},
+        )
+        assert null_elements.status_code == 422
+
+        string_elements = await async_client.post(
+            "/api/v1/admin/scenarios",
+            headers=admin_headers,
+            json={**base_payload, "initial_whiteboard_state": {"elements": "not-a-list"}},
+        )
+        assert string_elements.status_code == 422
+
+        run = SimulationSession(
+            id=str(uuid.uuid4()),
+            user_id=test_user.id,
+            scenario_id=test_scenario.id,
+            mode=SimulationMode.CLASSROOM,
+            scenario_snapshot={},
+            orchestrator_backend=OrchestratorBackend.LANGGRAPH,
+            research_subject_id=compute_research_subject_id(test_user.id),
+            app_version="test",
+            prompt_template_version="v1",
+            resolved_llm_config={},
+        )
+        db_session.add(run)
+        await db_session.flush()
+        state = await SimulationSessionRepository(db_session).init_whiteboard_state(
+            run.id,
+            {"elements": None, "freehand_strokes": "bad"},
+        )
+        assert state.elements == []
+        assert state.freehand_strokes == []

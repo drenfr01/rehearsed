@@ -1,10 +1,9 @@
 """Alembic migration environment configuration."""
 
-import os
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import create_engine, pool
+from sqlalchemy import engine_from_config, pool
 from sqlmodel import SQLModel
 
 # Register all SQLModel table definitions on SQLModel.metadata.
@@ -17,7 +16,7 @@ if config.config_file_name is not None:
 
 target_metadata = SQLModel.metadata
 
-# LangGraph checkpoint tables are managed outside Alembic.
+# Historical LangGraph checkpoint tables left unmanaged in Postgres after PR 6f retirement.
 EXCLUDED_TABLES = frozenset(
     {
         "checkpoints",
@@ -35,31 +34,18 @@ def include_object(object_, name, type_, reflected, compare_to):
     return not (type_ == "table" and name in EXCLUDED_TABLES)
 
 
-def _normalize_sync_url(raw_url: str) -> str:
-    """Ensure Postgres URLs use the installed psycopg2 sync driver without importing app settings."""
-    if raw_url.startswith("postgresql+asyncpg://"):
-        return raw_url.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
-    if raw_url.startswith("postgresql://"):
-        return raw_url.replace("postgresql://", "postgresql+psycopg2://", 1)
-    return raw_url
+def get_database_url() -> str:
+    """Resolve the database URL for migrations without eagerly loading app Settings."""
+    from app.core.database_url import resolve_database_url_from_env
 
-
-def get_database_url():
-    """Resolve the sync database URL for migrations without eagerly loading app Settings."""
-    override = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
-    if override:
-        return _normalize_sync_url(override)
-    from app.services.database import build_database_url
-
-    return build_database_url(async_driver=False)
+    return resolve_database_url_from_env()
 
 
 def run_migrations_offline() -> None:
     """Run migrations in offline mode using SQL script output."""
     url = get_database_url()
-    url_str = url.render_as_string(hide_password=False) if hasattr(url, "render_as_string") else str(url)
     context.configure(
-        url=url_str,
+        url=url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -74,13 +60,21 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     """Run migrations in online mode against a live database connection."""
-    connectable = create_engine(get_database_url(), poolclass=pool.NullPool)
+    configuration = config.get_section(config.config_ini_section, {})
+    configuration["sqlalchemy.url"] = get_database_url()
+
+    connectable = engine_from_config(
+        configuration,
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+    )
 
     with connectable.connect() as connection:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
             include_object=include_object,
+            include_schemas=False,
             compare_type=True,
         )
 

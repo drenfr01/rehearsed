@@ -11,6 +11,7 @@ from google.genai import types
 from app.core.adk.types import HistorySummary, StudentProfile
 from app.core.adk.voice_ingress import (
     VoiceIngressRequest,
+    normalize_audio_mime_type,
     transcribe_and_route_audio,
 )
 from app.models.agent_llm_config import ThinkingLevel
@@ -31,9 +32,15 @@ def _mock_client(text: str) -> MagicMock:
 
 @pytest.mark.unit
 class TestVoiceIngress:
-    """Verify single-call JSON schema, minimal thinking config, and ID sanitization."""
+    """Verify MIME normalization, JSON schema, safe parsing, and student fallback."""
 
-    async def test_transcribe_and_route_valid_student(self):
+    def test_normalize_audio_mime_type_strips_codecs_and_rejects_invalid(self):
+        assert normalize_audio_mime_type("audio/webm;codecs=opus") == "audio/webm"
+        assert normalize_audio_mime_type("AUDIO/MP4; codecs=mp4a.40.2") == "audio/mp4"
+        with pytest.raises(ValueError, match="Unsupported audio MIME type"):
+            normalize_audio_mime_type("application/pdf")
+
+    async def test_transcribe_and_route_valid_student_with_codecs_mime(self):
         payload = json.dumps(
             {
                 "utterance_text": "Sage, why are those lines parallel?",
@@ -45,7 +52,7 @@ class TestVoiceIngress:
         result = await transcribe_and_route_audio(
             VoiceIngressRequest(
                 audio_bytes=b"fake-webm-bytes",
-                mime_type="audio/webm",
+                mime_type="audio/webm;codecs=opus",
                 model_name="gemini-helium",
                 thinking_level=ThinkingLevel.MINIMAL,
                 students=_STUDENTS,
@@ -61,9 +68,37 @@ class TestVoiceIngress:
         call_kwargs = client.aio.models.generate_content.call_args.kwargs
         assert call_kwargs["model"] == "gemini-helium"
         assert call_kwargs["config"].response_mime_type == "application/json"
-        assert call_kwargs["config"].max_output_tokens == 256
+        assert call_kwargs["config"].max_output_tokens == 512
         assert call_kwargs["config"].thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
-        assert call_kwargs["contents"][0].inline_data.data == b"fake-webm-bytes"
+        assert call_kwargs["contents"][0].inline_data.mime_type == "audio/webm"
+        assert "Look at the graph." in call_kwargs["contents"][1].text
+
+    async def test_display_name_fallback_and_malformed_json_safety(self):
+        name_payload = json.dumps({"utterance_text": "Sage?", "target_student_id": "sage"})
+        result = await transcribe_and_route_audio(
+            VoiceIngressRequest(
+                audio_bytes=b"audio",
+                mime_type="audio/webm",
+                model_name="gemini-helium",
+                thinking_level=ThinkingLevel.MINIMAL,
+                students=_STUDENTS,
+            ),
+            client=_mock_client(name_payload),
+        )
+        assert result.target_student_id == "student_2_sage"
+
+        truncated = await transcribe_and_route_audio(
+            VoiceIngressRequest(
+                audio_bytes=b"audio",
+                mime_type="audio/webm",
+                model_name="gemini-helium",
+                thinking_level=ThinkingLevel.MINIMAL,
+                students=_STUDENTS,
+            ),
+            client=_mock_client('{"utterance_text": "trunc'),
+        )
+        assert truncated.utterance_text == ""
+        assert truncated.target_student_id is None
 
     async def test_unknown_target_student_id_sanitized_to_none(self):
         payload = json.dumps(

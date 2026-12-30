@@ -1,7 +1,7 @@
 """add active_live_connection table for multi-instance Live WS leases and rate limits
 
 Revision ID: e9a4c7d21f03
-Revises: c4b8e2f19a01
+Revises: f1a2b3c4d5e6
 Create Date: 2026-12-28 04:00:00.000000
 """
 
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "e9a4c7d21f03"
-down_revision: str | Sequence[str] | None = "c4b8e2f19a01"
+down_revision: str | Sequence[str] | None = "f1a2b3c4d5e6"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

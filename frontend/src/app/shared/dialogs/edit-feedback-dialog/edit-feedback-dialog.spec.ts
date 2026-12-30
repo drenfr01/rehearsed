@@ -1,5 +1,4 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import {
   EditFeedbackDialog,
@@ -37,13 +36,24 @@ describe('EditFeedbackDialog', () => {
     ],
   };
 
+  const getObjectiveTextarea = (): HTMLTextAreaElement =>
+    fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+
+  const getButtonByText = (text: string): HTMLButtonElement => {
+    const buttons = Array.from(
+      fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
+    );
+    const match = buttons.find((b) => b.textContent?.includes(text));
+    if (!match) throw new Error(`Button "${text}" not found`);
+    return match;
+  };
+
   beforeEach(async () => {
     dialogRefSpy = jasmine.createSpyObj('MatDialogRef', ['close']);
 
     await TestBed.configureTestingModule({
       imports: [EditFeedbackDialog],
       providers: [
-        provideAnimations(),
         { provide: MatDialogRef, useValue: dialogRefSpy },
         { provide: MAT_DIALOG_DATA, useValue: mockData },
       ],
@@ -54,47 +64,55 @@ describe('EditFeedbackDialog', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
+  afterEach(() => {
+    document.querySelectorAll('.cdk-overlay-container').forEach((el) => el.replaceChildren());
+  });
+
+  it('should create and render semantic form with initial feedback data', () => {
     expect(component).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('form.dialog-form')).toBeTruthy();
+    expect(getObjectiveTextarea().value).toBe('obj');
   });
 
-  it('should initialize form with feedback data', () => {
-    expect(component.editForm.feedback_type().value()).toBe('inline');
-    expect(component.editForm.objective().value()).toBe('obj');
-    expect(component.editForm.scenario_id().value()).toBe(1);
+  it('should close dialog without result when Cancel is clicked', () => {
+    getButtonByText('Cancel').click();
+    expect(dialogRefSpy.close).toHaveBeenCalledWith();
   });
 
-  it('should have feedback types', () => {
-    expect(component.feedbackTypes).toEqual(['inline', 'summary']);
+  it('should update feedback_type through mat-select DOM interaction', () => {
+    const selects = Array.from(
+      fixture.nativeElement.querySelectorAll('mat-select') as NodeListOf<HTMLElement>,
+    );
+    selects[0].click();
+    fixture.detectChanges();
+
+    const options = Array.from(document.querySelectorAll('mat-option') as NodeListOf<HTMLElement>);
+    const summaryOption = options.find((el) => el.textContent?.includes('Summary Feedback'));
+    expect(summaryOption).toBeTruthy();
+    summaryOption!.click();
+    fixture.detectChanges();
+
+    getButtonByText('Save Changes').click();
+    expect(dialogRefSpy.close).toHaveBeenCalledWith(
+      jasmine.objectContaining({ feedback_type: 'summary' }),
+    );
   });
 
-  describe('getFeedbackTypeLabel', () => {
-    it('should return correct labels', () => {
-      expect(component.getFeedbackTypeLabel('inline')).toBe('Inline Feedback');
-      expect(component.getFeedbackTypeLabel('summary')).toBe('Summary Feedback');
-    });
-  });
+  it('should show single required error and disable save when objective is cleared', () => {
+    const textarea = getObjectiveTextarea();
+    textarea.value = '';
+    textarea.dispatchEvent(new Event('input'));
+    textarea.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
 
-  describe('onCancel', () => {
-    it('should close dialog without result', () => {
-      component.onCancel();
-      expect(dialogRefSpy.close).toHaveBeenCalledWith();
-    });
-  });
+    const errors = Array.from(
+      fixture.nativeElement.querySelectorAll('mat-error') as NodeListOf<HTMLElement>,
+    ).map((el) => el.textContent?.trim());
+    expect(errors).toEqual(['Objective is required']);
+    expect(getButtonByText('Save Changes').disabled).toBeTrue();
 
-  describe('onSave', () => {
-    it('should close dialog with model value when valid', () => {
-      component.onSave();
-      expect(dialogRefSpy.close).toHaveBeenCalledWith(
-        jasmine.objectContaining({ feedback_type: 'inline' }),
-      );
-    });
-
-    it('should not close when form is invalid', () => {
-      component.editForm.objective().value.set('');
-      expect(component.editForm().invalid()).toBeTrue();
-      component.onSave();
-      expect(dialogRefSpy.close).not.toHaveBeenCalled();
-    });
+    const formEl = fixture.nativeElement.querySelector('form') as HTMLFormElement;
+    formEl.dispatchEvent(new Event('submit'));
+    expect(dialogRefSpy.close).not.toHaveBeenCalled();
   });
 });

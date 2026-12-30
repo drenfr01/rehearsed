@@ -19,6 +19,11 @@ abort with `DuplicateTable`.
 
 ## Deployment Order
 
+> **Note:** `cloud_run.tf` is a PR 1b bootstrap configuration. Remaining runtime
+> settings (such as Langfuse secrets and production scaling tuning) are
+> finalized in PR 10—do not route live production traffic to the
+> Terraform-managed Cloud Run service until those settings are wired.
+
 1. Build and push the backend image (`backend/Dockerfile`).
 2. Update `backend_image` in your environment `.tfvars` (gitignored) and run
    `terraform apply`.
@@ -26,7 +31,8 @@ abort with `DuplicateTable`.
    ```bash
    gcloud run jobs execute rehearsed-backend-migrate-<env> --region=us-central1 --wait
    ```
-4. Route traffic to the newly deployed Cloud Run service revision.
+4. Route traffic to the newly deployed Cloud Run service revision once runtime
+   configuration is complete.
 
 ## Local Validation
 

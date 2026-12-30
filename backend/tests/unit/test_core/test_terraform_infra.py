@@ -26,4 +26,3 @@ class TestTerraformArtifactsInfra:
         assert '"GCS_ARTIFACTS_BUCKET"' in cloud_run_tf
         assert "value = google_storage_bucket.artifacts.name" in cloud_run_tf
         assert "google_storage_bucket_iam_member.cloud_run_artifacts_object_admin" in cloud_run_tf
-

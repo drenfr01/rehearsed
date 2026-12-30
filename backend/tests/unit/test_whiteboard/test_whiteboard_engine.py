@@ -223,3 +223,29 @@ class TestValidatorsNarratorAndArtifacts:
             mime_type="image/webp",
         )
         assert failed is None
+
+    def test_extract_event_messages_unwraps_whiteboard_json_dialogue(self) -> None:
+        from google.adk.events import Event
+        from google.genai import types
+
+        from app.core.adk.orchestrator import _extract_event_messages
+
+        wb_json = json.dumps(
+            {
+                "dialogue": "I drew Tank 1 with 3 fish!",
+                "whiteboard_actions": [{"action": "add_group", "item_count": 3, "label": "Tank 1"}],
+            }
+        )
+        event = Event(
+            author="classroom_student",
+            content=types.Content(role="model", parts=[types.Part(text=wb_json)]),
+            custom_metadata={"selected_student_id": "student_1_vex"},
+        )
+        messages = _extract_event_messages(event)
+        assert messages == [
+            {
+                "author": "classroom_student",
+                "text": "I drew Tank 1 with 3 fish!",
+                "metadata": {"selected_student_id": "student_1_vex"},
+            }
+        ]

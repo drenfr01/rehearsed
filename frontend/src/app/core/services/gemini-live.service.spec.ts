@@ -417,6 +417,40 @@ describe('GeminiLiveService', () => {
       expect(service.error()).toBe('Microphone access denied');
     });
 
+    it('resumes a suspended AudioContext before enabling recording', async () => {
+      const mockTrack = { stop: jasmine.createSpy('stop') };
+      const mockWorkletNode = {
+        connect: jasmine.createSpy('connect'),
+        disconnect: jasmine.createSpy('disconnect'),
+        port: { onmessage: null as ((ev: MessageEvent) => void) | null },
+      };
+      cleanups.push(
+        stubMediaDevices(
+          jasmine.createSpy('getUserMedia').and.resolveTo({ getTracks: () => [mockTrack] }),
+        ),
+        stubAudioWorkletNode(mockWorkletNode),
+      );
+
+      const OrigCtx = window.AudioContext;
+      class SuspendedAudioContext extends MockAudioContext {
+        override state: AudioContextState = 'suspended';
+        override resume = jasmine.createSpy('resume').and.callFake(() => {
+          this.state = 'running';
+          return Promise.resolve();
+        });
+      }
+      (window as unknown as { AudioContext: unknown }).AudioContext = SuspendedAudioContext;
+      try {
+        await service.startRecording();
+      } finally {
+        (window as unknown as { AudioContext: unknown }).AudioContext = OrigCtx;
+      }
+
+      const ctx = MockAudioContext.instances[MockAudioContext.instances.length - 1];
+      expect(ctx.resume).toHaveBeenCalledTimes(1);
+      expect(service.isRecording()).toBeTrue();
+    });
+
     it('stops media tracks and closes AudioContext when AudioWorklet loading fails', async () => {
       const mockTrack = { stop: jasmine.createSpy('stop') };
       cleanups.push(
@@ -425,8 +459,6 @@ describe('GeminiLiveService', () => {
         ),
       );
 
-      const originalAddModule = MockAudioContext.prototype;
-      void originalAddModule;
       const OrigCtx = window.AudioContext;
       class FailingWorkletAudioContext extends MockAudioContext {
         override audioWorklet = {
@@ -442,6 +474,7 @@ describe('GeminiLiveService', () => {
 
       expect(mockTrack.stop).toHaveBeenCalled();
       expect(service.isRecording()).toBeFalse();
+      expect(service.error()).toContain('worklet failed');
       expect(
         MockAudioContext.instances[MockAudioContext.instances.length - 1].close,
       ).toHaveBeenCalled();

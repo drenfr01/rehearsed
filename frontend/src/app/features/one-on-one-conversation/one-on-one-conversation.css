@@ -348,14 +348,34 @@ mat-card-content {
 .send-button {
   flex-shrink: 0;
   color: var(--mat-sys-primary) !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
 }
 
 .mic-fab {
   flex-shrink: 0;
   width: 56px !important;
   height: 56px !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  background-color: #e5e7eb !important;
+  color: #6b7280 !important;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
   transition: all 0.3s ease;
+}
+
+.mic-fab mat-icon {
+  margin: 0 !important;
+  color: inherit;
+  width: 24px;
+  height: 24px;
+  font-size: 24px;
+  line-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .mic-fab:not([disabled]):hover {
@@ -363,7 +383,9 @@ mat-card-content {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
 }
 
-.mic-fab[color='warn'] {
+.mic-fab.recording {
+  background-color: #ef4444 !important;
+  color: #ffffff !important;
   animation: pulse-mic 1.8s ease-in-out infinite;
 }
 

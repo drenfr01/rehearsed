@@ -82,10 +82,17 @@ class TestMainLifespanHelpers:
         assert test_app.state.genai_client is None
 
     async def test_init_lifespan_clients_initializes_adk_and_genai_in_non_test(self):
+        from app.core.config import GeminiLiveBackend
+
         test_app = FastAPI()
         fake_session_service = MagicMock()
         fake_engine = MagicMock()
         fake_genai = MagicMock()
+        fake_vertex_live = MagicMock()
+        fake_ai_studio_live = MagicMock()
+
+        def _fake_build_live(*, backend=None, **_kwargs):
+            return fake_vertex_live if backend == GeminiLiveBackend.VERTEXAI else fake_ai_studio_live
 
         with (
             patch.object(settings, "ENVIRONMENT", Environment.DEVELOPMENT),
@@ -94,7 +101,7 @@ class TestMainLifespanHelpers:
             patch.object(settings, "GEMINI_LIVE_API_KEY", "live-test-key"),
             patch("app.main.create_adk_session_service", return_value=(fake_session_service, fake_engine)),
             patch("app.main.build_vertex_client", return_value=fake_genai),
-            patch("app.main.build_live_client", return_value=fake_genai),
+            patch("app.main.build_live_client", side_effect=_fake_build_live),
         ):
             engine = await _init_lifespan_clients(test_app)
 
@@ -102,7 +109,10 @@ class TestMainLifespanHelpers:
         assert test_app.state.adk_session_service is fake_session_service
         assert test_app.state.adk_engine is fake_engine
         assert test_app.state.genai_client is fake_genai
-        assert test_app.state.live_genai_client is fake_genai
+        assert test_app.state.live_genai_clients == {
+            GeminiLiveBackend.VERTEXAI: fake_vertex_live,
+            GeminiLiveBackend.AI_STUDIO: fake_ai_studio_live,
+        }
 
     async def test_lifespan_runs_startup_and_clean_shutdown(self):
         test_app = FastAPI()

@@ -12,6 +12,7 @@ from google.genai import types
 from app.core.adk.types import HistorySummary, InlineFeedbackConfig, StudentProfile
 from app.core.prompts.feedback import format_feedback_instructions
 from app.core.prompts.students import STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE
+from app.core.whiteboard.engine import unwrap_whiteboard_dialogue
 
 DEFAULT_HISTORY_EVENT_LIMIT = 80
 
@@ -188,7 +189,7 @@ def _event_to_classroom_content(
     if event.author == "user":
         return types.Content(role="user", parts=list(event.content.parts))
 
-    visible_text = extract_visible_text(event.content.parts).strip()
+    visible_text = unwrap_whiteboard_dialogue(extract_visible_text(event.content.parts).strip())
     if not visible_text:
         return None
     event_student_id, display_name = resolve_event_speaker(event, student_names)
@@ -248,7 +249,7 @@ def _capture_prior_history(
             sink.append(HistorySummary(speaker="Teacher", text=text))
         else:
             _, display_name = resolve_event_speaker(event, student_names)
-            sink.append(HistorySummary(speaker=display_name, text=text))
+            sink.append(HistorySummary(speaker=display_name, text=unwrap_whiteboard_dialogue(text)))
 
 
 def _strip_adk_identity_suffix(llm_request: LlmRequest, agent_name: str) -> None:

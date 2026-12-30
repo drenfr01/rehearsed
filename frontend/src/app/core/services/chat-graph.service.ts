@@ -278,6 +278,9 @@ export class ChatGraphService {
       case SSE_EVENT_TYPES.WHITEBOARD_UPDATE:
         this.whiteboardService.applyServerUpdate(event.data);
         break;
+      case SSE_EVENT_TYPES.WHITEBOARD_CONFLICT:
+        this.whiteboardService.reconcileConflict(event.data);
+        break;
       case SSE_EVENT_TYPES.STUDENT_AUDIO_CHUNK:
         if (event.data.audio_base64) {
           this.classroomAudio.appendPcmChunk(

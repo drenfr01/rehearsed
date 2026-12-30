@@ -405,3 +405,73 @@ class TestWhiteboardTurnProxyAndExport:
         assert meta.actions == []
         assert fake_client.aio.models.generate_content.await_count == 1
         assert ADK_APP_NAME == "rehearsed_classroom"
+
+    async def test_mid_flight_tx2_conflict_emits_whiteboard_conflict_sse_event(
+        self,
+        async_client: AsyncClient,
+        authenticated_headers: dict[str, str],
+        db_session: AsyncSession,
+    ) -> None:
+        """If board_version advances during LLM inference, SSE emits whiteboard_conflict (not update)."""
+        from app.core.whiteboard.schemas import WhiteboardAction, WhiteboardActionType
+        from app.main import app
+        from app.services.database.simulation_session import TeacherBoardUpdate
+
+        scenario = await _seed_wb_scenario(db_session)
+        await db_session.commit()
+        run_id = (
+            await async_client.post(
+                "/api/v1/sessions",
+                headers=authenticated_headers,
+                json={"scenario_id": scenario.id, "mode": "classroom", "orchestrator_backend": "adk"},
+            )
+        ).json()["id"]
+
+        class _RacingOrchestrator(_StubWhiteboardOrchestrator):
+            async def stream_turn(self, request: TurnRequest) -> AsyncIterator[TurnStreamEvent]:
+                async with database_service.unit_of_work() as uow:
+                    await uow.simulation_sessions.commit_board_turn(
+                        request.run_id,
+                        teacher_update=TeacherBoardUpdate(
+                            turn_id="other-tab",
+                            base_version=0,
+                            board_diff=[
+                                WhiteboardAction(
+                                    action=WhiteboardActionType.ADD_GROUP,
+                                    element_id="el_other",
+                                    item_count=5,
+                                    label="Other Tab",
+                                )
+                            ],
+                            freehand_strokes=None,
+                            focused_element_id=None,
+                        ),
+                    )
+                async for ev in super().stream_turn(request):
+                    yield ev
+
+        app.dependency_overrides[get_classroom_orchestrator] = lambda: _RacingOrchestrator(actions=[])
+        app.dependency_overrides[get_artifact_service] = lambda: InMemoryArtifactService()
+        try:
+            resp = await async_client.post(
+                f"/api/v1/sessions/{run_id}/turn",
+                headers=authenticated_headers,
+                json={
+                    "turn_id": "turn-race",
+                    "teacher_text": "My edit",
+                    "include_audio": False,
+                    "base_version": 0,
+                    "board_diff": [{"action": "add_group", "element_id": "el_mine", "item_count": 2, "label": "Mine"}],
+                },
+            )
+            assert resp.status_code == 200
+            parsed = _parse_sse(resp.text)
+            event_names = [name for name, _ in parsed]
+            assert "whiteboard_conflict" in event_names
+            assert "whiteboard_update" not in event_names
+            conflict_payload = next(p for name, p in parsed if name == "whiteboard_conflict")
+            assert conflict_payload["board_version"] == 1
+            assert [el["id"] for el in conflict_payload["elements"]] == ["el_other"]
+        finally:
+            app.dependency_overrides.pop(get_classroom_orchestrator, None)
+            app.dependency_overrides.pop(get_artifact_service, None)

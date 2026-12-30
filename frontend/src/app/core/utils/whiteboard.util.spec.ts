@@ -5,6 +5,7 @@ import {
   computeEqualGroupBox,
   computeGroupItemCenters,
   computeLinearEquationSegment,
+  generateLocalElementId,
   isStudentElement,
   isWhiteboardConflictDetail,
   resolveElementStrokeColor,
@@ -29,11 +30,11 @@ describe('whiteboard.util', () => {
     const capped = capFreehandStrokes(strokes);
     expect(capped.length).toBe(MAX_FREEHAND_STROKES);
     expect(capped[0].width).toBe(24);
-    expect(capped[0].points.length).toBeLessThanOrEqual(MAX_POINTS_PER_STROKE);
-    expect(capped[0].points.length % 2).toBe(0);
+    expect(capped[0].points!.length).toBeLessThanOrEqual(MAX_POINTS_PER_STROKE);
+    expect(capped[0].points!.length % 2).toBe(0);
   });
 
-  it('distinguishes student elements and maps display colors', () => {
+  it('distinguishes student elements and maps display colors from shared palette', () => {
     const teacherEl = {
       id: 't1',
       kind: 'equal_groups' as const,
@@ -53,7 +54,7 @@ describe('whiteboard.util', () => {
     );
   });
 
-  it('computes deterministic layouts for equal groups and linear equations', () => {
+  it('computes deterministic layouts and deduplicates viewport corner intersections', () => {
     const box = computeEqualGroupBox(0);
     const items = computeGroupItemCenters(box, 6, false);
     const jittered = computeGroupItemCenters(box, 6, true);
@@ -64,7 +65,26 @@ describe('whiteboard.util', () => {
     const seg = computeLinearEquationSegment(1, 0);
     expect(seg).not.toBeNull();
     expect(seg!.length).toBe(4);
+
+    // Passes through both (-10, -7) and (10, 7) corners -> still returns distinct endpoints
+    const diagCorner = computeLinearEquationSegment(0.7, 0);
+    expect(diagCorner).not.toBeNull();
+    expect(
+      Math.hypot(diagCorner![2] - diagCorner![0], diagCorner![3] - diagCorner![1]),
+    ).toBeGreaterThan(500);
+
+    // Touches only a single corner (-10, 7) -> no visible segment
+    expect(computeLinearEquationSegment(1, 17)).toBeNull();
     expect(computeLinearEquationSegment(Number.NaN, 0)).toBeNull();
+  });
+
+  it('generates distinct local element IDs across calls', () => {
+    const a = generateLocalElementId('group');
+    const b = generateLocalElementId('group');
+    const c = generateLocalElementId('line');
+    expect(a).toMatch(/^el_t_group_/);
+    expect(c).toMatch(/^el_t_line_/);
+    expect(a).not.toBe(b);
   });
 
   it('validates WhiteboardConflictDetail type guard', () => {

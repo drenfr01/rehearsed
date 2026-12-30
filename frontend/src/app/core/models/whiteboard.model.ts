@@ -1,68 +1,13 @@
-type WhiteboardPrimitiveKind = 'equal_groups' | 'coordinate_plane';
+import type {
+  FreehandStroke,
+  WhiteboardAction,
+  WhiteboardElement,
+  WhiteboardStateResponse,
+} from '@core/api';
 
-type WhiteboardActionType =
-  | 'add_group'
-  | 'plot_linear_equation'
-  | 'update_element'
-  | 'label_element'
-  | 'highlight'
-  | 'link_color'
-  | 'erase'
-  | 'clear_board'
-  | 'no_change';
-
-type WhiteboardImperfectionFlag = 'missing_labels' | 'unequal_spacing' | 'crossed_out';
+export type { FreehandStroke, WhiteboardAction, WhiteboardElement, WhiteboardStateResponse };
 
 export type WhiteboardTool = 'pen' | 'pin' | 'eraser' | 'label';
-
-interface WhiteboardElementParams {
-  item_count?: number;
-  slope?: number;
-  y_intercept?: number;
-  label?: string;
-  color?: string;
-  highlighted?: boolean;
-  highlight_color?: string;
-  linked_concept?: string;
-}
-
-export interface WhiteboardElement {
-  id: string;
-  kind: WhiteboardPrimitiveKind;
-  created_by: string;
-  created_at_turn: number;
-  last_modified_by: string;
-  last_modified_at_turn: number;
-  params: WhiteboardElementParams;
-  imperfections?: WhiteboardImperfectionFlag[];
-}
-
-export interface FreehandStroke {
-  id: string;
-  color: string;
-  width: number;
-  points: number[];
-}
-
-export interface WhiteboardAction {
-  action: WhiteboardActionType;
-  element_id?: string;
-  label?: string;
-  item_count?: number;
-  slope?: number;
-  y_intercept?: number;
-  color?: string;
-  linked_concept?: string;
-  imperfections?: WhiteboardImperfectionFlag[];
-}
-
-export interface WhiteboardStateResponse {
-  run_id: string;
-  board_version: number;
-  elements: WhiteboardElement[];
-  freehand_strokes: FreehandStroke[];
-  narrated_board: string;
-}
 
 export interface WhiteboardTurnPayload {
   base_version: number;

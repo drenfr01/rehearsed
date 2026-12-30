@@ -6,7 +6,6 @@ import {
   afterNextRender,
   afterRenderEffect,
   computed,
-  effect,
   inject,
   signal,
   viewChild,
@@ -28,6 +27,7 @@ import { ClassroomAudioService } from '@core/services/classroom-audio.service';
 import { ScenarioService } from '@core/services/scenario.service';
 import { WhiteboardService } from '@core/services/whiteboard.service';
 import { getAgentColorClass } from '@core/utils/agent-display-colors.util';
+import { downloadBlob } from '@core/utils/blob-download.util';
 import { userAudioKey } from '@core/utils/chat-graph.util';
 import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
 import { extractHttpErrorMessage } from '@core/utils/http-error.util';
@@ -36,7 +36,7 @@ import {
   SessionFeedbackDialog,
   SessionFeedbackDialogData,
 } from '@shared/dialogs/session-feedback-dialog/session-feedback-dialog';
-import { WhiteboardComponent } from '@shared/whiteboard/whiteboard.component';
+import { SessionWhiteboardComponent } from '@shared/session-whiteboard/session-whiteboard.component';
 import { finalize } from 'rxjs';
 import { ClassroomStatus } from './classroom-status/classroom-status';
 
@@ -69,7 +69,7 @@ interface ClassroomMessageViewModel {
     MatTooltipModule,
     FormsModule,
     ClassroomStatus,
-    WhiteboardComponent,
+    SessionWhiteboardComponent,
   ],
   templateUrl: './classroom.html',
   styleUrl: './classroom.css',
@@ -81,8 +81,7 @@ export class Classroom {
   private readonly audioService = inject(ClassroomAudioService);
   private readonly whiteboardService = inject(WhiteboardService);
   private readonly dialog = inject(MatDialog);
-  private readonly whiteboardRef = viewChild(WhiteboardComponent);
-  private lastLoadedBoardRunId: string | null = null;
+  private readonly whiteboardRef = viewChild(SessionWhiteboardComponent);
 
   private readonly messagesContainer = viewChild<ElementRef<HTMLElement>>('messagesContainer');
   private readonly feedbackContainer = viewChild<ElementRef<HTMLElement>>('feedbackContainer');
@@ -125,25 +124,6 @@ export class Classroom {
   protected readonly inlineFeedbackEnabled = computed(
     () => this.scenarioService.loadedCurrentScenario()?.in_the_moment_feedback_enabled !== false,
   );
-  protected readonly studentColorMap = computed<ReadonlyMap<string, string>>(() => {
-    const map = new Map<string, string>();
-    for (const agent of this.agents()) {
-      if (agent.display_text_color) {
-        map.set(agent.id, agent.display_text_color);
-        map.set(agent.name, agent.display_text_color);
-      }
-    }
-    return map;
-  });
-
-  protected readonly boardElements = this.whiteboardService.elements;
-  protected readonly boardStrokes = this.whiteboardService.freehandStrokes;
-  protected readonly boardFocusedId = this.whiteboardService.focusedElementId;
-  protected readonly boardNarrator = this.whiteboardService.narratedBoard;
-  protected readonly boardVersion = this.whiteboardService.boardVersion;
-  protected readonly boardCanUndo = this.whiteboardService.canUndo;
-  protected readonly boardCanRedo = this.whiteboardService.canRedo;
-  protected readonly boardConflictNotice = this.whiteboardService.conflictNotice;
 
   protected readonly messageViewModels = computed<ClassroomMessageViewModel[]>(() => {
     const agentsByName = new Map(this.agents().map((agent) => [agent.name, agent]));
@@ -177,21 +157,6 @@ export class Classroom {
   });
 
   constructor() {
-    effect(() => {
-      const runId = this.activeRunId();
-      if (this.whiteboardEnabled() && runId && runId !== this.lastLoadedBoardRunId) {
-        this.lastLoadedBoardRunId = runId;
-        this.whiteboardService
-          .loadState(runId)
-          .pipe(takeUntilDestroyed(this.destroyRef))
-          .subscribe({
-            error: (err: unknown) => {
-              console.warn('Failed to restore whiteboard state:', err);
-            },
-          });
-      }
-    });
-
     afterNextRender(() => {
       const pendingPrompt = this.chatGraphService.consumePendingInitialPrompt();
       if (pendingPrompt) {
@@ -255,46 +220,16 @@ export class Classroom {
       .downloadResearchExport(runId, 'zip')
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: (blob) => {
-          const url = URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = `rehearsed-${runId}.zip`;
-          link.click();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-        },
+        next: (blob) => downloadBlob(blob, `rehearsed-${runId}.zip`),
         error: (err: unknown) => {
           this.error.set(extractHttpErrorMessage(err, 'Failed to export session ZIP.'));
         },
       });
   }
 
-  protected onBoardStrokeAdded = (stroke: Parameters<WhiteboardService['addFreehandStroke']>[0]) =>
-    this.whiteboardService.addFreehandStroke(stroke);
-
-  protected onBoardStampGroup = (evt: { itemCount: number; label: string }) =>
-    this.whiteboardService.stampEqualGroup(evt.itemCount, evt.label);
-
-  protected onBoardStampLine = (evt: { slope: number; yIntercept: number; label: string }) =>
-    this.whiteboardService.stampLinearEquation(evt.slope, evt.yIntercept, evt.label);
-
-  protected onBoardElementPinned = (elementId: string | null) =>
-    this.whiteboardService.pinElement(elementId);
-
-  protected onBoardElementLabeled = (evt: { elementId: string; label: string }) =>
-    this.whiteboardService.labelElement(evt.elementId, evt.label);
-
-  protected onBoardElementErased = (elementId: string) =>
-    this.whiteboardService.eraseElement(elementId);
-
-  protected onBoardStrokeErased = (strokeId: string) =>
-    this.whiteboardService.eraseStroke(strokeId);
-
-  protected onBoardCleared = () => this.whiteboardService.clearBoard();
-
-  protected onBoardUndo = () => this.whiteboardService.undo();
-
-  protected onBoardRedo = () => this.whiteboardService.redo();
+  protected onWhiteboardLoadError(message: string): void {
+    this.error.set(message);
+  }
 
   onEndScenario(): void {
     this.isLoading.set(true);

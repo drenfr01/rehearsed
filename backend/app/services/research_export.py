@@ -59,12 +59,12 @@ def _index_feedback(inline_feedback: Sequence[dict[str, Any]]) -> dict[str, str]
 
 def _index_history(
     history: Sequence[WhiteboardHistory],
-) -> dict[tuple[str, str], WhiteboardHistory]:
-    """Index the latest history record per ``(turn_id, actor_kind)``."""
-    indexed: dict[tuple[str, str], WhiteboardHistory] = {}
+) -> dict[tuple[str, str], list[WhiteboardHistory]]:
+    """Group ordered whiteboard history records per ``(turn_id, actor_kind)``."""
+    indexed: dict[tuple[str, str], list[WhiteboardHistory]] = {}
     for row in history:
         actor_key = "teacher" if str(row.actor) == "teacher" else "student"
-        indexed[(row.turn_id, actor_key)] = row
+        indexed.setdefault((row.turn_id, actor_key), []).append(row)
     return indexed
 
 
@@ -115,15 +115,25 @@ def _build_turn_record_from_history(
     )
 
 
+def _pop_next_history(
+    history_by_key: dict[tuple[str, str], list[WhiteboardHistory]],
+    key: tuple[str, str],
+) -> WhiteboardHistory | None:
+    """Pop the earliest unused history record matching ``(turn_id, actor_kind)``."""
+    rows = history_by_key.get(key)
+    if not rows:
+        return None
+    return rows.pop(0)
+
+
 def _collect_turn_records(
     *,
     messages: Sequence[dict[str, Any]],
     feedback_by_turn: dict[str, str],
-    history_by_key: dict[tuple[str, str], WhiteboardHistory],
+    history_by_key: dict[tuple[str, str], list[WhiteboardHistory]],
 ) -> list[ResearchExportTurnRecord]:
     """Linearly pair ADK messages, whiteboard history, and inline feedback by ``turn_id``."""
     records: list[ResearchExportTurnRecord] = []
-    seen_history_keys: set[tuple[str, str]] = set()
     latest_version = 0
 
     for msg in messages:
@@ -131,9 +141,7 @@ def _collect_turn_records(
         metadata = msg.get("metadata") or {}
         turn_id = str(metadata.get("parent_turn_id") or f"msg_{len(records)}")
         actor_kind = "teacher" if author == "user" else "student"
-        history_row = history_by_key.get((turn_id, actor_kind))
-        if history_row is not None:
-            seen_history_keys.add((turn_id, actor_kind))
+        history_row = _pop_next_history(history_by_key, (turn_id, actor_kind))
         feedback = feedback_by_turn.get(turn_id, "") if actor_kind == "student" else ""
         rec, latest_version = _build_turn_record_from_history(
             _TurnRecordInput(
@@ -148,10 +156,13 @@ def _collect_turn_records(
         )
         records.append(rec)
 
-    for key, row in history_by_key.items():
-        if key in seen_history_keys:
-            continue
-        feedback = feedback_by_turn.get(row.turn_id, "") if key[1] == "student" else ""
+    remaining = sorted(
+        (row for rows in history_by_key.values() for row in rows),
+        key=lambda r: (r.board_version, r.id or 0),
+    )
+    for row in remaining:
+        actor_kind = "teacher" if str(row.actor) == "teacher" else "student"
+        feedback = feedback_by_turn.get(row.turn_id, "") if actor_kind == "student" else ""
         rec, _ = _build_turn_record_from_history(
             _TurnRecordInput(
                 turn_index=len(records),

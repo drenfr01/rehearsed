@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 MIN_GROUP_ITEMS = 1
 MAX_GROUP_ITEMS = 50
@@ -53,6 +53,21 @@ class MathemaTikzErrorCategory(StrEnum):
     MATHEMATICAL_RELATIONSHIP_PRESERVATION = "mathematical_relationship_preservation"
 
 
+class WhiteboardElementParams(BaseModel):
+    """Typed parameters stored on structured whiteboard primitives."""
+
+    model_config = ConfigDict(extra="allow")
+
+    item_count: int | None = Field(default=None, ge=MIN_GROUP_ITEMS, le=MAX_GROUP_ITEMS)
+    slope: float | None = Field(default=None, ge=-MAX_LINE_COEFF, le=MAX_LINE_COEFF)
+    y_intercept: float | None = Field(default=None, ge=-MAX_LINE_COEFF, le=MAX_LINE_COEFF)
+    label: str | None = Field(default=None, max_length=120)
+    color: str | None = Field(default=None, max_length=32)
+    highlighted: bool | None = None
+    highlight_color: str | None = Field(default=None, max_length=32)
+    linked_concept: str | None = Field(default=None, max_length=120)
+
+
 class WhiteboardElement(BaseModel):
     """Server-authoritative structured whiteboard element with authorship metadata."""
 
@@ -62,7 +77,7 @@ class WhiteboardElement(BaseModel):
     created_at_turn: int = Field(default=0, ge=0)
     last_modified_by: str = Field(..., min_length=1, max_length=64)
     last_modified_at_turn: int = Field(default=0, ge=0)
-    params: dict[str, Any] = Field(default_factory=dict)
+    params: WhiteboardElementParams = Field(default_factory=WhiteboardElementParams)
     imperfections: list[WhiteboardImperfectionFlag] = Field(default_factory=list)
 
 

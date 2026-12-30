@@ -10,16 +10,38 @@ describe('AdminAppConfig', () => {
   let fixture: ComponentFixture<AdminAppConfig>;
   let httpTesting: HttpTestingController;
 
+  const textRoles = [
+    'student_agent',
+    'student_choice_agent',
+    'voice_ingress',
+    'inline_feedback',
+    'summary_feedback',
+  ];
+
   const mockModels = [
     {
       id: 1,
       name: 'gemini-helium',
       allowed_thinking_levels: ['minimal', 'low', 'medium', 'high'],
+      allowed_agent_types: textRoles,
     },
     {
       id: 2,
       name: 'gemini-4-neon',
       allowed_thinking_levels: ['low', 'medium', 'high', 'xhigh'],
+      allowed_agent_types: textRoles,
+    },
+    {
+      id: 3,
+      name: 'gemini-3.8-flash-lite-tts',
+      allowed_thinking_levels: ['minimal'],
+      allowed_agent_types: ['tts'],
+    },
+    {
+      id: 4,
+      name: 'gemini-3.8-flash-tts',
+      allowed_thinking_levels: ['minimal'],
+      allowed_agent_types: ['tts'],
     },
   ];
 
@@ -54,6 +76,12 @@ describe('AdminAppConfig', () => {
       llm_model_name: 'gemini-4-neon',
       thinking_level: 'medium',
     },
+    {
+      agent_type: 'tts',
+      llm_model_id: 3,
+      llm_model_name: 'gemini-3.8-flash-lite-tts',
+      thinking_level: 'minimal',
+    },
   ];
 
   beforeEach(async () => {
@@ -86,18 +114,52 @@ describe('AdminAppConfig', () => {
     expect(component).toBeTruthy();
   });
 
-  it('should load models and all 5 agent configs including voice_ingress', async () => {
+  it('should load models and all 6 agent configs including voice_ingress and tts', async () => {
     await flushInit();
-    expect(component.llmModels().length).toBe(2);
-    expect(component.displayRows().length).toBe(5);
+    expect(component.llmModels().length).toBe(4);
+    expect(component.displayRows().length).toBe(6);
     expect(component.displayRows().map((r) => r.agent_type)).toEqual([
       'student_agent',
       'student_choice_agent',
       'voice_ingress',
       'inline_feedback',
       'summary_feedback',
+      'tts',
+    ]);
+    const ttsRow = component.displayRows().find((r) => r.agent_type === 'tts')!;
+    expect(ttsRow.supportsThinking).toBeFalse();
+    expect(ttsRow.availableModels.map((m) => m.name)).toEqual([
+      'gemini-3.8-flash-lite-tts',
+      'gemini-3.8-flash-tts',
+    ]);
+    const studentRow = component.displayRows().find((r) => r.agent_type === 'student_agent')!;
+    expect(studentRow.availableModels.map((m) => m.name)).toEqual([
+      'gemini-helium',
+      'gemini-4-neon',
     ]);
     expect(component.isLoading()).toBeFalse();
+  });
+
+  it('should switch Classroom TTS between Flash Lite and Flash models', async () => {
+    await flushInit();
+    const ttsRow = component.displayRows().find((r) => r.agent_type === 'tts')!;
+    component.onModelChange(ttsRow, 4);
+
+    const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-config`);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({
+      agent_type: 'tts',
+      llm_model_id: 4,
+      thinking_level: 'minimal',
+    });
+    req.flush({
+      agent_type: 'tts',
+      llm_model_id: 4,
+      llm_model_name: 'gemini-3.8-flash-tts',
+      thinking_level: 'minimal',
+    });
+    const updated = component.displayRows().find((r) => r.agent_type === 'tts')!;
+    expect(updated.selectedModelId).toBe(4);
   });
 
   it('should clamp thinking level when switching to a model that disallows minimal', async () => {

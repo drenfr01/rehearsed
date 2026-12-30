@@ -67,8 +67,15 @@ class _FakeTts:
         self.should_fail = should_fail
         self.calls: list[tuple[str, str]] = []
 
-    async def synthesize(self, *, prompt: str, text: str, voice_name: str) -> bytes:
-        del prompt
+    async def synthesize(
+        self,
+        *,
+        prompt: str,
+        text: str,
+        voice_name: str,
+        model_name: str | None = None,
+    ) -> bytes:
+        del prompt, model_name
         self.calls.append((text, voice_name))
         if self.should_fail:
             raise RuntimeError("tts backend unavailable")
@@ -80,8 +87,9 @@ class _FakeTts:
         prompt: str,
         text_stream: AsyncIterator[str],
         voice_name: str,
+        model_name: str | None = None,
     ) -> AsyncIterator[bytes]:
-        del prompt
+        del prompt, model_name
         collected = [chunk async for chunk in text_stream]
         self.calls.append(("".join(collected), voice_name))
         if self.should_fail:

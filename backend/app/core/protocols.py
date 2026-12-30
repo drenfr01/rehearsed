@@ -27,7 +27,14 @@ class ClassroomOrchestrator(Protocol):
 class TextToSpeech(Protocol):
     """Boundary contract for buffered and streaming speech synthesis."""
 
-    async def synthesize(self, *, prompt: str, text: str, voice_name: str) -> bytes:
+    async def synthesize(
+        self,
+        *,
+        prompt: str,
+        text: str,
+        voice_name: str,
+        model_name: str | None = None,
+    ) -> bytes:
         """Synthesize a complete text utterance into audio bytes."""
         ...
 
@@ -37,6 +44,7 @@ class TextToSpeech(Protocol):
         prompt: str,
         text_stream: AsyncIterator[str],
         voice_name: str,
+        model_name: str | None = None,
     ) -> AsyncIterator[bytes]:
         """Stream synthesized audio bytes as text clauses arrive."""
         ...

@@ -254,6 +254,35 @@ class TestGeminiTextToSpeech:
         assert config.speech_config.voice_config.voice == "voice_custom_ash_01"
         assert config.speech_config.voice_config.prebuilt_voice_config is None
 
+    async def test_synthesize_stream_supports_custom_model_override(self):
+        captured: list[str] = []
+
+        async def _fake_stream(**kwargs):
+            captured.append(kwargs["model"])
+
+            async def _gen():
+                yield _audio_chunk(b"pcm")
+
+            return _gen()
+
+        fake_client = _make_fake_genai_client(generate_content_stream=_fake_stream)
+        service = GeminiTextToSpeech(genai_client=fake_client)
+
+        async def _deltas() -> AsyncIterator[str]:
+            yield "Check the slope."
+
+        chunks = [
+            c
+            async for c in service.synthesize_stream(
+                prompt="p",
+                text_stream=_deltas(),
+                voice_name="Kore",
+                model_name="gemini-3.8-flash-tts",
+            )
+        ]
+        assert chunks == [b"pcm"]
+        assert captured == ["gemini-3.8-flash-tts"]
+
     def test_get_text_to_speech_service_prefers_app_state(self):
         app_tts = GeminiTextToSpeech(genai_client=_make_fake_genai_client())
         request_with_state = cast(

@@ -21,6 +21,7 @@ class AgentType(StrEnum):
     VOICE_INGRESS = "voice_ingress"
     INLINE_FEEDBACK = "inline_feedback"
     SUMMARY_FEEDBACK = "summary_feedback"
+    TTS = "tts"
 
 
 class ThinkingLevel(StrEnum):
@@ -32,6 +33,19 @@ class ThinkingLevel(StrEnum):
     HIGH = "high"
     XHIGH = "xhigh"
 
+
+TTS_MODEL_NAMES: tuple[str, ...] = (
+    "gemini-3.8-flash-lite-tts",
+    "gemini-3.8-flash-tts",
+)
+
+_TEXT_AGENT_TYPES: tuple[AgentType, ...] = (
+    AgentType.STUDENT_AGENT,
+    AgentType.STUDENT_CHOICE_AGENT,
+    AgentType.VOICE_INGRESS,
+    AgentType.INLINE_FEEDBACK,
+    AgentType.SUMMARY_FEEDBACK,
+)
 
 MODEL_ALLOWED_THINKING_LEVELS: dict[str, tuple[ThinkingLevel, ...]] = {
     "gemini-helium": (
@@ -47,10 +61,14 @@ MODEL_ALLOWED_THINKING_LEVELS: dict[str, tuple[ThinkingLevel, ...]] = {
         ThinkingLevel.XHIGH,
     ),
     "gemini-decision-2": (ThinkingLevel.MINIMAL,),
+    "gemini-3.8-flash-lite-tts": (ThinkingLevel.MINIMAL,),
+    "gemini-3.8-flash-tts": (ThinkingLevel.MINIMAL,),
 }
 
 MODEL_ALLOWED_AGENT_TYPES: dict[str, tuple[AgentType, ...]] = {
     "gemini-decision-2": (AgentType.STUDENT_CHOICE_AGENT,),
+    "gemini-3.8-flash-lite-tts": (AgentType.TTS,),
+    "gemini-3.8-flash-tts": (AgentType.TTS,),
 }
 
 DEFAULT_ALLOWED_THINKING_LEVELS: tuple[ThinkingLevel, ...] = (
@@ -65,12 +83,23 @@ def get_allowed_thinking_levels(model_name: str) -> tuple[ThinkingLevel, ...]:
     return MODEL_ALLOWED_THINKING_LEVELS.get(model_name, DEFAULT_ALLOWED_THINKING_LEVELS)
 
 
+def get_allowed_agent_types(model_name: str) -> tuple[AgentType, ...]:
+    """Return the allowed AgentType roles for ``model_name``."""
+    normalized = model_name.strip().lower()
+    allowed = MODEL_ALLOWED_AGENT_TYPES.get(model_name)
+    if allowed is not None:
+        return allowed
+    if normalized.startswith("gemini-decision"):
+        return (AgentType.STUDENT_CHOICE_AGENT,)
+    if normalized.endswith("-tts") or "-tts-" in normalized:
+        return (AgentType.TTS,)
+    return _TEXT_AGENT_TYPES
+
+
 def validate_model_for_agent_type(model_name: str, agent_type: AgentType) -> None:
-    """Reject models that are restricted to specific agent roles (e.g. Decisions-only models)."""
-    allowed_roles = MODEL_ALLOWED_AGENT_TYPES.get(model_name)
-    if allowed_roles is None and model_name.strip().lower().startswith("gemini-decision"):
-        allowed_roles = (AgentType.STUDENT_CHOICE_AGENT,)
-    if allowed_roles is not None and agent_type not in allowed_roles:
+    """Reject models that are incompatible with ``agent_type`` (e.g. Decisions or TTS models)."""
+    allowed_roles = get_allowed_agent_types(model_name)
+    if agent_type not in allowed_roles:
         allowed_names = [role.value for role in allowed_roles]
         raise ValueError(
             f"Model '{model_name}' is only supported for agent types {allowed_names}, not '{agent_type.value}'."

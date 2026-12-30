@@ -175,9 +175,21 @@ class GeminiTextToSpeech:
         )
         return b"".join(_extract_audio_bytes(response))
 
-    async def synthesize(self, *, prompt: str, text: str, voice_name: str) -> bytes:
+    async def synthesize(
+        self,
+        *,
+        prompt: str,
+        text: str,
+        voice_name: str,
+        model_name: str | None = None,
+    ) -> bytes:
         """Protocol-compliant buffered speech synthesis."""
-        return await self.synthesize_async(prompt=prompt, text=text, voice_name=voice_name)
+        return await self.synthesize_async(
+            prompt=prompt,
+            text=text,
+            voice_name=voice_name,
+            model_name=model_name,
+        )
 
     async def _produce_clause_audio(
         self,
@@ -232,6 +244,7 @@ class GeminiTextToSpeech:
         prompt: str,
         text_stream: AsyncIterator[str],
         voice_name: str,
+        model_name: str | None = None,
     ) -> AsyncIterator[bytes]:
         """Lazily synthesize clauses via pipelined ``generate_content_stream`` calls in strict order."""
         clauses = iter_speakable_clauses(text_stream)
@@ -241,7 +254,7 @@ class GeminiTextToSpeech:
             return
 
         spec = _ClauseStreamSpec(
-            model_name=settings.TTS_MODEL,
+            model_name=model_name or settings.TTS_MODEL,
             prompt=prompt,
             config=_build_tts_config(voice_name, language_code=settings.TTS_LANGUAGE_CODE),
         )

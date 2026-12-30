@@ -33,6 +33,17 @@ class SessionTurnParams:
     board_version: int
     lease: TurnLeaseResult
     audio_bytes: bytes | None = None
+    tts_model_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _TtsCoordinatorOptions:
+    """Per-turn options for ``_StreamingTtsCoordinator`` (satisfies PLR0913)."""
+
+    turn_id: str
+    turn_start: float
+    enabled: bool
+    model_name: str | None = None
 
 
 @dataclass(slots=True)
@@ -75,18 +86,17 @@ class _StreamingTtsCoordinator:
         self,
         *,
         tts_service: TextToSpeech,
-        turn_id: str,
-        turn_start: float,
+        options: _TtsCoordinatorOptions,
         out_queue: asyncio.Queue[TurnStreamEvent | Exception | object],
         capture: _ReplayCapture,
-        enabled: bool,
     ) -> None:
         self._tts_service = tts_service
-        self._turn_id = turn_id
-        self._turn_start = turn_start
+        self._turn_id = options.turn_id
+        self._turn_start = options.turn_start
         self._out_queue = out_queue
         self._capture = capture
-        self._enabled = enabled
+        self._enabled = options.enabled
+        self._model_name = options.model_name
         self._text_queue: asyncio.Queue[str | None] = asyncio.Queue()
         self._voice_name = ""
         self._student_id: str | None = None
@@ -143,6 +153,7 @@ class _StreamingTtsCoordinator:
                 prompt=_TTS_VOICE_PROMPT,
                 text_stream=self._iter_text(),
                 voice_name=self._voice_name,
+                model_name=self._model_name,
             ):
                 if not chunk:
                     continue
@@ -464,11 +475,14 @@ async def execute_session_turn_events(
     capture = _ReplayCapture()
     tts = _StreamingTtsCoordinator(
         tts_service=tts_service,
-        turn_id=params.body.turn_id,
-        turn_start=time.perf_counter(),
+        options=_TtsCoordinatorOptions(
+            turn_id=params.body.turn_id,
+            turn_start=time.perf_counter(),
+            enabled=params.body.include_audio,
+            model_name=params.tts_model_name,
+        ),
         out_queue=out_queue,
         capture=capture,
-        enabled=params.body.include_audio,
     )
     runner = _TurnStreamRunner(
         params=params,

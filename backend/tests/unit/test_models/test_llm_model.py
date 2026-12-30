@@ -127,8 +127,20 @@ class TestSeedLlmData:
 
         with Session(engine) as session:
             models = session.exec(select(LlmModel)).all()
-            assert {m.name for m in models} == {"gemini-helium", "gemini-4-neon", "gemini-decision-2"}
-            assert set(LLM_MODEL_NAMES) == {"gemini-helium", "gemini-4-neon", "gemini-decision-2"}
+            assert {m.name for m in models} == {
+                "gemini-helium",
+                "gemini-4-neon",
+                "gemini-decision-2",
+                "gemini-3.8-flash-lite-tts",
+                "gemini-3.8-flash-tts",
+            }
+            assert set(LLM_MODEL_NAMES) == {
+                "gemini-helium",
+                "gemini-4-neon",
+                "gemini-decision-2",
+                "gemini-3.8-flash-lite-tts",
+                "gemini-3.8-flash-tts",
+            }
             models_by_id = {m.id: m.name for m in models}
             configs = {c.agent_type: c for c in session.exec(select(AgentLlmConfig)).all()}
             assert len(configs) == len(AgentType)
@@ -177,7 +189,13 @@ class TestSeedLlmData:
 
         with Session(engine) as session:
             models = session.exec(select(LlmModel)).all()
-            assert {m.name for m in models} == {"gemini-helium", "gemini-4-neon", "gemini-decision-2"}
+            assert {m.name for m in models} == {
+                "gemini-helium",
+                "gemini-4-neon",
+                "gemini-decision-2",
+                "gemini-3.8-flash-lite-tts",
+                "gemini-3.8-flash-tts",
+            }
             models_by_id = {m.id: m.name for m in models}
             configs = {c.agent_type: c for c in session.exec(select(AgentLlmConfig)).all()}
 

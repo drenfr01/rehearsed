@@ -228,34 +228,86 @@ export function makeAvatars(): AvatarResponse[] {
 }
 
 export function makeLlmModels(): LlmModelResponse[] {
+  const textRoles: AgentType[] = [
+    'student_agent',
+    'student_choice_agent',
+    'voice_ingress',
+    'inline_feedback',
+    'summary_feedback',
+  ];
   return [
     {
       id: 1,
       name: 'gemini-helium',
       allowed_thinking_levels: ['minimal', 'low', 'medium', 'high'] satisfies ThinkingLevel[],
+      allowed_agent_types: textRoles,
     },
     {
       id: 2,
       name: 'gemini-4-neon',
       allowed_thinking_levels: ['low', 'medium', 'high'] satisfies ThinkingLevel[],
+      allowed_agent_types: textRoles,
+    },
+    {
+      id: 3,
+      name: 'gemini-3.8-flash-lite-tts',
+      allowed_thinking_levels: ['minimal'] satisfies ThinkingLevel[],
+      allowed_agent_types: ['tts'] satisfies AgentType[],
+    },
+    {
+      id: 4,
+      name: 'gemini-3.8-flash-tts',
+      allowed_thinking_levels: ['minimal'] satisfies ThinkingLevel[],
+      allowed_agent_types: ['tts'] satisfies AgentType[],
     },
   ];
 }
 
 export function makeDefaultAgentLlmConfigs(): AgentLlmConfigResponse[] {
-  const configs: Array<{ agent_type: AgentType; thinking_level: ThinkingLevel }> = [
-    { agent_type: 'student_agent', thinking_level: 'low' },
-    { agent_type: 'student_choice_agent', thinking_level: 'minimal' },
-    { agent_type: 'voice_ingress', thinking_level: 'minimal' },
-    { agent_type: 'inline_feedback', thinking_level: 'low' },
-    { agent_type: 'summary_feedback', thinking_level: 'medium' },
+  const configs: Array<{
+    agent_type: AgentType;
+    llm_model_id: number;
+    llm_model_name: string;
+    thinking_level: ThinkingLevel;
+  }> = [
+    {
+      agent_type: 'student_agent',
+      llm_model_id: 1,
+      llm_model_name: 'gemini-helium',
+      thinking_level: 'low',
+    },
+    {
+      agent_type: 'student_choice_agent',
+      llm_model_id: 1,
+      llm_model_name: 'gemini-helium',
+      thinking_level: 'minimal',
+    },
+    {
+      agent_type: 'voice_ingress',
+      llm_model_id: 1,
+      llm_model_name: 'gemini-helium',
+      thinking_level: 'minimal',
+    },
+    {
+      agent_type: 'inline_feedback',
+      llm_model_id: 1,
+      llm_model_name: 'gemini-helium',
+      thinking_level: 'low',
+    },
+    {
+      agent_type: 'summary_feedback',
+      llm_model_id: 1,
+      llm_model_name: 'gemini-helium',
+      thinking_level: 'medium',
+    },
+    {
+      agent_type: 'tts',
+      llm_model_id: 3,
+      llm_model_name: 'gemini-3.8-flash-lite-tts',
+      thinking_level: 'minimal',
+    },
   ];
-  return configs.map((cfg) => ({
-    agent_type: cfg.agent_type,
-    llm_model_id: 1,
-    llm_model_name: 'gemini-helium',
-    thinking_level: cfg.thinking_level,
-  }));
+  return configs;
 }
 
 export interface MockAuthOptions {

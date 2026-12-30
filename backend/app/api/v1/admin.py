@@ -17,6 +17,7 @@ from app.core.limiter import limiter
 from app.core.logging import logger
 from app.core.protocols import TextToSpeech, VoiceDesigner
 from app.models.agent import VoiceType
+from app.models.agent_llm_config import AgentType
 from app.models.user import User
 from app.schemas.agent import (
     AgentCreate,
@@ -627,8 +628,14 @@ async def preview_agent_voice(
     voice = await uow.agents.get_agent_voice(voice_id)
     if voice is None:
         raise HTTPException(status_code=404, detail="Agent voice not found")
+    tts_model_name = await uow.agent_llm_config.get_model_name_for_agent(AgentType.TTS)
     try:
-        raw_audio = await tts_service.synthesize(prompt=body.style, text=body.text, voice_name=voice.voice_name)
+        raw_audio = await tts_service.synthesize(
+            prompt=body.style,
+            text=body.text,
+            voice_name=voice.voice_name,
+            model_name=tts_model_name,
+        )
     except (APIError, RuntimeError) as exc:
         logger.error("admin_preview_voice_failed", admin_id=admin_user.id, voice_id=voice_id, error=str(exc))
         raise HTTPException(status_code=502, detail="Failed to synthesize voice preview") from exc

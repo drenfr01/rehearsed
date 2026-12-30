@@ -22,6 +22,7 @@ from app.core.adk.summary_feedback import SessionSummaryRequest
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.protocols import ClassroomOrchestrator
+from app.models.agent_llm_config import AgentType
 from app.models.simulation import OrchestratorBackend, SimulationSession
 from app.models.user import User
 from app.schemas.simulation import (
@@ -162,8 +163,8 @@ async def _prepare_turn_lease(
     run_id: str,
     user_id: int,
     body: SessionTurnRequest,
-) -> tuple[SimulationSession, int, TurnLeaseResult, bytes | None]:
-    """Run short Tx 1 validating input, ownership, backend pinning, and turn idempotency lease."""
+) -> tuple[SimulationSession, int, TurnLeaseResult, bytes | None, str | None]:
+    """Run short Tx 1 validating input, ownership, backend pinning, turn lease, and TTS model."""
     audio_bytes = _decode_turn_audio(body)
     async with database_service.unit_of_work() as uow:
         run = await _get_owned_run_with_access(uow, run_id, user_id)
@@ -178,10 +179,11 @@ async def _prepare_turn_lease(
             lease_seconds=settings.TURN_LEASE_TTL_SECONDS,
         )
         board_version = await uow.simulation_sessions.get_whiteboard_version(run_id)
+        tts_model_name = await uow.agent_llm_config.get_model_name_for_agent(AgentType.TTS)
 
     if lease.state == TurnLeaseState.IN_PROGRESS:
         raise HTTPException(status_code=409, detail="Turn is already in progress.")
-    return run, board_version, lease, audio_bytes
+    return run, board_version, lease, audio_bytes, tts_model_name
 
 
 @router.post(
@@ -203,7 +205,9 @@ async def stream_session_turn(
 ) -> StreamingResponse:
     """Execute or replay an ADK classroom turn over Server-Sent Events."""
     user_id = _require_user_id(user)
-    run, board_version, lease, audio_bytes = await _prepare_turn_lease(deps.database_service, run_id, user_id, body)
+    run, board_version, lease, audio_bytes, tts_model_name = await _prepare_turn_lease(
+        deps.database_service, run_id, user_id, body
+    )
     params = SessionTurnParams(
         run_id=run_id,
         user_id=user_id,
@@ -212,6 +216,7 @@ async def stream_session_turn(
         board_version=board_version,
         lease=lease,
         audio_bytes=audio_bytes,
+        tts_model_name=tts_model_name,
     )
     event_source = execute_session_turn_events(
         params,

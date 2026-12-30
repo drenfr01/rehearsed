@@ -54,7 +54,6 @@ export class GeminiLiveService {
 
   private readonly SAMPLE_RATE_INPUT = 16000;
   private readonly SAMPLE_RATE_OUTPUT = DEFAULT_PCM_SAMPLE_RATE;
-  private readonly NATIVE_SAMPLE_RATE = 48000;
   private readonly UPLINK_CHUNK_MS = 30;
 
   private readonly _connectionState = signal<LiveConnectionState>('disconnected');
@@ -326,8 +325,14 @@ export class GeminiLiveService {
           autoGainControl: true,
         },
       });
+    } catch (err) {
+      this.stopRecording();
+      this._error.set('Microphone access denied');
+      throw err;
+    }
 
-      this.audioContext = new AudioContext({ sampleRate: this.NATIVE_SAMPLE_RATE });
+    try {
+      this.audioContext = new AudioContext();
       const nativeSampleRate = this.audioContext.sampleRate;
 
       this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
@@ -352,11 +357,16 @@ export class GeminiLiveService {
       this.sourceNode.connect(this.audioWorkletNode);
       this.audioWorkletNode.connect(this.audioContext.destination);
 
+      if (this.audioContext.state === 'suspended') {
+        await this.audioContext.resume();
+      }
+
       this.resetUtterance('user');
       this._isRecording.set(true);
     } catch (err) {
       this.stopRecording();
-      this._error.set('Microphone access denied');
+      const detail = err instanceof Error ? err.message : 'Unable to start audio capture';
+      this._error.set(`Microphone error: ${detail}`);
       throw err;
     }
   }

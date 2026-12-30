@@ -180,8 +180,8 @@ def get_classroom_orchestrator(
 def get_live_orchestrator(websocket: WebSocket) -> ADKLiveOrchestrator:
     """Provide an ADK Live orchestrator sharing lifespan-managed session and GenAI singletons."""
     session_service = _get_adk_session_service(websocket.app.state)
-    live_client = getattr(websocket.app.state, "live_genai_client", None)
-    return ADKLiveOrchestrator(session_service=session_service, live_client=live_client)
+    live_clients = getattr(websocket.app.state, "live_genai_clients", None)
+    return ADKLiveOrchestrator(session_service=session_service, live_clients=live_clients)
 
 
 @dataclass(frozen=True, slots=True)

@@ -43,11 +43,14 @@ langfuse = Langfuse(
 )
 
 
-def _has_live_client_credentials() -> bool:
-    """Return True when the configured Gemini Live backend has credentials available."""
-    if settings.GEMINI_LIVE_BACKEND == GeminiLiveBackend.VERTEXAI:
-        return bool(settings.GOOGLE_CLOUD_PROJECT)
-    return bool(settings.GEMINI_LIVE_API_KEY)
+def _init_live_clients() -> dict:
+    """Initialize shared Gemini Live clients for every backend with credentials."""
+    clients: dict[GeminiLiveBackend, object] = {}
+    if settings.GOOGLE_CLOUD_PROJECT:
+        clients[GeminiLiveBackend.VERTEXAI] = build_live_client(backend=GeminiLiveBackend.VERTEXAI)
+    if settings.GEMINI_LIVE_API_KEY:
+        clients[GeminiLiveBackend.AI_STUDIO] = build_live_client(backend=GeminiLiveBackend.AI_STUDIO)
+    return clients
 
 
 async def _init_lifespan_clients(app: FastAPI):
@@ -55,7 +58,7 @@ async def _init_lifespan_clients(app: FastAPI):
     app.state.adk_session_service = None
     app.state.adk_engine = None
     app.state.genai_client = None
-    app.state.live_genai_client = None
+    app.state.live_genai_clients = {}
     if settings.ENVIRONMENT == Environment.TEST:
         return None
     adk_engine = None
@@ -69,8 +72,7 @@ async def _init_lifespan_clients(app: FastAPI):
         app.state.adk_engine = adk_engine
     if settings.GOOGLE_CLOUD_PROJECT:
         app.state.genai_client = build_vertex_client()
-    if _has_live_client_credentials():
-        app.state.live_genai_client = build_live_client()
+    app.state.live_genai_clients = _init_live_clients()
     return adk_engine
 
 
@@ -104,7 +106,8 @@ async def lifespan(app: FastAPI):
     yield
     await background_task_registry.drain()
     await _close_genai_client(app.state.genai_client)
-    await _close_genai_client(getattr(app.state, "live_genai_client", None))
+    for live_client in getattr(app.state, "live_genai_clients", {}).values():
+        await _close_genai_client(live_client)
     if adk_engine is not None:
         await adk_engine.dispose()
     await database_service.dispose_async()

@@ -122,17 +122,24 @@ describe('OneOnOneConversation', () => {
     httpTesting.verify();
   });
 
-  it('toggles microphone recording', async () => {
-    const { component, geminiSpy, isRecordingSig, flushAgents, httpTesting } = createFixture({
-      scenarioId: '1',
-      agentId: 'agent-1',
-    });
+  it('toggles microphone recording and updates mic button state', async () => {
+    const { fixture, component, geminiSpy, isRecordingSig, flushAgents, httpTesting } =
+      createFixture({
+        scenarioId: '1',
+        agentId: 'agent-1',
+      });
     await flushAgents();
+
+    const micButton = fixture.nativeElement.querySelector('.mic-fab') as HTMLButtonElement;
+    expect(micButton.classList.contains('recording')).toBeFalse();
 
     component.toggleMic();
     expect(geminiSpy.startRecording).toHaveBeenCalledTimes(1);
 
     isRecordingSig.set(true);
+    fixture.detectChanges();
+    expect(micButton.classList.contains('recording')).toBeTrue();
+
     component.toggleMic();
     expect(geminiSpy.stopRecording).toHaveBeenCalledTimes(1);
     httpTesting.verify();

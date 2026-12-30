@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,7 +17,7 @@ from google.adk.runners import Runner
 from google.adk.sessions import BaseSessionService
 from google.genai import types
 
-from app.core.adk.models import ConfiguredGemini, build_thinking_config
+from app.core.adk.models import ConfiguredGemini, build_thinking_config, resolve_live_backend
 from app.core.adk.orchestrator import ADK_APP_NAME
 from app.core.adk.telemetry import adk_trace_context
 from app.core.config import GeminiLiveBackend, settings
@@ -67,11 +67,22 @@ def safe_agent_name(raw_name: str) -> str:
     return cleaned
 
 
-def _build_default_model_factory(live_client: genai.Client | None) -> LiveModelFactory:
-    """Return a model factory reusing a lifespan-shared ``genai.Client`` when available."""
+def _build_default_model_factory(
+    live_client: genai.Client | None,
+    live_clients: Mapping[GeminiLiveBackend, genai.Client] | None = None,
+) -> LiveModelFactory:
+    """Return a model factory selecting the lifespan-shared ``genai.Client`` per model backend."""
 
     def _factory(model_name: str | None = None) -> BaseLlm:
-        return ConfiguredGemini.for_live(model=model_name, client=live_client)
+        resolved_model = model_name or settings.GEMINI_LIVE_MODEL
+        backend = resolve_live_backend(resolved_model)
+        if live_clients is not None:
+            return ConfiguredGemini.for_live(
+                model=resolved_model,
+                client=live_clients.get(backend),
+                backend=backend,
+            )
+        return ConfiguredGemini.for_live(model=resolved_model, client=live_client, backend=backend)
 
     return _factory
 
@@ -202,11 +213,12 @@ class ADKLiveOrchestrator:
         *,
         session_service: BaseSessionService,
         live_client: genai.Client | None = None,
+        live_clients: Mapping[GeminiLiveBackend, genai.Client] | None = None,
         model_factory: LiveModelFactory | None = None,
     ) -> None:
-        """Initialize the Live orchestrator with shared ADK session storage and GenAI client."""
+        """Initialize the Live orchestrator with shared ADK session storage and GenAI client(s)."""
         self._session_service = session_service
-        self._model_factory = model_factory or _build_default_model_factory(live_client)
+        self._model_factory = model_factory or _build_default_model_factory(live_client, live_clients)
 
     async def _ensure_session(self, run_id: str, user_id: int) -> None:
         """Ensure an ADK session exists under ``ADK_APP_NAME`` so summary feedback reads it."""
@@ -273,7 +285,7 @@ class ADKLiveOrchestrator:
             "agent_name": spec.agent_name,
             "model": resolved_model,
             "thinking_level": spec.thinking_level.value,
-            "live_backend": settings.GEMINI_LIVE_BACKEND.value,
+            "live_backend": (GeminiLiveBackend.VERTEXAI.value if is_vertexai else GeminiLiveBackend.AI_STUDIO.value),
         }
         logger.info(
             "adk_live_session_started",

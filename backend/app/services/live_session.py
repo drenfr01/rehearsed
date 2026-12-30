@@ -51,6 +51,7 @@ class _LiveSessionState:
     last_activity_at: float = field(default_factory=time.monotonic)
     resumption_handle: str | None = None
     ended_reason: str | None = None
+    logged_first_uplink_audio: bool = False
 
     def touch(self) -> None:
         """Record meaningful conversational activity (never raw silent PCM packets)."""
@@ -325,6 +326,22 @@ class LiveSessionBridge:
         await self._websocket.send_json({"type": "error", "message": f"Unsupported message type: {msg_type}"})
         return True
 
+    async def _handle_audio_frame(self, raw_bytes: bytes) -> bool:
+        """Validate and forward one binary PCM uplink audio frame; return ``False`` to close."""
+        if len(raw_bytes) > settings.GEMINI_LIVE_MAX_WS_FRAME_BYTES:
+            self._state.ended_reason = "frame_too_large"
+            await safe_close_ws(self._websocket, WS_CLOSE_TOO_LARGE, "Audio frame too large")
+            return False
+        if raw_bytes and not self._state.logged_first_uplink_audio:
+            self._state.logged_first_uplink_audio = True
+            logger.info(
+                "gemini_live_uplink_audio_started",
+                run_id=self._spec.run_id,
+                chunk_bytes=len(raw_bytes),
+            )
+        self._queue.send_realtime(types.Blob(data=raw_bytes, mime_type=_PCM_INPUT_MIME_TYPE))
+        return True
+
     async def _pump_uplink(self) -> None:
         """Pump binary PCM uplink audio and JSON control frames into ``LiveRequestQueue``."""
         try:
@@ -334,11 +351,8 @@ class LiveSessionBridge:
                     return
                 raw_bytes = frame.get("bytes")
                 if raw_bytes is not None:
-                    if len(raw_bytes) > settings.GEMINI_LIVE_MAX_WS_FRAME_BYTES:
-                        self._state.ended_reason = "frame_too_large"
-                        await safe_close_ws(self._websocket, WS_CLOSE_TOO_LARGE, "Audio frame too large")
+                    if not await self._handle_audio_frame(raw_bytes):
                         return
-                    self._queue.send_realtime(types.Blob(data=raw_bytes, mime_type=_PCM_INPUT_MIME_TYPE))
                     continue
                 raw_text = frame.get("text")
                 if isinstance(raw_text, str) and not await self._handle_text_control_frame(raw_text):

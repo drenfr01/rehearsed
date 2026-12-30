@@ -122,7 +122,7 @@
       <!-- Voice Control Area -->
       <div class="voice-control-area">
         <div class="input-row">
-          <mat-form-field appearance="outline" class="text-input-field">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="text-input-field">
             <mat-label>Type a message (optional)</mat-label>
             <input
               matInput
@@ -147,10 +147,10 @@
 
           <button
             mat-fab
-            [color]="isRecording() ? 'warn' : 'primary'"
             (click)="toggleMic()"
             [disabled]="connectionState() !== 'connected'"
             class="mic-fab"
+            [class.recording]="isRecording()"
             [matTooltip]="isRecording() ? 'Mute microphone' : 'Unmute microphone'"
           >
             <mat-icon>{{ isRecording() ? 'mic' : 'mic_off' }}</mat-icon>

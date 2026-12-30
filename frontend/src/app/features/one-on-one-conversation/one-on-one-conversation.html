@@ -1,5 +1,5 @@
 <div class="conversation-container">
-  <mat-card class="conversation-card">
+  <mat-card class="conversation-card" [class.has-whiteboard]="whiteboardEnabled()">
     <mat-card-content>
       <!-- Agent Info Bar -->
       <div class="agent-bar">
@@ -66,121 +66,131 @@
         <div class="error-message">{{ error() }}</div>
       }
 
-      @if (whiteboardEnabled()) {
-        <app-session-whiteboard
-          [runId]="runId()"
-          [students]="studentList()"
-          [disabled]="connectionState() !== 'connected'"
-          (boardMutated)="onBoardMutated()"
-          (loadFailed)="onWhiteboardLoadError($event)"
-        />
-      }
-
-      <!-- Transcript Area -->
-      <div class="transcript-area" #transcriptContainer>
-        @for (entry of transcript(); track $index) {
-          <div
-            class="transcript-entry"
-            [class.user-entry]="entry.role === 'user'"
-            [class.agent-entry]="entry.role === 'agent'"
-          >
-            @if (entry.role === 'user') {
-              <div class="entry-content-wrapper">
-                <div class="entry-bubble user-bubble">
-                  <span class="entry-text">{{ entry.text }}</span>
-                </div>
-                <div class="entry-avatar teacher-avatar">
-                  <mat-icon>school</mat-icon>
-                </div>
-              </div>
-            } @else {
-              <div class="entry-content-wrapper">
-                @if (agentAvatarUrl()) {
-                  <img
-                    [src]="agentAvatarUrl()"
-                    [alt]="agent()?.name ?? 'Student'"
-                    class="entry-avatar-img"
-                  />
+      <div class="conversation-body" [class.with-whiteboard]="whiteboardEnabled()">
+        <div class="chat-pane">
+          <!-- Transcript Area -->
+          <div class="transcript-area" #transcriptContainer>
+            @for (entry of transcript(); track $index) {
+              <div
+                class="transcript-entry"
+                [class.user-entry]="entry.role === 'user'"
+                [class.agent-entry]="entry.role === 'agent'"
+              >
+                @if (entry.role === 'user') {
+                  <div class="entry-content-wrapper">
+                    <div class="entry-bubble user-bubble">
+                      <span class="entry-text">{{ entry.text }}</span>
+                    </div>
+                    <div class="entry-avatar teacher-avatar">
+                      <mat-icon>school</mat-icon>
+                    </div>
+                  </div>
                 } @else {
-                  <div class="entry-avatar agent-avatar-ph">
-                    <mat-icon>smart_toy</mat-icon>
+                  <div class="entry-content-wrapper">
+                    @if (agentAvatarUrl()) {
+                      <img
+                        [src]="agentAvatarUrl()"
+                        [alt]="agent()?.name ?? 'Student'"
+                        class="entry-avatar-img"
+                      />
+                    } @else {
+                      <div class="entry-avatar agent-avatar-ph">
+                        <mat-icon>smart_toy</mat-icon>
+                      </div>
+                    }
+                    <div class="agent-entry-content">
+                      <span class="entry-name">{{ agent()?.name ?? 'Student' }}</span>
+                      <div class="entry-bubble agent-bubble">
+                        <span class="entry-text">{{ entry.text }}</span>
+                      </div>
+                    </div>
                   </div>
                 }
-                <div class="agent-entry-content">
-                  <span class="entry-name">{{ agent()?.name ?? 'Student' }}</span>
-                  <div class="entry-bubble agent-bubble">
-                    <span class="entry-text">{{ entry.text }}</span>
-                  </div>
-                </div>
+              </div>
+            }
+
+            @if (transcript().length === 0 && connectionState() === 'connected') {
+              <div class="empty-transcript">
+                <mat-icon class="empty-icon">mic</mat-icon>
+                <p>Start speaking to begin the conversation</p>
+              </div>
+            }
+
+            @if (isConnecting()) {
+              <div class="empty-transcript">
+                <mat-icon class="empty-icon spinner-icon">hourglass_empty</mat-icon>
+                <p>Connecting to live session...</p>
+              </div>
+            }
+
+            @if (isGeneratingFeedback()) {
+              <div class="empty-transcript">
+                <mat-spinner diameter="40" />
+                <p>Generating session feedback...</p>
               </div>
             }
           </div>
-        }
 
-        @if (transcript().length === 0 && connectionState() === 'connected') {
-          <div class="empty-transcript">
-            <mat-icon class="empty-icon">mic</mat-icon>
-            <p>Start speaking to begin the conversation</p>
+          <!-- Voice Control Area -->
+          <div class="voice-control-area">
+            <div class="input-row">
+              <mat-form-field
+                appearance="outline"
+                subscriptSizing="dynamic"
+                class="text-input-field"
+              >
+                <mat-label>Type a message (optional)</mat-label>
+                <input
+                  matInput
+                  [(ngModel)]="textInput"
+                  [value]="textInput()"
+                  (ngModelChange)="textInput.set($event)"
+                  (keydown)="onTextKeydown($event)"
+                  placeholder="Or just speak..."
+                  [disabled]="connectionState() !== 'connected'"
+                />
+              </mat-form-field>
+
+              <button
+                mat-icon-button
+                (click)="sendText()"
+                [disabled]="!textInput() || connectionState() !== 'connected'"
+                class="send-button"
+                matTooltip="Send text message"
+              >
+                <mat-icon>send</mat-icon>
+              </button>
+
+              <button
+                mat-fab
+                (click)="toggleMic()"
+                [disabled]="connectionState() !== 'connected'"
+                class="mic-fab"
+                [class.recording]="isRecording()"
+                [matTooltip]="isRecording() ? 'Mute microphone' : 'Unmute microphone'"
+              >
+                <mat-icon>{{ isRecording() ? 'mic' : 'mic_off' }}</mat-icon>
+              </button>
+            </div>
+
+            @if (isRecording()) {
+              <div class="recording-indicator">
+                <span class="pulse-dot"></span>
+                <span class="recording-label">Listening...</span>
+              </div>
+            }
           </div>
-        }
-
-        @if (isConnecting()) {
-          <div class="empty-transcript">
-            <mat-icon class="empty-icon spinner-icon">hourglass_empty</mat-icon>
-            <p>Connecting to live session...</p>
-          </div>
-        }
-
-        @if (isGeneratingFeedback()) {
-          <div class="empty-transcript">
-            <mat-spinner diameter="40" />
-            <p>Generating session feedback...</p>
-          </div>
-        }
-      </div>
-
-      <!-- Voice Control Area -->
-      <div class="voice-control-area">
-        <div class="input-row">
-          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="text-input-field">
-            <mat-label>Type a message (optional)</mat-label>
-            <input
-              matInput
-              [(ngModel)]="textInput"
-              [value]="textInput()"
-              (ngModelChange)="textInput.set($event)"
-              (keydown)="onTextKeydown($event)"
-              placeholder="Or just speak..."
-              [disabled]="connectionState() !== 'connected'"
-            />
-          </mat-form-field>
-
-          <button
-            mat-icon-button
-            (click)="sendText()"
-            [disabled]="!textInput() || connectionState() !== 'connected'"
-            class="send-button"
-            matTooltip="Send text message"
-          >
-            <mat-icon>send</mat-icon>
-          </button>
-
-          <button
-            mat-fab
-            (click)="toggleMic()"
-            [disabled]="connectionState() !== 'connected'"
-            class="mic-fab"
-            [class.recording]="isRecording()"
-            [matTooltip]="isRecording() ? 'Mute microphone' : 'Unmute microphone'"
-          >
-            <mat-icon>{{ isRecording() ? 'mic' : 'mic_off' }}</mat-icon>
-          </button>
         </div>
 
-        @if (isRecording()) {
-          <div class="recording-indicator">
-            <span class="pulse-dot"></span>
-            <span class="recording-label">Listening...</span>
+        @if (whiteboardEnabled()) {
+          <div class="whiteboard-pane">
+            <app-session-whiteboard
+              [runId]="runId()"
+              [students]="studentList()"
+              [disabled]="connectionState() !== 'connected'"
+              (boardMutated)="onBoardMutated()"
+              (loadFailed)="onWhiteboardLoadError($event)"
+            />
           </div>
         }
       </div>

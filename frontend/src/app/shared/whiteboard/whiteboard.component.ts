@@ -18,6 +18,7 @@ import {
   FreehandStroke,
   WhiteboardCommand,
   WhiteboardElement,
+  WhiteboardSnapshotMimeType,
   WhiteboardTool,
   WhiteboardViewState,
 } from '@core/models/whiteboard.model';
@@ -69,6 +70,33 @@ export class WhiteboardComponent {
 
   protected readonly activeTool = signal<WhiteboardTool>('pen');
   protected readonly activePenColor = signal<string>(PEN_COLORS[0].hex);
+  private readonly labelWarningVisible = signal(false);
+
+  protected readonly toolCursorClass = computed(() => `tool-${this.activeTool()}`);
+
+  protected readonly toolHint = computed<string>(() => {
+    const tool = this.activeTool();
+    if (tool === 'pin') {
+      return 'Click an element to pin or unpin it for the next turn.';
+    }
+    if (tool === 'label') {
+      const label = this.toolbarRef()?.labelText() ?? '';
+      return label
+        ? `Click an element to label it "${label}".`
+        : 'Type a label in the box above, then click an element.';
+    }
+    if (tool === 'eraser') {
+      return 'Click an element, or click/drag across ink strokes, to erase.';
+    }
+    return '';
+  });
+
+  protected readonly showLabelWarning = computed(
+    () =>
+      this.activeTool() === 'label' &&
+      this.labelWarningVisible() &&
+      !(this.toolbarRef()?.labelText() ?? ''),
+  );
 
   protected readonly statusSummary = computed(
     () => this.viewState().narratedBoard || 'Whiteboard is ready for drawings and math stamps.',
@@ -81,6 +109,8 @@ export class WhiteboardComponent {
   private activeStrokeLine: Konva.Line | null = null;
   private activeStrokePoints: number[] = [];
   private isDrawing = false;
+  private isDragErasing = false;
+  private erasedStrokeIds = new Set<string>();
   private resizeObserver: ResizeObserver | null = null;
   private strokeSeq = 0;
   private bgRenderSeq = 0;
@@ -97,8 +127,15 @@ export class WhiteboardComponent {
       this.freehandStrokes();
       this.focusedElementId();
       this.studentColors();
+      this.activeTool();
       if (this.stage) {
         this.renderScene();
+      }
+    });
+
+    effect(() => {
+      if (this.activeTool() !== 'label' || (this.toolbarRef()?.labelText() ?? '')) {
+        this.labelWarningVisible.set(false);
       }
     });
 
@@ -134,8 +171,10 @@ export class WhiteboardComponent {
     this.handleElementClick(elementId);
   }
 
-  captureSnapshot(): CapturedSnapshot | null {
-    return captureStageSnapshot(this.stage);
+  captureSnapshot(
+    preferredMimeType: WhiteboardSnapshotMimeType = 'image/webp',
+  ): CapturedSnapshot | null {
+    return captureStageSnapshot(this.stage, preferredMimeType);
   }
 
   private initializeStage(): void {
@@ -164,11 +203,12 @@ export class WhiteboardComponent {
   private fitStageToHost(): void {
     if (!this.stage) return;
     const host = this.stageHost().nativeElement;
-    const width = Math.max(320, host.clientWidth || WHITEBOARD_LOGICAL_WIDTH);
+    const width = host.clientWidth > 0 ? host.clientWidth : WHITEBOARD_LOGICAL_WIDTH;
     const scale = width / WHITEBOARD_LOGICAL_WIDTH;
     this.stage.width(width);
     this.stage.height(Math.round(WHITEBOARD_LOGICAL_HEIGHT * scale));
     this.stage.scale({ x: scale, y: scale });
+    this.renderScene();
     this.stage.batchDraw();
   }
 
@@ -191,10 +231,12 @@ export class WhiteboardComponent {
       freehandStrokes: this.freehandStrokes(),
       focusedElementId: this.focusedElementId(),
       studentColors: this.studentColors(),
+      isErasing: this.activeTool() === 'eraser',
+      stageScale: this.stage?.scaleX() || 1,
       onElementClick: (elementId) => this.handleElementClick(elementId),
       onStrokeClick: (strokeId) => {
         if (!this.disabled() && this.activeTool() === 'eraser') {
-          this.action.emit({ type: 'eraseStroke', strokeId });
+          this.emitEraseStrokeOnce(strokeId);
         }
       },
     });
@@ -210,8 +252,29 @@ export class WhiteboardComponent {
     } else if (tool === 'label') {
       const text = this.toolbarRef()?.labelText() ?? '';
       if (text) {
+        this.labelWarningVisible.set(false);
         this.action.emit({ type: 'labelElement', elementId, label: text });
+      } else {
+        this.labelWarningVisible.set(true);
+        this.toolbarRef()?.focusLabelInput();
       }
+    }
+  }
+
+  private emitEraseStrokeOnce(strokeId: string): void {
+    if (!strokeId || this.erasedStrokeIds.has(strokeId)) return;
+    this.erasedStrokeIds.add(strokeId);
+    this.action.emit({ type: 'eraseStroke', strokeId });
+  }
+
+  private eraseStrokeAtPointer(): void {
+    if (!this.stage || !this.inkLayer) return;
+    const pointer = this.stage.getPointerPosition();
+    if (!pointer) return;
+    const hit = this.inkLayer.getIntersection(pointer);
+    const id = hit?.id();
+    if (id) {
+      this.emitEraseStrokeOnce(id);
     }
   }
 
@@ -224,7 +287,14 @@ export class WhiteboardComponent {
   }
 
   private handlePointerDown(): void {
-    if (this.disabled() || this.activeTool() !== 'pen' || !this.inkLayer) return;
+    if (this.disabled()) return;
+    if (this.activeTool() === 'eraser') {
+      this.isDragErasing = true;
+      this.erasedStrokeIds.clear();
+      this.eraseStrokeAtPointer();
+      return;
+    }
+    if (this.activeTool() !== 'pen' || !this.inkLayer) return;
     const pt = this.getLogicalPointer();
     if (!pt) return;
     this.isDrawing = true;
@@ -241,6 +311,10 @@ export class WhiteboardComponent {
   }
 
   private handlePointerMove(): void {
+    if (this.isDragErasing) {
+      this.eraseStrokeAtPointer();
+      return;
+    }
     if (!this.isDrawing || !this.activeStrokeLine || !this.inkLayer) return;
     const pt = this.getLogicalPointer();
     if (!pt) return;
@@ -250,6 +324,11 @@ export class WhiteboardComponent {
   }
 
   private handlePointerUp(): void {
+    if (this.isDragErasing) {
+      this.isDragErasing = false;
+      this.erasedStrokeIds.clear();
+      return;
+    }
     if (!this.isDrawing) return;
     this.isDrawing = false;
     const rawPoints = [...this.activeStrokePoints];

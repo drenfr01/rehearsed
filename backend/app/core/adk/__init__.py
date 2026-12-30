@@ -23,8 +23,7 @@ from app.core.adk.live_orchestrator import (
 )
 from app.core.adk.live_whiteboard import (
     LiveWhiteboardToolDeps,
-    NonBlockingFunctionTool,
-    build_live_whiteboard_tool,
+    build_live_whiteboard_tools,
 )
 from app.core.adk.models import (
     ConfiguredGemini,
@@ -108,7 +107,6 @@ __all__ = [
     "LiveOutboundFrame",
     "LiveSessionSpec",
     "LiveWhiteboardToolDeps",
-    "NonBlockingFunctionTool",
     "OneOnOnePromptParams",
     "RoutingDecision",
     "ScenarioTurnSnapshot",
@@ -128,7 +126,7 @@ __all__ = [
     "build_inline_feedback_prompt",
     "build_live_client",
     "build_live_run_config",
-    "build_live_whiteboard_tool",
+    "build_live_whiteboard_tools",
     "build_one_on_one_system_prompt",
     "build_router_prompt",
     "build_student_agent",

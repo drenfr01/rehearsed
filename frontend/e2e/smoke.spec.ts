@@ -384,6 +384,24 @@ test('Whiteboard classroom flow: toggle isolation, draw/stamp/SSE update, 409 co
   await expect(page.getByTestId('whiteboard-version')).toContainText('v3');
   await expect(page.getByTestId('whiteboard-narrator')).toContainText('Tank 1 with 3 items');
 
+  // Exercise Pin, Label (empty warning + apply), and Erase tools on the restored element
+  const restoredChip = page.getByTestId('board-element-el_tank_1');
+  await page.getByRole('button', { name: 'Pin', exact: true }).click();
+  await expect(page.getByTestId('whiteboard-tool-hint')).toContainText(/pin or unpin/i);
+  await restoredChip.click();
+  await expect(restoredChip).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByRole('button', { name: 'Label', exact: true }).click();
+  await restoredChip.click();
+  await expect(page.getByTestId('whiteboard-label-warning')).toBeVisible();
+  await page.getByLabel('Stamp or element label').fill('Tank Renamed');
+  await restoredChip.click();
+  await expect(restoredChip).toContainText('Tank Renamed');
+
+  await page.getByRole('button', { name: 'Erase', exact: true }).click();
+  await restoredChip.click();
+  await expect(restoredChip).toHaveCount(0);
+
   await page.getByRole('button', { name: /export zip/i }).click();
   await expect.poll(() => exportedZipRequested).toBe(true);
 });
@@ -470,6 +488,28 @@ test('1-on-1 Live whiteboard flow: stamp syncs over WS, student update renders, 
   await expect(page.getByText('Live')).toBeVisible();
   await expect(page.getByTestId('whiteboard-stage')).toBeVisible();
 
+  const layoutBoxes = await page.evaluate(() => {
+    const rect = (sel: string) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
+    };
+    return {
+      card: rect('.conversation-card'),
+      chat: rect('.chat-pane'),
+      wb: rect('.whiteboard-pane'),
+      voice: rect('.voice-control-area'),
+      stage: rect('[data-testid="whiteboard-stage"]'),
+      frame: rect('.stage-frame'),
+    };
+  });
+  expect(layoutBoxes.chat).not.toBeNull();
+  expect(layoutBoxes.wb).not.toBeNull();
+  expect(Math.abs(layoutBoxes.wb!.top - layoutBoxes.chat!.top)).toBeLessThanOrEqual(2);
+  expect(layoutBoxes.voice!.bottom).toBeLessThanOrEqual(layoutBoxes.card!.bottom + 2);
+  expect(layoutBoxes.stage!.width).toBeLessThanOrEqual(layoutBoxes.frame!.width + 1);
+
   await page.getByRole('button', { name: '+ Group' }).click();
   await expect.poll(() => receivedWhiteboardUpdate, { timeout: 5000 }).toBe(true);
   await expect(page.getByTestId('whiteboard-version')).toContainText('v2');
@@ -483,4 +523,113 @@ test('1-on-1 Live whiteboard flow: stamp syncs over WS, student update renders, 
     page.getByRole('alert').filter({ hasText: /unsent marks were kept/i }),
   ).toBeVisible();
   await expect(page.getByTestId('whiteboard-version')).toContainText('v3');
+});
+
+test('Classroom renders messages, whiteboard, and immediate feedback side by side without clipping', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const bothScenario = {
+    ...MOCK_SCENARIO,
+    whiteboard_enabled: true,
+    in_the_moment_feedback_enabled: true,
+  };
+  await mockAuthRoutes(page, { scenarios: [bothScenario], agents: [MOCK_AGENT] });
+  await page.route('**/api/v1/sessions', async (route) => {
+    if (route.request().method() === 'POST') {
+      await fulfillJson(
+        route,
+        {
+          id: 'mock-both-run-1',
+          user_id: 2,
+          scenario_id: bothScenario.id,
+          mode: 'classroom',
+          orchestrator_backend: 'adk',
+          research_subject_id: 'subj_both',
+          app_version: 'test',
+          prompt_template_version: 'v1',
+          scenario_snapshot: {},
+          resolved_llm_config: {},
+          created_at: '2026-01-01T00:00:00Z',
+        },
+        201,
+      );
+      return;
+    }
+    await route.continue();
+  });
+  await page.route('**/api/v1/sessions/mock-both-run-1/whiteboard', async (route) => {
+    await fulfillJson(route, {
+      run_id: 'mock-both-run-1',
+      board_version: 0,
+      elements: [],
+      freehand_strokes: [],
+      narrated_board: 'Board has no structured elements yet.',
+    });
+  });
+  await page.route('**/api/v1/sessions/mock-both-run-1/turn', async (route) => {
+    const body = route.request().postDataJSON() as { turn_id: string };
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: ssePayload([
+        {
+          event: 'student_response',
+          data: {
+            turn_id: body.turn_id,
+            student_id: MOCK_AGENT.id,
+            student_name: MOCK_AGENT.name,
+            text: 'I see 4 tanks.',
+          },
+        },
+        {
+          event: 'inline_feedback',
+          data: { turn_id: body.turn_id, items: ['Great opening question!'] },
+        },
+        { event: 'done', data: { turn_id: body.turn_id, status: 'completed', board_version: 0 } },
+      ]),
+    });
+  });
+
+  await loginThroughUi(page);
+  await page.getByRole('button', { name: /view details/i }).click();
+  await page.getByRole('button', { name: /begin simulation/i }).click();
+  await expect(page).toHaveURL(/\/app\/classroom/);
+
+  await expect(page.getByText('Immediate Feedback')).toBeVisible();
+  await expect(page.getByText('Great opening question!')).toBeVisible();
+  await expect(page.getByTestId('whiteboard-stage')).toBeVisible();
+
+  const boxes = await page.evaluate(() => {
+    const rect = (sel: string) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, width: r.width, height: r.height };
+    };
+    const whiteboardCol = document.querySelector('.whiteboard-column');
+    return {
+      layout: rect('.two-column-layout'),
+      messages: rect('.messages-column'),
+      whiteboard: rect('.whiteboard-column'),
+      feedback: rect('.feedback-column'),
+      stage: rect('[data-testid="whiteboard-stage"]'),
+      frame: rect('.stage-frame'),
+      toolbar: rect('.whiteboard-toolbar'),
+      whiteboardOverflowX: whiteboardCol
+        ? whiteboardCol.scrollWidth - whiteboardCol.clientWidth
+        : 0,
+    };
+  });
+
+  expect(boxes.messages).not.toBeNull();
+  expect(boxes.whiteboard).not.toBeNull();
+  expect(boxes.feedback).not.toBeNull();
+  expect(Math.abs(boxes.whiteboard!.top - boxes.messages!.top)).toBeLessThanOrEqual(2);
+  expect(Math.abs(boxes.feedback!.top - boxes.messages!.top)).toBeLessThanOrEqual(2);
+  expect(boxes.feedback!.right).toBeLessThanOrEqual(boxes.layout!.right + 2);
+  expect(boxes.feedback!.height).toBeGreaterThan(200);
+  expect(boxes.stage!.width).toBeLessThanOrEqual(boxes.frame!.width + 1);
+  expect(boxes.toolbar!.right).toBeLessThanOrEqual(boxes.whiteboard!.right + 1);
+  expect(boxes.whiteboardOverflowX).toBeLessThanOrEqual(1);
 });

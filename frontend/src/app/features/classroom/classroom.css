@@ -48,6 +48,12 @@
     box-shadow 0.3s ease;
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
+  container-name: classroom-card;
+}
+
+.classroom-card.has-whiteboard {
+  max-width: 96vw;
 }
 
 @keyframes fadeInUp {
@@ -63,6 +69,7 @@
 
 /* Student Panel Container */
 .student-panel-container {
+  flex-shrink: 0;
   display: flex;
   justify-content: center;
   padding: 1rem 0;
@@ -79,24 +86,64 @@ mat-card-content {
   gap: 1rem;
 }
 
-/* Two Column Layout */
+/* Classroom Column Layout */
 .two-column-layout {
   display: grid;
-  grid-template-columns: 1fr 320px;
+  grid-template-columns: minmax(0, 1fr) 320px;
   gap: 0;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
+}
+
+.two-column-layout.without-feedback {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.two-column-layout.with-whiteboard {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 300px;
+}
+
+.two-column-layout.with-whiteboard.without-feedback {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
 }
 
 /* Messages Column */
 .messages-column {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   height: 100%;
   overflow: hidden;
   gap: 0;
   border-right: 1px solid #e0e0e0;
   padding-right: 1rem;
+}
+
+.two-column-layout.without-feedback:not(.with-whiteboard) .messages-column {
+  border-right: none;
+  padding-right: 0;
+}
+
+/* Whiteboard Column */
+.whiteboard-column {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0 1rem;
+  border-right: 1px solid #e0e0e0;
+}
+
+.two-column-layout.with-whiteboard.without-feedback .whiteboard-column {
+  border-right: none;
+  padding-right: 0;
 }
 
 .messages-container {
@@ -401,12 +448,13 @@ mat-card-content {
 
 .input-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.75rem;
   align-items: center;
 }
 
 .chat-input-field {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
 }
 
@@ -541,8 +589,11 @@ mat-card-content {
 
 /* Feedback Column */
 .feedback-column {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   height: 100%;
   overflow: hidden;
   background: white;
@@ -716,14 +767,53 @@ mat-card-content {
 }
 
 /* Responsive adjustments */
-@media (max-width: 1024px) {
-  .two-column-layout {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr auto;
+@container classroom-card (max-width: 1180px) {
+  .two-column-layout.with-whiteboard:not(.without-feedback) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(160px, 240px);
+    row-gap: 1rem;
+  }
+
+  .two-column-layout.with-whiteboard:not(.without-feedback) .whiteboard-column {
+    border-right: none;
+    padding-right: 0;
+  }
+
+  .two-column-layout.with-whiteboard:not(.without-feedback) .feedback-column {
+    grid-column: 1 / -1;
+    border-top: 1px solid #e0e0e0;
+  }
+}
+
+@container classroom-card (max-width: 900px) {
+  .two-column-layout,
+  .two-column-layout.with-whiteboard,
+  .two-column-layout.with-whiteboard:not(.without-feedback),
+  .two-column-layout.with-whiteboard.without-feedback {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    overflow-y: auto;
+    row-gap: 1rem;
+  }
+
+  .messages-column,
+  .whiteboard-column {
+    border-right: none;
+    padding-right: 0;
+    padding-left: 0;
+    height: auto;
+    overflow: visible;
+  }
+
+  .messages-container {
+    max-height: 45vh;
   }
 
   .feedback-column {
+    grid-column: auto;
+    height: auto;
     max-height: 300px;
+    border-top: 1px solid #e0e0e0;
   }
 }
 

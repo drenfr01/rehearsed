@@ -1,37 +1,31 @@
-"""ADK ``NON_BLOCKING`` whiteboard tool for 1-on-1 Gemini Live sessions."""
+"""Focused blocking ADK whiteboard tools for 1-on-1 Gemini Live sessions."""
 
+import asyncio
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from google.adk.tools import FunctionTool
-from google.genai import types
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.logging import logger
-from app.core.whiteboard.schemas import WhiteboardAction
+from app.core.whiteboard.schemas import (
+    MAX_ACTIONS_PER_TURN,
+    WhiteboardAction,
+    WhiteboardActionType,
+)
 from app.services.database.base import DatabaseService
 from app.services.database.simulation_session import StudentBoardUpdate
 from app.services.whiteboard_service import commit_board_turn_with_payload
 
-
-class NonBlockingFunctionTool(FunctionTool):
-    """ADK ``FunctionTool`` marking its Gemini declaration ``Behavior.NON_BLOCKING``."""
-
-    def _get_declaration(self) -> types.FunctionDeclaration | None:
-        """Return a copied declaration configured with ``Behavior.NON_BLOCKING``."""
-        declaration = super()._get_declaration()
-        if declaration is None:
-            return None
-        declaration.behavior = types.Behavior.NON_BLOCKING
-        return declaration
+_MIN_BATCH_COUNT = 1
 
 
 @dataclass(frozen=True, slots=True)
 class LiveWhiteboardToolDeps:
-    """Injected runtime dependencies for the Live ``draw_on_whiteboard`` tool."""
+    """Injected runtime dependencies for the Live whiteboard toolset."""
 
     run_id: str
     student_id: str
@@ -39,29 +33,76 @@ class LiveWhiteboardToolDeps:
     on_board_updated: Callable[[dict[str, Any]], Awaitable[None]]
 
 
-async def _commit_live_action(
+@dataclass(frozen=True, slots=True)
+class _LiveCommitRequest:
+    """Bundled parameters for committing one Live tool invocation atomically."""
+
+    tool_name: str
+    actions: tuple[WhiteboardAction, ...]
+    focused_element_id: str | None = None
+
+
+def _reject(deps: LiveWhiteboardToolDeps, tool_name: str, error: str) -> dict[str, Any]:
+    """Log and return a structured validation rejection payload."""
+    logger.warning(
+        "live_whiteboard_tool_rejected",
+        run_id=deps.run_id,
+        tool_name=tool_name,
+        error=error,
+    )
+    return {"status": "rejected", "error": error}
+
+
+def _validate_batch_count(count: int, field_name: str) -> str | None:
+    """Validate that a batch count stays within the per-turn action limit."""
+    if count < _MIN_BATCH_COUNT or count > MAX_ACTIONS_PER_TURN:
+        return f"{field_name} must be between {_MIN_BATCH_COUNT} and {MAX_ACTIONS_PER_TURN}."
+    return None
+
+
+def _indexed_label(prefix: str, index: int, total: int, fallback: str) -> str:
+    """Format a numbered label for multi-element batches or plain label for singletons."""
+    clean = prefix.strip() or fallback
+    return clean if total == 1 else f"{clean} {index}"
+
+
+async def _commit_live_actions(
     deps: LiveWhiteboardToolDeps,
-    wb_action: WhiteboardAction,
+    lock: asyncio.Lock,
+    request: _LiveCommitRequest,
 ) -> dict[str, Any]:
-    """Validate and commit one student action atomically, then push a WS update frame."""
+    """Validate, serialize, and commit one or more student whiteboard actions atomically."""
     turn_id = f"live_tool_{uuid.uuid4().hex[:12]}"
     student_update = StudentBoardUpdate(
         turn_id=turn_id,
         student_id=deps.student_id,
-        actions=[wb_action],
-        focused_element_id=wb_action.element_id,
+        actions=list(request.actions),
+        focused_element_id=request.focused_element_id,
         fallback_triggered=False,
     )
-    outcome = await commit_board_turn_with_payload(
-        deps.database_service,
-        deps.run_id,
-        student_update=student_update,
-        validate_student_targets=True,
-    )
+    try:
+        async with lock:
+            outcome = await commit_board_turn_with_payload(
+                deps.database_service,
+                deps.run_id,
+                student_update=student_update,
+                validate_student_targets=True,
+            )
+    except SQLAlchemyError as exc:
+        logger.error("live_whiteboard_tool_db_failed", run_id=deps.run_id, tool_name=request.tool_name, error=str(exc))
+        return {"status": "error", "error": "Could not save whiteboard change."}
+
     if outcome.validation_errors:
-        error_msg = "; ".join(outcome.validation_errors)
-        logger.warning("live_whiteboard_tool_target_rejected", run_id=deps.run_id, error=error_msg)
-        return {"status": "rejected", "error": error_msg}
+        return _reject(deps, request.tool_name, "; ".join(outcome.validation_errors))
+
+    logger.info(
+        "live_whiteboard_tool_called",
+        run_id=deps.run_id,
+        tool_name=request.tool_name,
+        action_count=len(request.actions),
+        board_version=outcome.board_version,
+        status="ok",
+    )
     if outcome.update_payload is None:
         return {"status": "ok", "board_version": outcome.board_version, "narrated_board": ""}
 
@@ -78,52 +119,271 @@ async def _commit_live_action(
     }
 
 
-def build_live_whiteboard_tool(deps: LiveWhiteboardToolDeps) -> NonBlockingFunctionTool:
-    """Create a ``NON_BLOCKING`` ADK tool letting a Live student draw while speaking."""
+async def _validate_and_commit(
+    deps: LiveWhiteboardToolDeps,
+    lock: asyncio.Lock,
+    tool_name: str,
+    raw_actions: Sequence[dict[str, Any]],
+    *,
+    focused_element_id: str | None = None,
+) -> dict[str, Any]:
+    """Validate raw action dicts with Pydantic before committing atomically."""
+    try:
+        validated = tuple(
+            WhiteboardAction.model_validate({k: v for k, v in raw.items() if v is not None}) for raw in raw_actions
+        )
+    except ValidationError as exc:
+        return _reject(deps, tool_name, str(exc))
+    return await _commit_live_actions(
+        deps,
+        lock,
+        _LiveCommitRequest(tool_name=tool_name, actions=validated, focused_element_id=focused_element_id),
+    )
 
-    # ADK FunctionTool requires flat scalar parameters to build the Gemini FunctionDeclaration.
-    async def draw_on_whiteboard(  # noqa: PLR0913
-        action: str,
-        element_id: str | None = None,
-        label: str | None = None,
+
+def _build_creation_tools(deps: LiveWhiteboardToolDeps, lock: asyncio.Lock) -> list[FunctionTool]:
+    """Build focused blocking tools for adding structured math primitives."""
+
+    async def draw_equal_groups(
+        group_count: int,
+        items_per_group: int,
+        label_prefix: str = "Group",
+    ) -> dict[str, Any]:
+        """Draw one or more equal-group boxes with the given item count in each group.
+
+        Args:
+            group_count: Number of separate groups to draw (1..10). Use 4 for 4 separate tanks.
+            items_per_group: Number of dots/items inside each group (0..50; 0 draws empty groups).
+            label_prefix: Label prefix for each group (e.g., 'Tank' produces 'Tank 1', 'Tank 2').
+        """
+        if err := _validate_batch_count(group_count, "group_count"):
+            return _reject(deps, "draw_equal_groups", err)
+        raw_actions = [
+            {
+                "action": WhiteboardActionType.ADD_GROUP,
+                "item_count": items_per_group,
+                "label": _indexed_label(label_prefix, idx, group_count, "Group"),
+            }
+            for idx in range(1, group_count + 1)
+        ]
+        return await _validate_and_commit(deps, lock, "draw_equal_groups", raw_actions)
+
+    async def add_boxes(count: int = 1, label_prefix: str = "Box") -> dict[str, Any]:
+        """Draw one or more empty labeled rectangular containers (such as empty tanks or bins).
+
+        Args:
+            count: Number of separate empty boxes to draw (1..10).
+            label_prefix: Label prefix for each box (e.g., 'Tank' produces 'Tank 1', 'Tank 2').
+        """
+        if err := _validate_batch_count(count, "count"):
+            return _reject(deps, "add_boxes", err)
+        raw_actions = [
+            {
+                "action": WhiteboardActionType.ADD_BOX,
+                "label": _indexed_label(label_prefix, idx, count, "Box"),
+            }
+            for idx in range(1, count + 1)
+        ]
+        return await _validate_and_commit(deps, lock, "add_boxes", raw_actions)
+
+    async def add_text_note(text: str, label: str = "Note") -> dict[str, Any]:
+        """Write an equation, math expression, or short text note on the whiteboard.
+
+        Args:
+            text: Equation or short note text to display (max 240 chars, e.g., '12 ÷ 3 = 4').
+            label: Short heading for the note card.
+        """
+        return await _validate_and_commit(
+            deps,
+            lock,
+            "add_text_note",
+            [{"action": WhiteboardActionType.ADD_TEXT_NOTE, "text": text, "label": label}],
+        )
+
+    async def plot_linear_equation(slope: float, y_intercept: float, label: str = "Line") -> dict[str, Any]:
+        """Plot a linear equation y = slope * x + y_intercept on the coordinate plane.
+
+        Args:
+            slope: Line slope (-100..100).
+            y_intercept: Line y-intercept (-100..100).
+            label: Human-readable label for the line (e.g., 'y = 2/5 x + 1').
+        """
+        return await _validate_and_commit(
+            deps,
+            lock,
+            "plot_linear_equation",
+            [
+                {
+                    "action": WhiteboardActionType.PLOT_LINEAR_EQUATION,
+                    "slope": slope,
+                    "y_intercept": y_intercept,
+                    "label": label,
+                }
+            ],
+        )
+
+    async def add_array(rows: int, cols: int, label: str = "Array") -> dict[str, Any]:
+        """Draw a rectangular rows-by-columns grid array.
+
+        Args:
+            rows: Number of rows (1..12).
+            cols: Number of columns (1..12).
+            label: Human-readable label for the array.
+        """
+        return await _validate_and_commit(
+            deps,
+            lock,
+            "add_array",
+            [{"action": WhiteboardActionType.ADD_ARRAY, "rows": rows, "cols": cols, "label": label}],
+        )
+
+    async def add_number_line(
+        min_value: float,
+        max_value: float,
+        marked_values: list[float] | None = None,
+        label: str = "Number Line",
+    ) -> dict[str, Any]:
+        """Draw a number line from min_value to max_value with optional marked points.
+
+        Args:
+            min_value: Lower bound (-1000..1000).
+            max_value: Upper bound (-1000..1000, strictly greater than min_value).
+            marked_values: Optional list of up to 12 numeric points to mark on the line.
+            label: Human-readable label for the number line.
+        """
+        return await _validate_and_commit(
+            deps,
+            lock,
+            "add_number_line",
+            [
+                {
+                    "action": WhiteboardActionType.ADD_NUMBER_LINE,
+                    "min_value": min_value,
+                    "max_value": max_value,
+                    "marked_values": marked_values,
+                    "label": label,
+                }
+            ],
+        )
+
+    return [
+        FunctionTool(draw_equal_groups),
+        FunctionTool(add_boxes),
+        FunctionTool(add_text_note),
+        FunctionTool(plot_linear_equation),
+        FunctionTool(add_array),
+        FunctionTool(add_number_line),
+    ]
+
+
+def _build_mutation_tools(deps: LiveWhiteboardToolDeps, lock: asyncio.Lock) -> list[FunctionTool]:
+    """Build focused blocking tools for updating, annotating, erasing, and clearing elements."""
+
+    async def update_whiteboard_element(
+        element_id: str,
         item_count: int | None = None,
-        slope: float | None = None,
-        y_intercept: float | None = None,
+        label: str | None = None,
+        text: str | None = None,
+        color: str | None = None,
+    ) -> dict[str, Any]:
+        """Update an existing whiteboard element's item count, label, text, or color.
+
+        Args:
+            element_id: Exact element ID from the current board state (e.g., 'el_group_1').
+            item_count: Updated item count (0..50) for an equal-group element.
+            label: Updated human-readable label.
+            text: Updated note text for a text-note element.
+            color: Updated stroke/fill color name or hex code.
+        """
+        is_label_only = label is not None and item_count is None and text is None and color is None
+        action_type = WhiteboardActionType.LABEL_ELEMENT if is_label_only else WhiteboardActionType.UPDATE_ELEMENT
+        return await _validate_and_commit(
+            deps,
+            lock,
+            "update_whiteboard_element",
+            [
+                {
+                    "action": action_type,
+                    "element_id": element_id,
+                    "item_count": item_count,
+                    "label": label,
+                    "text": text,
+                    "color": color,
+                }
+            ],
+            focused_element_id=element_id,
+        )
+
+    async def annotate_whiteboard_element(
+        element_id: str,
+        highlight: bool = False,
         color: str | None = None,
         linked_concept: str | None = None,
     ) -> dict[str, Any]:
-        """Update the shared whiteboard with a structured math primitive or annotation.
+        """Highlight an existing element or color-link it to a mathematical concept.
 
         Args:
-            action: One of add_group, plot_linear_equation, update_element,
-                label_element, highlight, link_color, erase, clear_board, no_change.
-            element_id: Optional target element ID to update, label, highlight, link, or erase.
-            label: Human-readable math label for the element.
-            item_count: Number of items (1..50) when action is add_group or update_element.
-            slope: Line slope (-100..100) when action is plot_linear_equation.
-            y_intercept: Line y-intercept (-100..100) when action is plot_linear_equation.
-            color: Optional stroke/highlight color name or hex when linking or highlighting.
-            linked_concept: Optional math concept description when action is link_color.
+            element_id: Exact element ID from the current board state.
+            highlight: When True, draws a highlight outline around the element.
+            color: Optional color name or hex code for the highlight or concept link.
+            linked_concept: Optional math concept description to attach to the element.
         """
-        raw: dict[str, Any] = {
-            "action": action,
-            "element_id": element_id,
-            "label": label,
-            "item_count": item_count,
-            "slope": slope,
-            "y_intercept": y_intercept,
-            "color": color,
-            "linked_concept": linked_concept,
-        }
-        try:
-            wb_action = WhiteboardAction.model_validate({k: v for k, v in raw.items() if v is not None})
-        except ValidationError as exc:
-            logger.warning("live_whiteboard_tool_validation_failed", run_id=deps.run_id, error=str(exc))
-            return {"status": "rejected", "error": str(exc)}
-        try:
-            return await _commit_live_action(deps, wb_action)
-        except SQLAlchemyError as exc:
-            logger.error("live_whiteboard_tool_db_failed", run_id=deps.run_id, error=str(exc))
-            return {"status": "error", "error": "Could not save whiteboard change."}
+        actions: list[dict[str, Any]] = []
+        if highlight:
+            actions.append({"action": WhiteboardActionType.HIGHLIGHT, "element_id": element_id, "color": color})
+        if linked_concept is not None or (color is not None and not highlight):
+            actions.append(
+                {
+                    "action": WhiteboardActionType.LINK_COLOR,
+                    "element_id": element_id,
+                    "color": color,
+                    "linked_concept": linked_concept,
+                }
+            )
+        if not actions:
+            return _reject(deps, "annotate_whiteboard_element", "Specify highlight=True, color, or linked_concept.")
+        return await _validate_and_commit(
+            deps,
+            lock,
+            "annotate_whiteboard_element",
+            actions,
+            focused_element_id=element_id,
+        )
 
-    return NonBlockingFunctionTool(draw_on_whiteboard)
+    async def erase_whiteboard_element(element_id: str) -> dict[str, Any]:
+        """Remove one existing element from the whiteboard by its exact element ID.
+
+        Args:
+            element_id: Exact element ID from the current board state to erase.
+        """
+        return await _validate_and_commit(
+            deps,
+            lock,
+            "erase_whiteboard_element",
+            [{"action": WhiteboardActionType.ERASE, "element_id": element_id}],
+        )
+
+    async def clear_whiteboard() -> dict[str, Any]:
+        """Erase all elements from the whiteboard to start fresh."""
+        return await _validate_and_commit(
+            deps,
+            lock,
+            "clear_whiteboard",
+            [{"action": WhiteboardActionType.CLEAR_BOARD}],
+        )
+
+    return [
+        FunctionTool(update_whiteboard_element),
+        FunctionTool(annotate_whiteboard_element),
+        FunctionTool(erase_whiteboard_element),
+        FunctionTool(clear_whiteboard),
+    ]
+
+
+def build_live_whiteboard_tools(deps: LiveWhiteboardToolDeps) -> list[FunctionTool]:
+    """Create the focused, serialized, blocking ADK whiteboard toolset for 1-on-1 Live sessions."""
+    lock = asyncio.Lock()
+    return [
+        *_build_creation_tools(deps, lock),
+        *_build_mutation_tools(deps, lock),
+    ]

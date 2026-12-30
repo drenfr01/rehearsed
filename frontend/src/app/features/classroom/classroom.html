@@ -1,5 +1,5 @@
 <div class="classroom-container">
-  <mat-card class="classroom-card">
+  <mat-card class="classroom-card" [class.has-whiteboard]="whiteboardEnabled()">
     <mat-card-content>
       <!-- Student Panel - Centered at top -->
       <div class="student-panel-container">
@@ -11,7 +11,11 @@
         />
       </div>
 
-      <div class="two-column-layout">
+      <div
+        class="two-column-layout"
+        [class.with-whiteboard]="whiteboardEnabled()"
+        [class.without-feedback]="!inlineFeedbackEnabled()"
+      >
         <!-- Left Column: Chat Input and Messages -->
         <div class="messages-column">
           <!-- Chat Input Area - At top of column -->

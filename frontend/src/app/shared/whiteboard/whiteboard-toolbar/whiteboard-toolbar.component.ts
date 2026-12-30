@@ -1,17 +1,26 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   computed,
   input,
   model,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import { disabled as formDisabled, form, FormField, max, min } from '@angular/forms/signals';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { WhiteboardCommand, WhiteboardTool } from '@core/models/whiteboard.model';
+import {
+  MAX_ARRAY_DIM,
+  MAX_GROUP_ITEMS,
+  MIN_ARRAY_DIM,
+  MIN_GROUP_ITEMS,
+  parseMarkedValues,
+} from '@core/utils/whiteboard.util';
 
 export interface PenColorSwatch {
   readonly hex: string;
@@ -29,6 +38,12 @@ interface StampDraftModel {
   groupCount: number;
   slope: number;
   intercept: number;
+  noteText: string;
+  arrayRows: number;
+  arrayCols: number;
+  lineMin: number;
+  lineMax: number;
+  lineMarks: string;
 }
 
 @Component({
@@ -39,6 +54,8 @@ interface StampDraftModel {
   styleUrl: './whiteboard-toolbar.component.css',
 })
 export class WhiteboardToolbarComponent {
+  private readonly labelInputRef = viewChild<ElementRef<HTMLInputElement>>('labelInput');
+
   readonly activeTool = model<WhiteboardTool>('pen');
   readonly activePenColor = model<string>(PEN_COLORS[0].hex);
   readonly boardVersion = input<number>(0);
@@ -55,15 +72,29 @@ export class WhiteboardToolbarComponent {
     groupCount: 3,
     slope: 1,
     intercept: 0,
+    noteText: '',
+    arrayRows: 3,
+    arrayCols: 4,
+    lineMin: 0,
+    lineMax: 10,
+    lineMarks: '',
   });
 
   protected readonly stampForm = form(this.stampDraft, (schema) => {
     formDisabled(schema, () => this.disabled());
-    min(schema.groupCount, 1);
-    max(schema.groupCount, 50);
+    min(schema.groupCount, MIN_GROUP_ITEMS);
+    max(schema.groupCount, MAX_GROUP_ITEMS);
+    min(schema.arrayRows, MIN_ARRAY_DIM);
+    max(schema.arrayRows, MAX_ARRAY_DIM);
+    min(schema.arrayCols, MIN_ARRAY_DIM);
+    max(schema.arrayCols, MAX_ARRAY_DIM);
   });
 
   readonly labelText = computed(() => this.stampDraft().label.trim());
+
+  focusLabelInput(): void {
+    this.labelInputRef()?.nativeElement.focus();
+  }
 
   protected selectTool(tool: WhiteboardTool): void {
     this.activeTool.set(tool);
@@ -78,11 +109,49 @@ export class WhiteboardToolbarComponent {
     const draft = this.stampDraft();
     const rawCount = Number(draft.groupCount);
     const itemCount = Number.isFinite(rawCount)
-      ? Math.max(1, Math.min(50, Math.round(rawCount)))
+      ? Math.max(MIN_GROUP_ITEMS, Math.min(MAX_GROUP_ITEMS, Math.round(rawCount)))
       : 3;
     this.action.emit({
       type: 'stampGroup',
       itemCount,
+      label: draft.label.trim(),
+    });
+  }
+
+  protected onStampBox(): void {
+    this.action.emit({ type: 'stampBox', label: this.stampDraft().label.trim() });
+  }
+
+  protected onStampNote(): void {
+    const draft = this.stampDraft();
+    const text = draft.noteText.trim();
+    if (!text) return;
+    this.action.emit({ type: 'stampNote', text, label: draft.label.trim() });
+  }
+
+  protected onStampArray(): void {
+    const draft = this.stampDraft();
+    const rawRows = Number(draft.arrayRows);
+    const rawCols = Number(draft.arrayCols);
+    const rows = Number.isFinite(rawRows)
+      ? Math.max(MIN_ARRAY_DIM, Math.min(MAX_ARRAY_DIM, Math.round(rawRows)))
+      : 1;
+    const cols = Number.isFinite(rawCols)
+      ? Math.max(MIN_ARRAY_DIM, Math.min(MAX_ARRAY_DIM, Math.round(rawCols)))
+      : 1;
+    this.action.emit({ type: 'stampArray', rows, cols, label: draft.label.trim() });
+  }
+
+  protected onStampNumberLine(): void {
+    const draft = this.stampDraft();
+    const minValue = Number(draft.lineMin);
+    const maxValue = Number(draft.lineMax);
+    if (!Number.isFinite(minValue) || !Number.isFinite(maxValue) || minValue >= maxValue) return;
+    this.action.emit({
+      type: 'stampNumberLine',
+      minValue,
+      maxValue,
+      markedValues: parseMarkedValues(draft.lineMarks),
       label: draft.label.trim(),
     });
   }

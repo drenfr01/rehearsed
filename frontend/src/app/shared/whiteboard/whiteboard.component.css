@@ -1,4 +1,7 @@
 .whiteboard-shell {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -20,17 +23,66 @@
 }
 
 .stage-frame {
+  box-sizing: border-box;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 8px;
   overflow: hidden;
 }
 
+.tool-hint,
+.label-warning {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.tool-hint {
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  color: #0f766e;
+}
+
+.label-warning {
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+}
+
+.label-warning mat-icon {
+  font-size: 16px;
+  width: 16px;
+  height: 16px;
+}
+
 .stage-host {
   width: 100%;
+  max-width: 100%;
   touch-action: none;
   cursor: crosshair;
+}
+
+.stage-host.tool-pen {
+  cursor: crosshair;
+}
+
+.stage-host.tool-pin {
+  cursor: pointer;
+}
+
+.stage-host.tool-label {
+  cursor: text;
+}
+
+.stage-host.tool-eraser {
+  cursor: cell;
 }
 
 .sr-narrator {

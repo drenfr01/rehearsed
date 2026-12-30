@@ -148,7 +148,7 @@ def _score_single_whiteboard_action(action: dict[str, Any]) -> list[str]:
     if kind == "add_group":
         errors: list[str] = []
         count = action.get("item_count")
-        if count is None or not (1 <= int(count) <= 50):
+        if count is None or not (0 <= int(count) <= 50):
             errors.append(MathemaTikzErrorCategory.GEOMETRIC_OR_PROPORTIONAL_CONSTRAINT.value)
         if not str(action.get("label") or "").strip():
             errors.append(MathemaTikzErrorCategory.PEDAGOGICAL_DIAGRAM_CONVENTION.value)

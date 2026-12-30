@@ -13,6 +13,11 @@ import {
   WhiteboardViewState,
 } from '@core/models/whiteboard.model';
 import {
+  MAX_ARRAY_DIM,
+  MAX_GROUP_ITEMS,
+  MAX_NUMBER_LINE_MARKS,
+  MIN_ARRAY_DIM,
+  MIN_GROUP_ITEMS,
   capFreehandStrokes,
   generateLocalElementId,
   simplifyPolylineRdp,
@@ -95,6 +100,23 @@ export class WhiteboardService {
         break;
       case 'stampLine':
         this.stampLinearEquation(command.slope, command.yIntercept, command.label);
+        break;
+      case 'stampBox':
+        this.stampBox(command.label);
+        break;
+      case 'stampNote':
+        this.stampTextNote(command.text, command.label);
+        break;
+      case 'stampArray':
+        this.stampArray(command.rows, command.cols, command.label);
+        break;
+      case 'stampNumberLine':
+        this.stampNumberLine(
+          command.minValue,
+          command.maxValue,
+          command.markedValues,
+          command.label,
+        );
         break;
       case 'pinElement':
         this.pinElement(command.elementId);
@@ -223,7 +245,7 @@ export class WhiteboardService {
 
   stampEqualGroup(itemCount: number, label: string): void {
     const id = generateLocalElementId('group');
-    const count = Math.max(1, Math.min(50, Math.round(itemCount)));
+    const count = Math.max(MIN_GROUP_ITEMS, Math.min(MAX_GROUP_ITEMS, Math.round(itemCount)));
     this.mutatePresent((present, state) => {
       const groupNumber = present.elements.filter((el) => el.kind === 'equal_groups').length + 1;
       const trimmed = label.trim() || `Group ${groupNumber}`;
@@ -279,14 +301,145 @@ export class WhiteboardService {
     });
   }
 
+  stampBox(label: string): void {
+    const id = generateLocalElementId('box');
+    this.mutatePresent((present, state) => {
+      const boxNumber = present.elements.filter((el) => el.kind === 'box').length + 1;
+      const trimmed = label.trim() || `Box ${boxNumber}`;
+      const nextTurn = state.boardVersion + 1;
+      const element: WhiteboardElement = {
+        id,
+        kind: 'box',
+        created_by: 'teacher',
+        created_at_turn: nextTurn,
+        last_modified_by: 'teacher',
+        last_modified_at_turn: nextTurn,
+        params: { label: trimmed },
+      };
+      return {
+        ...present,
+        elements: [...present.elements, element],
+        pendingTeacherOps: [
+          ...present.pendingTeacherOps,
+          { action: 'add_box', element_id: id, label: trimmed },
+        ],
+      };
+    });
+  }
+
+  stampTextNote(text: string, label: string): void {
+    const trimmedText = text.trim();
+    if (!trimmedText) return;
+    const id = generateLocalElementId('note');
+    this.mutatePresent((present, state) => {
+      const noteNumber = present.elements.filter((el) => el.kind === 'text_note').length + 1;
+      const trimmedLabel = label.trim() || `Note ${noteNumber}`;
+      const nextTurn = state.boardVersion + 1;
+      const element: WhiteboardElement = {
+        id,
+        kind: 'text_note',
+        created_by: 'teacher',
+        created_at_turn: nextTurn,
+        last_modified_by: 'teacher',
+        last_modified_at_turn: nextTurn,
+        params: { text: trimmedText, label: trimmedLabel },
+      };
+      return {
+        ...present,
+        elements: [...present.elements, element],
+        pendingTeacherOps: [
+          ...present.pendingTeacherOps,
+          { action: 'add_text_note', element_id: id, text: trimmedText, label: trimmedLabel },
+        ],
+      };
+    });
+  }
+
+  stampArray(rows: number, cols: number, label: string): void {
+    const safeRows = Math.max(MIN_ARRAY_DIM, Math.min(MAX_ARRAY_DIM, Math.round(rows)));
+    const safeCols = Math.max(MIN_ARRAY_DIM, Math.min(MAX_ARRAY_DIM, Math.round(cols)));
+    const id = generateLocalElementId('array');
+    const trimmed = label.trim() || `${safeRows}×${safeCols} Array`;
+    this.mutatePresent((present, state) => {
+      const nextTurn = state.boardVersion + 1;
+      const element: WhiteboardElement = {
+        id,
+        kind: 'array',
+        created_by: 'teacher',
+        created_at_turn: nextTurn,
+        last_modified_by: 'teacher',
+        last_modified_at_turn: nextTurn,
+        params: { rows: safeRows, cols: safeCols, label: trimmed },
+      };
+      return {
+        ...present,
+        elements: [...present.elements, element],
+        pendingTeacherOps: [
+          ...present.pendingTeacherOps,
+          { action: 'add_array', element_id: id, rows: safeRows, cols: safeCols, label: trimmed },
+        ],
+      };
+    });
+  }
+
+  stampNumberLine(
+    minValue: number,
+    maxValue: number,
+    markedValues: readonly number[],
+    label: string,
+  ): void {
+    if (!Number.isFinite(minValue) || !Number.isFinite(maxValue) || minValue >= maxValue) return;
+    const id = generateLocalElementId('nline');
+    const marks = markedValues.filter((v) => Number.isFinite(v)).slice(0, MAX_NUMBER_LINE_MARKS);
+    const trimmed = label.trim() || `Number Line (${minValue}..${maxValue})`;
+    this.mutatePresent((present, state) => {
+      const nextTurn = state.boardVersion + 1;
+      const element: WhiteboardElement = {
+        id,
+        kind: 'number_line',
+        created_by: 'teacher',
+        created_at_turn: nextTurn,
+        last_modified_by: 'teacher',
+        last_modified_at_turn: nextTurn,
+        params: {
+          min_value: minValue,
+          max_value: maxValue,
+          ...(marks.length > 0 ? { marked_values: marks } : {}),
+          label: trimmed,
+        },
+      };
+      return {
+        ...present,
+        elements: [...present.elements, element],
+        pendingTeacherOps: [
+          ...present.pendingTeacherOps,
+          {
+            action: 'add_number_line',
+            element_id: id,
+            min_value: minValue,
+            max_value: maxValue,
+            ...(marks.length > 0 ? { marked_values: marks } : {}),
+            label: trimmed,
+          },
+        ],
+      };
+    });
+  }
+
   labelElement(elementId: string, label: string): void {
     const trimmed = label.trim();
     if (!trimmed) return;
     this.mutatePresent((present) => ({
       ...present,
-      elements: present.elements.map((el) =>
-        el.id === elementId ? { ...el, params: { ...(el.params ?? {}), label: trimmed } } : el,
-      ),
+      elements: present.elements.map((el) => {
+        if (el.id !== elementId) return el;
+        const imperfections = el.imperfections?.filter((flag) => flag !== 'missing_labels');
+        return {
+          ...el,
+          params: { ...(el.params ?? {}), label: trimmed },
+          ...(imperfections !== undefined ? { imperfections } : {}),
+        };
+      }),
       pendingTeacherOps: [
         ...present.pendingTeacherOps,
         { action: 'label_element', element_id: elementId, label: trimmed },

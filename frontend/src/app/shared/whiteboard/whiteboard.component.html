@@ -16,8 +16,24 @@
     </div>
   }
 
+  @if (showLabelWarning()) {
+    <div class="label-warning" role="alert" data-testid="whiteboard-label-warning">
+      <mat-icon>info</mat-icon>
+      <span>Enter label text in the toolbar box before clicking an element.</span>
+    </div>
+  } @else if (toolHint()) {
+    <p class="tool-hint" role="status" aria-live="polite" data-testid="whiteboard-tool-hint">
+      {{ toolHint() }}
+    </p>
+  }
+
   <div class="stage-frame">
-    <div #stageHost class="stage-host" data-testid="whiteboard-stage"></div>
+    <div
+      #stageHost
+      class="stage-host"
+      [class]="toolCursorClass()"
+      data-testid="whiteboard-stage"
+    ></div>
   </div>
 
   @if (elements().length > 0) {

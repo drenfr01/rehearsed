@@ -17,6 +17,16 @@ from app.core.whiteboard.schemas import (
 )
 from app.utils.json_utils import strip_markdown_json_fence
 
+_CREATE_ACTIONS = frozenset(
+    {
+        WhiteboardActionType.ADD_GROUP,
+        WhiteboardActionType.PLOT_LINEAR_EQUATION,
+        WhiteboardActionType.ADD_BOX,
+        WhiteboardActionType.ADD_TEXT_NOTE,
+        WhiteboardActionType.ADD_ARRAY,
+        WhiteboardActionType.ADD_NUMBER_LINE,
+    }
+)
 _TARGET_REQUIRED_ACTIONS = frozenset(
     {
         WhiteboardActionType.UPDATE_ELEMENT,
@@ -62,7 +72,7 @@ def _validate_actions_with_ids(
     for idx, action in enumerate(actions):
         if action.action in _TARGET_REQUIRED_ACTIONS and (not action.element_id or action.element_id not in known_ids):
             errors.append(f"action[{idx}]: unknown target element_id '{action.element_id}'")
-        if action.action in (WhiteboardActionType.ADD_GROUP, WhiteboardActionType.PLOT_LINEAR_EQUATION):
+        if action.action in _CREATE_ACTIONS:
             if action.element_id:
                 known_ids.add(action.element_id)
         elif action.action == WhiteboardActionType.CLEAR_BOARD:

@@ -205,4 +205,76 @@ describe('WhiteboardService', () => {
     service.dispatch({ type: 'clearBoard' });
     expect(service.elements()).toEqual([]);
   });
+
+  it('clears missing_labels imperfection when labeling a student element while keeping other flags', () => {
+    service.applyServerUpdate({
+      turn_id: 't1',
+      board_version: 1,
+      elements: [
+        {
+          id: 'el_s1',
+          kind: 'equal_groups',
+          created_by: 'student_vex',
+          created_at_turn: 1,
+          last_modified_by: 'student_vex',
+          last_modified_at_turn: 1,
+          params: { item_count: 3 },
+          imperfections: ['missing_labels', 'unequal_spacing'],
+        },
+      ],
+      freehand_strokes: [],
+      narrated_board: 'Tank',
+      student_actions: [],
+      fallback_triggered: false,
+    });
+
+    service.labelElement('el_s1', 'Tank 1');
+    expect(service.elements()[0].params?.label).toBe('Tank 1');
+    expect(service.elements()[0].imperfections).toEqual(['unequal_spacing']);
+  });
+
+  it('stamps empty groups, boxes, text notes, arrays, and number lines via dispatch', () => {
+    service.dispatch({ type: 'stampGroup', itemCount: 0, label: 'Empty' });
+    service.dispatch({ type: 'stampBox', label: 'Blank Box' });
+    service.dispatch({ type: 'stampNote', text: '3 × 4 = 12', label: 'Equation' });
+    service.dispatch({ type: 'stampArray', rows: 3, cols: 4, label: 'Grid' });
+    service.dispatch({
+      type: 'stampNumberLine',
+      minValue: 0,
+      maxValue: 10,
+      markedValues: [2.5, 5],
+      label: 'Line',
+    });
+
+    expect(service.elements().map((el) => el.kind)).toEqual([
+      'equal_groups',
+      'box',
+      'text_note',
+      'array',
+      'number_line',
+    ]);
+    expect(service.elements()[0].params?.item_count).toBe(0);
+    expect(service.elements()[2].params?.text).toBe('3 × 4 = 12');
+    expect(service.elements()[3].params?.rows).toBe(3);
+    expect(service.elements()[3].params?.cols).toBe(4);
+    expect(service.elements()[4].params?.marked_values).toEqual([2.5, 5]);
+    expect(service.pendingTeacherOps().map((op) => op.action)).toEqual([
+      'add_group',
+      'add_box',
+      'add_text_note',
+      'add_array',
+      'add_number_line',
+    ]);
+
+    // Invalid ranges or blank notes are ignored without mutating board state
+    service.dispatch({ type: 'stampNote', text: '   ', label: '' });
+    service.dispatch({
+      type: 'stampNumberLine',
+      minValue: 10,
+      maxValue: 5,
+      markedValues: [],
+      label: '',
+    });
+    expect(service.elements().length).toBe(5);
+  });
 });

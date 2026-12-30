@@ -71,12 +71,78 @@ describe('WhiteboardComponent', () => {
     expect(snap).not.toBeNull();
     expect(snap?.base64.length).toBeGreaterThan(0);
 
+    const jpegSnap = fixture.componentInstance.captureSnapshot('image/jpeg');
+    expect(jpegSnap).not.toBeNull();
+    expect(jpegSnap?.mimeType).toBe('image/jpeg');
+    expect(jpegSnap?.base64.length).toBeGreaterThan(0);
+
     // Regression check: student equal-group Konva.Group stays at origin (0,0) so overlays align.
     const studentGroup = getStage(fixture.componentInstance).findOne('#el_s1');
     expect(studentGroup).toBeTruthy();
     expect(studentGroup?.x()).toBe(0);
     expect(studentGroup?.y()).toBe(0);
 
+    fixture.destroy();
+  });
+
+  it('renders empty equal groups, boxes, text notes, arrays, and number lines', () => {
+    const fixture = TestBed.createComponent(WhiteboardComponent);
+    const elements: WhiteboardElement[] = [
+      {
+        id: 'el_empty',
+        kind: 'equal_groups',
+        created_by: 'teacher',
+        created_at_turn: 1,
+        last_modified_by: 'teacher',
+        last_modified_at_turn: 1,
+        params: { item_count: 0, label: 'Empty Group' },
+      },
+      {
+        id: 'el_box_1',
+        kind: 'box',
+        created_by: 'student_vex',
+        created_at_turn: 1,
+        last_modified_by: 'student_vex',
+        last_modified_at_turn: 1,
+        params: { label: 'Box 1' },
+      },
+      {
+        id: 'el_note_1',
+        kind: 'text_note',
+        created_by: 'student_vex',
+        created_at_turn: 1,
+        last_modified_by: 'student_vex',
+        last_modified_at_turn: 1,
+        params: { text: '3 × 4 = 12', label: 'Rule' },
+      },
+      {
+        id: 'el_arr_1',
+        kind: 'array',
+        created_by: 'teacher',
+        created_at_turn: 1,
+        last_modified_by: 'teacher',
+        last_modified_at_turn: 1,
+        params: { rows: 3, cols: 4, label: 'Grid' },
+      },
+      {
+        id: 'el_nl_1',
+        kind: 'number_line',
+        created_by: 'student_vex',
+        created_at_turn: 1,
+        last_modified_by: 'student_vex',
+        last_modified_at_turn: 1,
+        params: { min_value: 0, max_value: 10, marked_values: [2, 5, 8], label: 'Steps' },
+      },
+    ];
+    fixture.componentRef.setInput('elements', elements);
+    fixture.detectChanges();
+
+    const stage = getStage(fixture.componentInstance);
+    for (const el of elements) {
+      expect(stage.findOne(`#${el.id}`)).toBeTruthy();
+    }
+    const emptyGroup = stage.findOne('#el_empty') as Konva.Group;
+    expect(emptyGroup.find('Circle').length).toBe(0);
     fixture.destroy();
   });
 
@@ -230,6 +296,7 @@ describe('WhiteboardComponent', () => {
 
     // Eraser tool erases element and stroke
     buttons.find((b) => b.textContent?.includes('Erase'))!.click();
+    fixture.detectChanges();
     stage.findOne('#el_s1')?.fire('pointerclick');
     stage.findOne('#stroke-1')?.fire('pointerclick');
     expect(actions.slice(3)).toEqual([
@@ -282,6 +349,126 @@ describe('WhiteboardComponent', () => {
     (host.querySelector('button[aria-label="Clear whiteboard"]') as HTMLButtonElement).click();
 
     expect(actions).toEqual([{ type: 'undo' }, { type: 'redo' }, { type: 'clearBoard' }]);
+
+    fixture.destroy();
+  });
+
+  it('scales stage to fit narrow containers below 320px without horizontal clipping', () => {
+    const fixture = TestBed.createComponent(WhiteboardComponent);
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const stageHost = host.querySelector('[data-testid="whiteboard-stage"]') as HTMLDivElement;
+    stageHost.style.width = '240px';
+
+    const component = fixture.componentInstance as unknown as {
+      stage: Konva.Stage;
+      fitStageToHost: () => void;
+    };
+    component.fitStageToHost();
+
+    expect(component.stage.width()).toBe(240);
+    expect(component.stage.height()).toBe(160);
+    expect(component.stage.scaleX()).toBeCloseTo(240 / 1200, 5);
+
+    fixture.destroy();
+  });
+
+  it('shows tool-specific cursor classes, inline hints, and empty-label warning with input focus', () => {
+    const fixture = TestBed.createComponent(WhiteboardComponent);
+    fixture.componentRef.setInput('elements', sampleElements());
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const stageHost = host.querySelector('[data-testid="whiteboard-stage"]') as HTMLDivElement;
+    const buttons = Array.from(host.querySelectorAll('button'));
+    const labelInput = host.querySelector(
+      'input[aria-label="Stamp or element label"]',
+    ) as HTMLInputElement;
+
+    expect(stageHost.classList.contains('tool-pen')).toBeTrue();
+    expect(host.querySelector('[data-testid="whiteboard-tool-hint"]')).toBeNull();
+
+    buttons.find((b) => b.textContent?.includes('Pin'))!.click();
+    fixture.detectChanges();
+    expect(stageHost.classList.contains('tool-pin')).toBeTrue();
+    expect(host.querySelector('[data-testid="whiteboard-tool-hint"]')?.textContent).toContain(
+      'pin or unpin',
+    );
+
+    buttons.find((b) => b.textContent?.includes('Label'))!.click();
+    fixture.detectChanges();
+    expect(stageHost.classList.contains('tool-label')).toBeTrue();
+
+    // Clicking an element with blank label shows warning and focuses label input
+    const focusSpy = spyOn(labelInput, 'focus');
+    getStage(fixture.componentInstance).findOne('#el_s1')?.fire('pointerclick');
+    fixture.detectChanges();
+    expect(focusSpy).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[data-testid="whiteboard-label-warning"]')?.textContent).toContain(
+      'Enter label text',
+    );
+
+    // Typing a label clears the warning and updates the hint
+    labelInput.value = 'Tank A';
+    labelInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="whiteboard-label-warning"]')).toBeNull();
+    expect(host.querySelector('[data-testid="whiteboard-tool-hint"]')?.textContent).toContain(
+      'Tank A',
+    );
+
+    buttons.find((b) => b.textContent?.includes('Erase'))!.click();
+    fixture.detectChanges();
+    expect(stageHost.classList.contains('tool-eraser')).toBeTrue();
+    expect(host.querySelector('[data-testid="whiteboard-tool-hint"]')?.textContent).toContain(
+      'drag across ink',
+    );
+
+    fixture.destroy();
+  });
+
+  it('passes ink clicks through outside eraser mode, scales hitStrokeWidth, and drag-erases strokes', () => {
+    const fixture = TestBed.createComponent(WhiteboardComponent);
+    fixture.componentRef.setInput('elements', sampleElements());
+    fixture.componentRef.setInput('freehandStrokes', [
+      { id: 'stroke-1', color: '#1e293b', width: 3, points: [100, 100, 300, 100] },
+    ]);
+    fixture.detectChanges();
+
+    const component = fixture.componentInstance;
+    const stage = getStage(component);
+    const host = fixture.nativeElement as HTMLElement;
+    const stageHost = host.querySelector('[data-testid="whiteboard-stage"]') as HTMLDivElement;
+    const buttons = Array.from(host.querySelectorAll('button'));
+
+    // In default pen mode, freehand strokes do not listen for clicks
+    const strokeBefore = stage.findOne('#stroke-1') as Konva.Line;
+    expect(strokeBefore.listening()).toBeFalse();
+
+    // Narrow stage scales hitStrokeWidth up so stroke stays easy to hit (~24 CSS px)
+    stageHost.style.width = '480px';
+    (component as unknown as { fitStageToHost: () => void }).fitStageToHost();
+    buttons.find((b) => b.textContent?.includes('Erase'))!.click();
+    fixture.detectChanges();
+
+    const strokeErasing = stage.findOne('#stroke-1') as Konva.Line;
+    expect(strokeErasing.listening()).toBeTrue();
+    expect(strokeErasing.hitStrokeWidth()).toBeGreaterThanOrEqual(48);
+
+    // Drag across stroke in eraser mode emits eraseStroke once
+    const actions: WhiteboardCommand[] = [];
+    component.action.subscribe((cmd) => actions.push(cmd));
+    const inkLayer = (component as unknown as { inkLayer: Konva.Layer }).inkLayer;
+    spyOn(stage, 'getPointerPosition').and.returnValue({ x: 80, y: 40 });
+    spyOn(inkLayer, 'getIntersection').and.returnValue(strokeErasing);
+
+    stage.fire('pointerdown');
+    stage.fire('pointermove');
+    stage.fire('pointermove');
+    stage.fire('pointerup');
+
+    expect(actions).toEqual([{ type: 'eraseStroke', strokeId: 'stroke-1' }]);
 
     fixture.destroy();
   });

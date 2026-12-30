@@ -94,24 +94,33 @@ def build_whiteboard_conflict_payload(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class WhiteboardUpdateOptions:
+    """Bundled per-turn metadata used when constructing a ``WhiteboardUpdatePayload``."""
+
+    diff_actions: Sequence[WhiteboardAction] = ()
+    student_actions: Sequence[WhiteboardAction] = ()
+    focused_element_id: str | None = None
+    focused_by: str = "teacher"
+    fallback_triggered: bool = False
+    snapshot_file: str | None = None
+
+
 def build_whiteboard_update_payload(
     state: WhiteboardState,
-    *,
-    diff_actions: Sequence[WhiteboardAction] = (),
-    student_actions: Sequence[WhiteboardAction] = (),
-    focused_element_id: str | None = None,
-    fallback_triggered: bool = False,
-    snapshot_file: str | None = None,
+    options: WhiteboardUpdateOptions | None = None,
 ) -> WhiteboardUpdatePayload:
     """Construct a canonical narrated ``WhiteboardUpdatePayload`` from committed DB state."""
+    opts = options or WhiteboardUpdateOptions()
     elements = list(state.elements or [])
     strokes = list(state.freehand_strokes or [])
-    diff_dicts = [action.model_dump(mode="json", exclude_none=True) for action in diff_actions]
-    student_dicts = [action.model_dump(mode="json", exclude_none=True) for action in student_actions]
+    diff_dicts = [action.model_dump(mode="json", exclude_none=True) for action in opts.diff_actions]
+    student_dicts = [action.model_dump(mode="json", exclude_none=True) for action in opts.student_actions]
     narrated = narrate_board(
         elements,
         current_turn_diff=diff_dicts,
-        focused_element_id=focused_element_id,
+        focused_element_id=opts.focused_element_id,
+        focused_by=opts.focused_by,
         freehand_stroke_count=len(strokes),
     )
     return WhiteboardUpdatePayload(
@@ -120,20 +129,21 @@ def build_whiteboard_update_payload(
         freehand_strokes=strokes,
         narrated_board=narrated,
         student_actions=student_dicts,
-        focused_element_id=focused_element_id,
-        fallback_triggered=fallback_triggered,
-        snapshot_file=snapshot_file,
+        focused_element_id=opts.focused_element_id,
+        fallback_triggered=opts.fallback_triggered,
+        snapshot_file=opts.snapshot_file,
     )
 
 
-def _resolve_focused_element_id(
+def _resolve_focus(
     teacher_update: TeacherBoardUpdate | None,
     student_update: StudentBoardUpdate | None,
-) -> str | None:
-    """Prefer student focus over teacher focus when building a committed update payload."""
+) -> tuple[str | None, str]:
+    """Return ``(focused_element_id, focused_by)``, preferring student focus when present."""
     if student_update is not None and student_update.focused_element_id:
-        return student_update.focused_element_id
-    return teacher_update.focused_element_id if teacher_update is not None else None
+        return student_update.focused_element_id, "student"
+    teacher_focus = teacher_update.focused_element_id if teacher_update is not None else None
+    return teacher_focus, "teacher"
 
 
 def _build_committed_outcome(
@@ -144,13 +154,17 @@ def _build_committed_outcome(
     """Assemble a non-conflict ``WhiteboardCommitOutcome`` from committed state and updates."""
     student_actions = list(student_update.actions) if student_update is not None else []
     teacher_actions = list(teacher_update.board_diff) if teacher_update is not None else []
+    focused_id, focused_by = _resolve_focus(teacher_update, student_update)
     payload = build_whiteboard_update_payload(
         state,
-        diff_actions=student_actions or teacher_actions,
-        student_actions=student_actions,
-        focused_element_id=_resolve_focused_element_id(teacher_update, student_update),
-        fallback_triggered=bool(student_update.fallback_triggered) if student_update is not None else False,
-        snapshot_file=teacher_update.artifact_key if teacher_update is not None else None,
+        WhiteboardUpdateOptions(
+            diff_actions=student_actions or teacher_actions,
+            student_actions=student_actions,
+            focused_element_id=focused_id,
+            focused_by=focused_by,
+            fallback_triggered=bool(student_update.fallback_triggered) if student_update is not None else False,
+            snapshot_file=teacher_update.artifact_key if teacher_update is not None else None,
+        ),
     )
     return WhiteboardCommitOutcome(
         conflict=False,

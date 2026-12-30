@@ -2,12 +2,15 @@ import {
   MAX_FREEHAND_STROKES,
   MAX_POINTS_PER_STROKE,
   capFreehandStrokes,
+  computeArrayGridCells,
   computeEqualGroupBox,
   computeGroupItemCenters,
   computeLinearEquationSegment,
+  computeNumberLineLayout,
   generateLocalElementId,
   isStudentElement,
   isWhiteboardConflictDetail,
+  parseMarkedValues,
   resolveElementStrokeColor,
   simplifyPolylineRdp,
 } from './whiteboard.util';
@@ -56,6 +59,7 @@ describe('whiteboard.util', () => {
 
   it('computes deterministic layouts and deduplicates viewport corner intersections', () => {
     const box = computeEqualGroupBox(0);
+    expect(computeGroupItemCenters(box, 0, false)).toEqual([]);
     const items = computeGroupItemCenters(box, 6, false);
     const jittered = computeGroupItemCenters(box, 6, true);
     expect(items.length).toBe(6);
@@ -84,7 +88,28 @@ describe('whiteboard.util', () => {
     const c = generateLocalElementId('line');
     expect(a).toMatch(/^el_t_group_/);
     expect(c).toMatch(/^el_t_line_/);
+    expect(generateLocalElementId('box')).toMatch(/^el_t_box_/);
+    expect(generateLocalElementId('note')).toMatch(/^el_t_note_/);
+    expect(generateLocalElementId('array')).toMatch(/^el_t_array_/);
+    expect(generateLocalElementId('nline')).toMatch(/^el_t_nline_/);
     expect(a).not.toBe(b);
+  });
+
+  it('computes array grid cells, number line layout, and parses marked values safely', () => {
+    const box = computeEqualGroupBox(0);
+    const cells = computeArrayGridCells(box, 3, 4);
+    expect(cells.length).toBe(12);
+    expect(cells[0].width).toBeGreaterThan(0);
+    expect(cells[0].height).toBeGreaterThan(0);
+
+    const layout = computeNumberLineLayout(0, 10, [2, 5, 99]);
+    expect(layout).not.toBeNull();
+    expect(layout!.ticks.length).toBeGreaterThanOrEqual(2);
+    expect(layout!.marks.map((m) => m.value)).toEqual([2, 5]);
+    expect(computeNumberLineLayout(10, 0, [])).toBeNull();
+
+    expect(parseMarkedValues('1, 2.5, bad, 7, , -3')).toEqual([1, 2.5, 7, -3]);
+    expect(parseMarkedValues('1,2,3,4,5,6,7,8,9,10,11,12,13,14').length).toBe(12);
   });
 
   it('validates WhiteboardConflictDetail type guard', () => {

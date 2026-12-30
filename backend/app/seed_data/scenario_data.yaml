@@ -1,5 +1,7 @@
 - name: "Systems of Linear Equations"
   owner_id: null  # Global scenario (admin-created)
+  whiteboard_enabled: true
+  representation_rules: "Plot linear equations using plot_linear_equation with slope and y_intercept (e.g. y = 2/5 x + 1 -> slope=0.4, y_intercept=1). Write equation explanations or notes with add_text_note."
   description: "Practice facilitating a full group discussion about systems of linear equations based on three students' work!"
   overview: |
     You are an 8th grade mathematics teacher in the middle of a Systems of Linear Equations unit.
@@ -35,6 +37,8 @@
 
 - name: "Fish Tank"
   owner_id: null  # Global scenario (admin-created)
+  whiteboard_enabled: true
+  representation_rules: "Represent each tank as its own separate box (add_boxes) or equal group (draw_equal_groups), where dots inside a group represent fish. Represent N empty tanks as N separate empty boxes/groups, never 1 group with N dots. Write division or multiplication equations like 12 ÷ 3 = 4 using add_text_note."
   description: "Practice facilitating a conversation with three 3rd graders about how the quotients of 12/3 = 4 and 12/4 = 3 mean different things when talking about a context related to 12 x 3 = 4!"
   overview: |
     You are a 3rd-grade teacher in the middle of a unit on representing and solving division problems. You have given students the following task: "Suppose there are 4 tanks and 3 fish in each tank. The total number of fish in this situation can be expressed as 4 x 3 = 12.

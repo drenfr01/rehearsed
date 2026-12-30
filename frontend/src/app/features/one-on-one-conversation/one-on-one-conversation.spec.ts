@@ -5,7 +5,7 @@ import { provideRouter, ActivatedRoute, Router } from '@angular/router';
 import { signal } from '@angular/core';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { of } from 'rxjs';
-import { AgentResponse } from '@core/api';
+import { AgentResponse, ScenarioWithOwnerResponse } from '@core/api';
 import { GeminiLiveService, TranscriptEntry } from '@core/services/gemini-live.service';
 import { environment } from '../../../environments/environment';
 import { OneOnOneConversation } from './one-on-one-conversation';
@@ -226,6 +226,121 @@ describe('OneOnOneConversation', () => {
 
     await component.endConversation();
     expect(router.navigate).toHaveBeenCalledWith(['/app/one-on-one-setup']);
+    httpTesting.verify();
+  });
+
+  it('places chat pane and whiteboard side by side without clipping voice controls', async () => {
+    const { fixture, flushAgents, httpTesting } = createFixture({
+      scenarioId: '1',
+      agentId: 'agent-1',
+    });
+    const wbScenario: ScenarioWithOwnerResponse = {
+      id: 1,
+      name: 'Fish Tank',
+      description: 'Equal groups',
+      overview: 'Overview',
+      system_instructions: 'Instructions',
+      initial_prompt: 'Hi',
+      teaching_objectives: 'Obj',
+      created_at: new Date().toISOString(),
+      owner_id: null,
+      is_global: true,
+      whiteboard_enabled: true,
+    };
+    fixture.componentInstance['scenario'].set(wbScenario);
+
+    await flushAgents();
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/sessions/live-run-1/whiteboard`).flush({
+      run_id: 'live-run-1',
+      board_version: 0,
+      elements: [],
+      freehand_strokes: [],
+      narrated_board: 'Board is empty.',
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    const container = root.querySelector('.conversation-container') as HTMLElement;
+    const card = root.querySelector('.conversation-card') as HTMLElement;
+    container.style.width = '1400px';
+    card.style.flexShrink = '0';
+    card.style.maxWidth = 'none';
+    card.style.width = '1360px';
+    card.style.height = '760px';
+    card.style.animation = 'none';
+    fixture.detectChanges();
+
+    const body = root.querySelector('.conversation-body') as HTMLElement;
+    const chatPane = root.querySelector('.chat-pane') as HTMLElement;
+    const whiteboardPane = root.querySelector('.whiteboard-pane') as HTMLElement;
+    const voiceControl = root.querySelector('.voice-control-area') as HTMLElement;
+    const stageHost = root.querySelector('[data-testid="whiteboard-stage"]') as HTMLElement;
+    const stageFrame = root.querySelector('.stage-frame') as HTMLElement;
+
+    expect(card.classList.contains('has-whiteboard')).toBeTrue();
+    expect(body?.classList.contains('with-whiteboard')).toBeTrue();
+    expect(chatPane).not.toBeNull();
+    expect(whiteboardPane).not.toBeNull();
+
+    const cardRect = card.getBoundingClientRect();
+    const chatRect = chatPane.getBoundingClientRect();
+    const wbRect = whiteboardPane.getBoundingClientRect();
+    const voiceRect = voiceControl.getBoundingClientRect();
+    const stageRect = stageHost.getBoundingClientRect();
+    const frameRect = stageFrame.getBoundingClientRect();
+
+    expect(Math.abs(wbRect.top - chatRect.top)).toBeLessThanOrEqual(2);
+    expect(wbRect.left).toBeGreaterThanOrEqual(chatRect.right - 2);
+    expect(wbRect.right).toBeLessThanOrEqual(cardRect.right + 2);
+    expect(voiceRect.bottom).toBeLessThanOrEqual(cardRect.bottom + 2);
+    expect(stageRect.width).toBeLessThanOrEqual(frameRect.width + 1);
+    httpTesting.verify();
+  });
+
+  it('requests image/jpeg snapshots when scheduling Live whiteboard sync', async () => {
+    const { fixture, component, geminiSpy, flushAgents, httpTesting } = createFixture({
+      scenarioId: '1',
+      agentId: 'agent-1',
+    });
+    const wbScenario: ScenarioWithOwnerResponse = {
+      id: 1,
+      name: 'Fish Tank',
+      description: 'Equal groups',
+      overview: 'Overview',
+      system_instructions: 'Instructions',
+      initial_prompt: 'Hi',
+      teaching_objectives: 'Obj',
+      created_at: new Date().toISOString(),
+      owner_id: null,
+      is_global: true,
+      whiteboard_enabled: true,
+    };
+    component['scenario'].set(wbScenario);
+
+    await flushAgents();
+    httpTesting.expectOne(`${environment.baseUrl}/api/v1/sessions/live-run-1/whiteboard`).flush({
+      run_id: 'live-run-1',
+      board_version: 0,
+      elements: [],
+      freehand_strokes: [],
+      narrated_board: 'Board is empty.',
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const wbComp = component['whiteboardRef']();
+    expect(wbComp).toBeTruthy();
+    const captureSpy = spyOn(wbComp!, 'captureSnapshot').and.returnValue({
+      base64: 'YWJj',
+      mimeType: 'image/jpeg',
+    });
+
+    component['onBoardMutated']();
+    expect(geminiSpy.scheduleWhiteboardSync).toHaveBeenCalledTimes(1);
+    const captureFn = geminiSpy.scheduleWhiteboardSync.calls.mostRecent().args[0];
+    expect(captureFn()).toEqual({ base64: 'YWJj', mimeType: 'image/jpeg' });
+    expect(captureSpy).toHaveBeenCalledWith('image/jpeg');
     httpTesting.verify();
   });
 });

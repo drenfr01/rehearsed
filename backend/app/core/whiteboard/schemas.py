@@ -6,8 +6,13 @@ from typing import Annotated, Any
 
 from pydantic import Base64Bytes, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
-MIN_GROUP_ITEMS = 1
+MIN_GROUP_ITEMS = 0
 MAX_GROUP_ITEMS = 50
+MIN_ARRAY_DIM = 1
+MAX_ARRAY_DIM = 12
+MAX_NUMBER_LINE_BOUND = 1000.0
+MAX_NUMBER_LINE_MARKS = 12
+MAX_TEXT_NOTE_LENGTH = 240
 MAX_LINE_COEFF = 100.0
 MAX_ACTIONS_PER_TURN = 10
 MAX_BOARD_ELEMENTS = 25
@@ -17,10 +22,14 @@ MAX_WHITEBOARD_SNAPSHOT_BYTES = 2 * 1024 * 1024
 
 
 class WhiteboardPrimitiveKind(StrEnum):
-    """V1 deterministic structured whiteboard primitive types."""
+    """Deterministic structured whiteboard primitive types."""
 
     EQUAL_GROUPS = "equal_groups"
     COORDINATE_PLANE = "coordinate_plane"
+    BOX = "box"
+    TEXT_NOTE = "text_note"
+    ARRAY = "array"
+    NUMBER_LINE = "number_line"
 
 
 class WhiteboardActionType(StrEnum):
@@ -28,6 +37,10 @@ class WhiteboardActionType(StrEnum):
 
     ADD_GROUP = "add_group"
     PLOT_LINEAR_EQUATION = "plot_linear_equation"
+    ADD_BOX = "add_box"
+    ADD_TEXT_NOTE = "add_text_note"
+    ADD_ARRAY = "add_array"
+    ADD_NUMBER_LINE = "add_number_line"
     UPDATE_ELEMENT = "update_element"
     LABEL_ELEMENT = "label_element"
     HIGHLIGHT = "highlight"
@@ -104,6 +117,12 @@ class _WhiteboardCommonParams(BaseModel):
     item_count: int | None = Field(default=None, ge=MIN_GROUP_ITEMS, le=MAX_GROUP_ITEMS)
     slope: float | None = Field(default=None, ge=-MAX_LINE_COEFF, le=MAX_LINE_COEFF)
     y_intercept: float | None = Field(default=None, ge=-MAX_LINE_COEFF, le=MAX_LINE_COEFF)
+    text: str | None = Field(default=None, max_length=MAX_TEXT_NOTE_LENGTH)
+    rows: int | None = Field(default=None, ge=MIN_ARRAY_DIM, le=MAX_ARRAY_DIM)
+    cols: int | None = Field(default=None, ge=MIN_ARRAY_DIM, le=MAX_ARRAY_DIM)
+    min_value: float | None = Field(default=None, ge=-MAX_NUMBER_LINE_BOUND, le=MAX_NUMBER_LINE_BOUND)
+    max_value: float | None = Field(default=None, ge=-MAX_NUMBER_LINE_BOUND, le=MAX_NUMBER_LINE_BOUND)
+    marked_values: list[float] | None = Field(default=None, max_length=MAX_NUMBER_LINE_MARKS)
     label: str | None = Field(default=None, max_length=120)
     color: str | None = Field(default=None, max_length=32)
     linked_concept: str | None = Field(default=None, max_length=120)
@@ -148,6 +167,22 @@ class FreehandStroke(BaseModel):
         return normalize_stroke_points(value)
 
 
+def _validate_linear_fields(action: "WhiteboardAction") -> None:
+    """Ensure ``plot_linear_equation`` includes finite slope and y-intercept."""
+    if action.slope is None:
+        raise ValueError("plot_linear_equation requires finite slope in [-100, 100]")
+    if action.y_intercept is None:
+        raise ValueError("plot_linear_equation requires finite y_intercept in [-100, 100]")
+
+
+def _validate_number_line_fields(action: "WhiteboardAction") -> None:
+    """Ensure ``add_number_line`` provides an ordered numeric range."""
+    if action.min_value is None or action.max_value is None:
+        raise ValueError("add_number_line requires min_value and max_value")
+    if action.min_value >= action.max_value:
+        raise ValueError("add_number_line requires min_value < max_value")
+
+
 class WhiteboardAction(_WhiteboardCommonParams):
     """Single semantic mutation targeting the shared whiteboard."""
 
@@ -161,10 +196,20 @@ class WhiteboardAction(_WhiteboardCommonParams):
         if self.action == WhiteboardActionType.ADD_GROUP and self.item_count is None:
             raise ValueError(f"add_group requires item_count in [{MIN_GROUP_ITEMS}, {MAX_GROUP_ITEMS}]")
         if self.action == WhiteboardActionType.PLOT_LINEAR_EQUATION:
-            if self.slope is None:
-                raise ValueError("plot_linear_equation requires finite slope in [-100, 100]")
-            if self.y_intercept is None:
-                raise ValueError("plot_linear_equation requires finite y_intercept in [-100, 100]")
+            _validate_linear_fields(self)
+        if self.action == WhiteboardActionType.ADD_TEXT_NOTE and not (self.text or "").strip():
+            raise ValueError("add_text_note requires non-empty text")
+        if self.action == WhiteboardActionType.ADD_ARRAY and (self.rows is None or self.cols is None):
+            raise ValueError(f"add_array requires rows and cols in [{MIN_ARRAY_DIM}, {MAX_ARRAY_DIM}]")
+        if self.action == WhiteboardActionType.ADD_NUMBER_LINE:
+            _validate_number_line_fields(self)
+        if (
+            self.action == WhiteboardActionType.UPDATE_ELEMENT
+            and self.min_value is not None
+            and self.max_value is not None
+            and self.min_value >= self.max_value
+        ):
+            raise ValueError("update_element requires min_value < max_value")
         return self
 
 
@@ -193,6 +238,16 @@ def build_turn_response_schema(active_element_ids: Sequence[str]) -> dict[str, A
         "item_count": {"type": "integer", "minimum": MIN_GROUP_ITEMS, "maximum": MAX_GROUP_ITEMS},
         "slope": {"type": "number", "minimum": -MAX_LINE_COEFF, "maximum": MAX_LINE_COEFF},
         "y_intercept": {"type": "number", "minimum": -MAX_LINE_COEFF, "maximum": MAX_LINE_COEFF},
+        "text": {"type": "string", "maxLength": MAX_TEXT_NOTE_LENGTH},
+        "rows": {"type": "integer", "minimum": MIN_ARRAY_DIM, "maximum": MAX_ARRAY_DIM},
+        "cols": {"type": "integer", "minimum": MIN_ARRAY_DIM, "maximum": MAX_ARRAY_DIM},
+        "min_value": {"type": "number", "minimum": -MAX_NUMBER_LINE_BOUND, "maximum": MAX_NUMBER_LINE_BOUND},
+        "max_value": {"type": "number", "minimum": -MAX_NUMBER_LINE_BOUND, "maximum": MAX_NUMBER_LINE_BOUND},
+        "marked_values": {
+            "type": "array",
+            "maxItems": MAX_NUMBER_LINE_MARKS,
+            "items": {"type": "number"},
+        },
         "color": {"type": "string"},
         "linked_concept": {"type": "string"},
         "imperfections": {

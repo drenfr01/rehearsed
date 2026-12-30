@@ -1,4 +1,9 @@
-import { CapturedSnapshot, FreehandStroke, WhiteboardElement } from '@core/models/whiteboard.model';
+import {
+  CapturedSnapshot,
+  FreehandStroke,
+  WhiteboardElement,
+  WhiteboardSnapshotMimeType,
+} from '@core/models/whiteboard.model';
 import {
   GroupBox,
   PLANE_VIEWPORT,
@@ -6,9 +11,12 @@ import {
   SNAPSHOT_WIDTH,
   WHITEBOARD_LOGICAL_HEIGHT,
   WHITEBOARD_LOGICAL_WIDTH,
+  computeArrayGridCells,
   computeEqualGroupBox,
   computeGroupItemCenters,
   computeLinearEquationSegment,
+  computeNumberLineLayout,
+  formatBoardNumber,
   isStudentElement,
   resolveElementStrokeColor,
 } from '@core/utils/whiteboard.util';
@@ -22,11 +30,44 @@ export interface SceneRenderOptions {
   freehandStrokes: readonly FreehandStroke[];
   focusedElementId: string | null;
   studentColors: ReadonlyMap<string, string>;
+  isErasing: boolean;
+  stageScale: number;
   onElementClick: (elementId: string) => void;
   onStrokeClick: (strokeId: string) => void;
 }
 
-export function captureStageSnapshot(stage: Konva.Stage | null): CapturedSnapshot | null {
+const MIN_HIT_STROKE_CSS_PX = 24;
+const MIN_HIT_STROKE_LOGICAL_PX = 16;
+const DEFAULT_WEBP_QUALITY = 0.78;
+const DEFAULT_JPEG_QUALITY = 0.85;
+
+function computeHitStrokeWidth(stageScale: number): number {
+  const safeScale = stageScale > 0 ? stageScale : 1;
+  return Math.max(MIN_HIT_STROKE_LOGICAL_PX, Math.round(MIN_HIT_STROKE_CSS_PX / safeScale));
+}
+
+function encodeCanvasSnapshot(
+  canvas: HTMLCanvasElement,
+  preferredMimeType: WhiteboardSnapshotMimeType,
+): { dataUrl: string; mimeType: WhiteboardSnapshotMimeType } {
+  let mimeType: WhiteboardSnapshotMimeType = preferredMimeType;
+  let dataUrl =
+    preferredMimeType === 'image/jpeg'
+      ? canvas.toDataURL('image/jpeg', DEFAULT_JPEG_QUALITY)
+      : preferredMimeType === 'image/png'
+        ? canvas.toDataURL('image/png')
+        : canvas.toDataURL('image/webp', DEFAULT_WEBP_QUALITY);
+  if (!dataUrl.startsWith(`data:${mimeType}`)) {
+    dataUrl = canvas.toDataURL('image/jpeg', DEFAULT_JPEG_QUALITY);
+    mimeType = 'image/jpeg';
+  }
+  return { dataUrl, mimeType };
+}
+
+export function captureStageSnapshot(
+  stage: Konva.Stage | null,
+  preferredMimeType: WhiteboardSnapshotMimeType = 'image/webp',
+): CapturedSnapshot | null {
   if (!stage) {
     return null;
   }
@@ -46,12 +87,7 @@ export function captureStageSnapshot(stage: Konva.Stage | null): CapturedSnapsho
     ctx.fillRect(0, 0, SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
     ctx.drawImage(source, 0, 0, SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
 
-    let dataUrl = offscreen.toDataURL('image/webp', 0.78);
-    let mimeType = 'image/webp';
-    if (!dataUrl.startsWith('data:image/webp')) {
-      dataUrl = offscreen.toDataURL('image/jpeg', 0.8);
-      mimeType = 'image/jpeg';
-    }
+    const { dataUrl, mimeType } = encodeCanvasSnapshot(offscreen, preferredMimeType);
     const commaIdx = dataUrl.indexOf(',');
     return commaIdx >= 0 ? { base64: dataUrl.slice(commaIdx + 1), mimeType } : null;
   } catch {
@@ -129,7 +165,7 @@ function buildRoughGroupImage(
   });
   for (const dot of computeGroupItemCenters(
     { x: 0, y: 0, width, height },
-    el.params?.item_count ?? 1,
+    el.params?.item_count ?? 0,
     unequal,
   )) {
     rc.circle(dot.x, dot.y, dot.r * 2, {
@@ -142,41 +178,14 @@ function buildRoughGroupImage(
   return new Konva.Image({ image: offscreen, x: box.x, y: box.y, width, height });
 }
 
-function renderEqualGroup(
-  layer: Konva.Layer,
+function addBoxDecorations(
+  group: Konva.Group,
+  box: GroupBox,
   el: WhiteboardElement,
-  index: number,
   color: string,
   focused: boolean,
-  onClick: (elementId: string) => void,
 ): void {
-  const box = computeEqualGroupBox(index);
   const imperfections = el.imperfections ?? [];
-  const unequal = imperfections.includes('unequal_spacing');
-  const missingLabels = imperfections.includes('missing_labels');
-  const crossedOut = imperfections.includes('crossed_out');
-  const group = new Konva.Group({ id: el.id });
-
-  if (isStudentElement(el)) {
-    group.add(buildRoughGroupImage(box, el, color, unequal));
-  } else {
-    group.add(
-      new Konva.Rect({
-        x: box.x,
-        y: box.y,
-        width: box.width,
-        height: box.height,
-        stroke: color,
-        strokeWidth: focused ? 4 : 2.5,
-        cornerRadius: 12,
-        fill: focused ? 'rgba(245, 158, 11, 0.08)' : '#f8fafc',
-      }),
-    );
-    for (const dot of computeGroupItemCenters(box, el.params?.item_count ?? 1, unequal)) {
-      group.add(new Konva.Circle({ x: dot.x, y: dot.y, radius: dot.r, fill: color }));
-    }
-  }
-
   if (focused || el.params?.highlighted) {
     group.add(
       new Konva.Rect({
@@ -192,8 +201,7 @@ function renderEqualGroup(
       }),
     );
   }
-
-  if (!missingLabels && el.params?.label) {
+  if (!imperfections.includes('missing_labels') && el.params?.label) {
     group.add(
       new Konva.Text({
         x: box.x + 12,
@@ -206,8 +214,7 @@ function renderEqualGroup(
       }),
     );
   }
-
-  if (crossedOut) {
+  if (imperfections.includes('crossed_out')) {
     group.add(
       new Konva.Line({
         points: [box.x + 10, box.y + 10, box.x + box.width - 10, box.y + box.height - 10],
@@ -217,9 +224,193 @@ function renderEqualGroup(
       }),
     );
   }
+}
 
-  group.on('pointerclick', () => onClick(el.id));
-  layer.add(group);
+function buildRoughBoxFrame(box: GroupBox, color: string): Konva.Image {
+  const offscreen = document.createElement('canvas');
+  offscreen.width = box.width;
+  offscreen.height = box.height;
+  rough.canvas(offscreen).rectangle(4, 4, box.width - 8, box.height - 8, {
+    stroke: color,
+    strokeWidth: 2.5,
+    roughness: 1.8,
+  });
+  return new Konva.Image({
+    image: offscreen,
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+  });
+}
+
+function addCardFrame(
+  group: Konva.Group,
+  box: GroupBox,
+  el: WhiteboardElement,
+  color: string,
+  focused: boolean,
+  fill = '#f8fafc',
+): void {
+  if (isStudentElement(el)) {
+    group.add(buildRoughBoxFrame(box, color));
+    return;
+  }
+  group.add(
+    new Konva.Rect({
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      height: box.height,
+      stroke: color,
+      strokeWidth: focused ? 4 : 2.5,
+      cornerRadius: 12,
+      fill: focused ? 'rgba(245, 158, 11, 0.08)' : fill,
+    }),
+  );
+}
+
+interface CardRenderContext {
+  layer: Konva.Layer;
+  el: WhiteboardElement;
+  box: GroupBox;
+  color: string;
+  focused: boolean;
+  onClick: (elementId: string) => void;
+}
+
+function finalizeCard(ctx: CardRenderContext, group: Konva.Group): void {
+  addBoxDecorations(group, ctx.box, ctx.el, ctx.color, ctx.focused);
+  group.on('pointerclick', () => ctx.onClick(ctx.el.id));
+  ctx.layer.add(group);
+}
+
+function renderEqualGroup(ctx: CardRenderContext): void {
+  const unequal = (ctx.el.imperfections ?? []).includes('unequal_spacing');
+  const group = new Konva.Group({ id: ctx.el.id });
+  if (isStudentElement(ctx.el)) {
+    group.add(buildRoughGroupImage(ctx.box, ctx.el, ctx.color, unequal));
+  } else {
+    addCardFrame(group, ctx.box, ctx.el, ctx.color, ctx.focused);
+    for (const dot of computeGroupItemCenters(ctx.box, ctx.el.params?.item_count ?? 0, unequal)) {
+      group.add(new Konva.Circle({ x: dot.x, y: dot.y, radius: dot.r, fill: ctx.color }));
+    }
+  }
+  finalizeCard(ctx, group);
+}
+
+function renderBoxPrimitive(ctx: CardRenderContext): void {
+  const group = new Konva.Group({ id: ctx.el.id });
+  addCardFrame(group, ctx.box, ctx.el, ctx.color, ctx.focused, '#ffffff');
+  finalizeCard(ctx, group);
+}
+
+function renderTextNote(ctx: CardRenderContext): void {
+  const group = new Konva.Group({ id: ctx.el.id });
+  addCardFrame(group, ctx.box, ctx.el, ctx.color, ctx.focused, '#fefce8');
+  group.add(
+    new Konva.Text({
+      x: ctx.box.x + 16,
+      y: ctx.box.y + 46,
+      width: ctx.box.width - 32,
+      height: ctx.box.height - 62,
+      text: ctx.el.params?.text ?? '',
+      fontSize: 20,
+      fill: '#0f172a',
+      wrap: 'word',
+      listening: false,
+    }),
+  );
+  finalizeCard(ctx, group);
+}
+
+function renderArrayPrimitive(ctx: CardRenderContext): void {
+  const group = new Konva.Group({ id: ctx.el.id });
+  addCardFrame(group, ctx.box, ctx.el, ctx.color, ctx.focused, '#ffffff');
+  const cells = computeArrayGridCells(ctx.box, ctx.el.params?.rows ?? 1, ctx.el.params?.cols ?? 1);
+  for (const cell of cells) {
+    group.add(
+      new Konva.Rect({
+        x: cell.x,
+        y: cell.y,
+        width: cell.width,
+        height: cell.height,
+        stroke: ctx.color,
+        strokeWidth: 1.5,
+        fill: 'rgba(13, 148, 136, 0.08)',
+        listening: false,
+      }),
+    );
+  }
+  finalizeCard(ctx, group);
+}
+
+function renderNumberLinePrimitive(ctx: CardRenderContext): void {
+  const group = new Konva.Group({ id: ctx.el.id });
+  addCardFrame(group, ctx.box, ctx.el, ctx.color, ctx.focused, '#ffffff');
+  const layout = computeNumberLineLayout(
+    ctx.box,
+    ctx.el.params?.min_value ?? 0,
+    ctx.el.params?.max_value ?? 10,
+    ctx.el.params?.marked_values ?? [],
+  );
+  if (layout) {
+    group.add(
+      new Konva.Arrow({
+        points: [layout.startX, layout.lineY, layout.endX, layout.lineY],
+        stroke: ctx.color,
+        fill: ctx.color,
+        strokeWidth: 2.5,
+        pointerLength: 8,
+        pointerWidth: 8,
+        pointerAtBeginning: true,
+        listening: false,
+      }),
+    );
+    for (const tick of layout.ticks) {
+      group.add(
+        new Konva.Line({
+          points: [tick.x, layout.lineY - 8, tick.x, layout.lineY + 8],
+          stroke: ctx.color,
+          strokeWidth: 2,
+          listening: false,
+        }),
+        new Konva.Text({
+          x: tick.x - 20,
+          y: layout.lineY + 12,
+          width: 40,
+          align: 'center',
+          text: formatBoardNumber(tick.value),
+          fontSize: 12,
+          fill: '#334155',
+          listening: false,
+        }),
+      );
+    }
+    for (const mark of layout.marks) {
+      group.add(
+        new Konva.Circle({
+          x: mark.x,
+          y: layout.lineY,
+          radius: 7,
+          fill: ctx.color,
+          listening: false,
+        }),
+        new Konva.Text({
+          x: mark.x - 22,
+          y: layout.lineY - 28,
+          width: 44,
+          align: 'center',
+          text: formatBoardNumber(mark.value),
+          fontSize: 13,
+          fontStyle: 'bold',
+          fill: ctx.color,
+          listening: false,
+        }),
+      );
+    }
+  }
+  finalizeCard(ctx, group);
 }
 
 function renderLinearEquation(
@@ -227,6 +418,7 @@ function renderLinearEquation(
   el: WhiteboardElement,
   color: string,
   focused: boolean,
+  hitStrokeWidth: number,
   onClick: (elementId: string) => void,
 ): void {
   const segment = computeLinearEquationSegment(el.params?.slope ?? 1, el.params?.y_intercept ?? 0);
@@ -238,7 +430,7 @@ function renderLinearEquation(
       stroke: focused ? '#f59e0b' : color,
       strokeWidth: focused ? 5 : 3.5,
       dash: isStudentElement(el) ? [10, 4] : undefined,
-      hitStrokeWidth: 16,
+      hitStrokeWidth,
     }),
   );
   if (el.params?.label) {
@@ -258,6 +450,14 @@ function renderLinearEquation(
   layer.add(group);
 }
 
+const CARD_RENDERERS: Record<string, (ctx: CardRenderContext) => void> = {
+  equal_groups: renderEqualGroup,
+  box: renderBoxPrimitive,
+  text_note: renderTextNote,
+  array: renderArrayPrimitive,
+  number_line: renderNumberLinePrimitive,
+};
+
 export function renderWhiteboardScene(options: SceneRenderOptions): void {
   const { elementsLayer, inkLayer, elements, freehandStrokes, focusedElementId, studentColors } =
     options;
@@ -268,14 +468,31 @@ export function renderWhiteboardScene(options: SceneRenderOptions): void {
     renderCoordinateAxes(elementsLayer);
   }
 
-  let groupIndex = 0;
+  const hitStrokeWidth = computeHitStrokeWidth(options.stageScale);
+
+  let cardIndex = 0;
   for (const el of elements) {
     const color = resolveElementStrokeColor(el, studentColors);
     const focused = focusedElementId === el.id;
-    if (el.kind === 'equal_groups') {
-      renderEqualGroup(elementsLayer, el, groupIndex++, color, focused, options.onElementClick);
+    const cardRenderer = CARD_RENDERERS[el.kind];
+    if (cardRenderer) {
+      cardRenderer({
+        layer: elementsLayer,
+        el,
+        box: computeEqualGroupBox(cardIndex++),
+        color,
+        focused,
+        onClick: options.onElementClick,
+      });
     } else {
-      renderLinearEquation(elementsLayer, el, color, focused, options.onElementClick);
+      renderLinearEquation(
+        elementsLayer,
+        el,
+        color,
+        focused,
+        hitStrokeWidth,
+        options.onElementClick,
+      );
     }
   }
 
@@ -288,9 +505,12 @@ export function renderWhiteboardScene(options: SceneRenderOptions): void {
       lineCap: 'round',
       lineJoin: 'round',
       tension: 0.3,
-      hitStrokeWidth: 16,
+      hitStrokeWidth,
+      listening: options.isErasing,
     });
-    line.on('pointerclick', () => options.onStrokeClick(stroke.id));
+    if (options.isErasing) {
+      line.on('pointerclick', () => options.onStrokeClick(stroke.id));
+    }
     inkLayer.add(line);
   }
 

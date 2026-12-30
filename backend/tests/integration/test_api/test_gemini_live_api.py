@@ -1,32 +1,46 @@
 """Integration tests for ADK-backed 1-on-1 Gemini Live WebSocket and unified summary feedback."""
 
 import asyncio
+import base64
 import uuid
 from collections.abc import AsyncIterator
 from unittest.mock import patch
 
 import pytest
 from google.adk.agents import LiveRequestQueue
+from google.adk.artifacts import InMemoryArtifactService
 from google.adk.events import Event
 from google.adk.sessions import InMemorySessionService
+from google.genai import errors as genai_errors
 from google.genai import types
 from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import Session
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+from websockets.exceptions import ConnectionClosedError
+from websockets.frames import Close
 
-from app.api.v1.deps import get_live_orchestrator, get_summary_feedback_generator
+from app.api.v1.deps import get_artifact_service, get_live_orchestrator, get_summary_feedback_generator
 from app.core.adk.live_orchestrator import LiveOutboundFrame, LiveSessionSpec
 from app.core.adk.orchestrator import ADK_APP_NAME
-from app.core.config import settings
+from app.core.config import Environment, settings
 from app.core.limiter import limiter
+from app.main import app
 from app.models.agent import Agent, AgentPersonality
+from app.models.agent_llm_config import AgentLlmConfig, AgentType, ThinkingLevel
+from app.models.feedback import Feedback, FeedbackType
+from app.models.llm_model import LlmModel
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
 from app.models.simulation import ActiveLiveConnection, OrchestratorBackend, SimulationMode, SimulationSession
 from app.models.user import User
-from app.schemas.graph import SummaryFeedbackResponse
+from app.schemas.feedback import SummaryFeedbackResponse
 from app.services.database.uow import UnitOfWork
 from app.utils.auth import create_access_token
+from tests.integration.test_api.helpers import unique_id
 
 
 class _FakeLiveOrchestrator:
@@ -95,7 +109,7 @@ def ws_seeded(sync_db_session: Session) -> dict:
     sync_db_session.refresh(personality)
 
     agent = Agent(
-        id=f"ws-agent-{uuid.uuid4().hex[:6]}",
+        id=unique_id("ws-agent"),
         name="Alex",
         scenario_id=scenario.id,
         agent_personality_id=personality.id,
@@ -111,7 +125,14 @@ def ws_seeded(sync_db_session: Session) -> dict:
     sync_db_session.refresh(agent)
 
     token = create_access_token(str(chat_session.id), token_type="session").access_token
-    return {"token": token, "user": user, "scenario": scenario, "agent": agent, "session": sync_db_session}
+    return {
+        "token": token,
+        "user": user,
+        "scenario": scenario,
+        "personality": personality,
+        "agent": agent,
+        "session": sync_db_session,
+    }
 
 
 @pytest.mark.integration
@@ -130,10 +151,8 @@ class TestRetiredLiveSummaryFeedback:
         authenticated_headers: dict[str, str],
         test_user: User,
         test_scenario: Scenario,
-        db_session,
+        db_session: AsyncSession,
     ) -> None:
-        from app.main import app
-
         assert test_user.id is not None and test_scenario.id is not None
         uow = UnitOfWork(db_session)
         run = SimulationSession(
@@ -141,6 +160,7 @@ class TestRetiredLiveSummaryFeedback:
             user_id=test_user.id,
             scenario_id=test_scenario.id,
             mode=SimulationMode.ONE_ON_ONE,
+            scenario_snapshot={"agents": [{"id": "agent-alex", "name": "Alex Chen"}]},
             orchestrator_backend=OrchestratorBackend.ADK,
             research_subject_id="subj_live",
             app_version="test",
@@ -158,7 +178,7 @@ class TestRetiredLiveSummaryFeedback:
         await session_service.append_event(
             adk_sess,
             Event(
-                author="alex",
+                author="alex_chen",
                 input_transcription=types.Transcription(text="Explain equal groups", finished=True),
                 output_transcription=types.Transcription(text="Same number in each tank!", finished=True),
             ),
@@ -167,10 +187,12 @@ class TestRetiredLiveSummaryFeedback:
         app.state.adk_session_service = session_service
 
         captured_messages: list[dict] = []
+        captured_student_names: dict[str, str] = {}
 
-        async def _fake_summary(req, *, database_service):
-            del database_service
+        async def _fake_summary(req, *, database_service, client=None):
+            del database_service, client
             captured_messages.extend(req.messages)
+            captured_student_names.update(req.student_names or {})
             return SummaryFeedbackResponse(
                 lesson_summary="Great 1-on-1!",
                 key_moments="Explained equal groups.",
@@ -184,7 +206,7 @@ class TestRetiredLiveSummaryFeedback:
         app.dependency_overrides[get_summary_feedback_generator] = lambda: _fake_summary
         limiter.reset()
         try:
-            with patch.dict(settings.RATE_LIMIT_ENDPOINTS, {"summary_feedback": ["10 per minute"]}):
+            with patch.dict(settings.RATE_LIMIT_ENDPOINTS, {"create_session_summary_feedback": ["10 per minute"]}):
                 resp = await async_client.post(
                     f"/api/v1/sessions/{run.id}/summary-feedback",
                     headers=authenticated_headers,
@@ -193,8 +215,9 @@ class TestRetiredLiveSummaryFeedback:
             assert resp.json()["summary_feedback"]["lesson_summary"] == "Great 1-on-1!"
             assert captured_messages == [
                 {"author": "user", "text": "Explain equal groups", "metadata": {}},
-                {"author": "alex", "text": "Same number in each tank!", "metadata": {}},
+                {"author": "alex_chen", "text": "Same number in each tank!", "metadata": {}},
             ]
+            assert captured_student_names["alex_chen"] == "Alex Chen"
         finally:
             app.dependency_overrides.pop(get_summary_feedback_generator, None)
             app.state.adk_session_service = prev_ss
@@ -205,72 +228,86 @@ class TestRetiredLiveSummaryFeedback:
 class TestGeminiLiveWebSocket:
     """Test setup-frame auth, origin check, binary PCM relay, limits, and lease teardown."""
 
-    def test_ws_rejects_untrusted_origin_before_handshake(self, ws_seeded: dict) -> None:
-        from starlette.testclient import TestClient
-        from starlette.websockets import WebSocketDisconnect
+    @pytest.fixture
+    def ws_client(self, sync_db_session: Session) -> TestClient:
+        """Return a TestClient bound to the isolated sync test engine."""
+        return TestClient(app)
 
-        from app.main import app
-
-        client = TestClient(app)
+    def test_ws_rejects_untrusted_origin_before_handshake(self, ws_client: TestClient, ws_seeded: dict) -> None:
         with pytest.raises(WebSocketDisconnect) as exc_info:
-            with client.websocket_connect(
+            with ws_client.websocket_connect(
                 "/api/v1/gemini-live/ws",
                 headers={"origin": "https://evil.example.com"},
             ) as ws:
                 ws.receive_text()
         assert exc_info.value.code == 4003
 
-    def test_ws_pre_auth_timeout_closes_4001(self, ws_seeded: dict) -> None:
-        from starlette.testclient import TestClient
-        from starlette.websockets import WebSocketDisconnect
+    def test_ws_rejects_missing_origin_in_production(self, ws_client: TestClient, ws_seeded: dict) -> None:
+        with patch("app.api.v1.gemini_live.settings") as mock_settings:
+            mock_settings.ENVIRONMENT = Environment.PRODUCTION
+            mock_settings.ALLOWED_ORIGINS = ["https://app.example.com"]
+            with pytest.raises(WebSocketDisconnect) as exc_info:
+                with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                    ws.receive_text()
+        assert exc_info.value.code == 4003
 
-        from app.main import app
-
-        client = TestClient(app)
+    def test_ws_pre_auth_timeout_closes_4001(self, ws_client: TestClient, ws_seeded: dict) -> None:
         with patch.object(settings, "GEMINI_LIVE_PRE_AUTH_TIMEOUT_SECONDS", 0.05):
             with pytest.raises(WebSocketDisconnect) as exc_info:
-                with client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
                     ws.receive_text()
         assert exc_info.value.code == 4001
 
-    def test_ws_rejects_non_setup_first_frame_and_invalid_token(self, ws_seeded: dict) -> None:
-        from starlette.testclient import TestClient
-        from starlette.websockets import WebSocketDisconnect
-
-        from app.main import app
-
-        client = TestClient(app)
+    def test_ws_rejects_non_setup_first_frame_and_invalid_token(self, ws_client: TestClient, ws_seeded: dict) -> None:
         with pytest.raises(WebSocketDisconnect) as exc_info:
-            with client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
                 ws.send_json({"type": "text", "content": "hi"})
                 ws.receive_text()
         assert exc_info.value.code == 4001
 
         with pytest.raises(WebSocketDisconnect) as exc_info:
-            with client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
                 ws.send_json({"type": "setup", "token": "bad.jwt.token", "scenario_id": 1, "agent_id": "a"})
                 ws.receive_text()
         assert exc_info.value.code == 4001
 
-    def test_ws_rejects_oversized_setup_and_binary_frames(self, ws_seeded: dict) -> None:
-        from starlette.testclient import TestClient
-        from starlette.websockets import WebSocketDisconnect
+    def test_ws_rejects_unapproved_user(self, ws_client: TestClient, ws_seeded: dict) -> None:
+        """Unapproved accounts cannot open Gemini Live voice sessions even with a valid JWT."""
+        sync_session: Session = ws_seeded["session"]
+        pending_user = User(
+            email=f"ws-pending-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password=User.hash_password("ValidPassword123!"),
+            is_approved=False,
+        )
+        sync_session.add(pending_user)
+        sync_session.commit()
+        sync_session.refresh(pending_user)
 
-        from app.main import app
+        pending_token = create_access_token(str(pending_user.id), token_type="user").access_token
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "token": pending_token,
+                        "scenario_id": ws_seeded["scenario"].id,
+                        "agent_id": ws_seeded["agent"].id,
+                    }
+                )
+                ws.receive_text()
+        assert exc_info.value.code == 4001
 
-        client = TestClient(app)
+    def test_ws_rejects_oversized_setup_and_binary_frames(self, ws_client: TestClient, ws_seeded: dict) -> None:
         with patch.object(settings, "GEMINI_LIVE_MAX_WS_FRAME_BYTES", 64):
             with pytest.raises(WebSocketDisconnect) as exc_info:
-                with client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
                     ws.send_text("x" * 128)
                     ws.receive_text()
             assert exc_info.value.code == 4009
 
-    def test_ws_happy_path_binary_audio_resumption_and_lease_release(self, ws_seeded: dict) -> None:
-        from starlette.testclient import TestClient
-
-        from app.main import app
-
+    def test_ws_happy_path_binary_audio_resumption_and_lease_release(
+        self, ws_client: TestClient, ws_seeded: dict
+    ) -> None:
         scenario = ws_seeded["scenario"]
         agent = ws_seeded["agent"]
         fake = _FakeLiveOrchestrator(
@@ -288,8 +325,7 @@ class TestGeminiLiveWebSocket:
         )
         app.dependency_overrides[get_live_orchestrator] = lambda: fake
         try:
-            client = TestClient(app)
-            with client.websocket_connect(
+            with ws_client.websocket_connect(
                 "/api/v1/gemini-live/ws",
                 headers={"origin": settings.ALLOWED_ORIGINS[0]},
             ) as ws:
@@ -316,8 +352,6 @@ class TestGeminiLiveWebSocket:
                 ws.send_bytes(b"\x10\x20\x30\x40")
                 ws.send_json({"type": "text", "content": "Follow up"})
                 ws.send_json({"type": "end"})
-                from starlette.websockets import WebSocketDisconnect
-
                 with pytest.raises(WebSocketDisconnect) as close_exc:
                     ws.receive_text()
                 assert close_exc.value.code == 1000
@@ -334,24 +368,18 @@ class TestGeminiLiveWebSocket:
         assert conns[0].disconnected_at is not None
         assert conns[0].resumption_handle == "resume-123"
 
-    def test_ws_enforces_concurrency_cap_and_idle_timeout(self, ws_seeded: dict) -> None:
-        from starlette.testclient import TestClient
-        from starlette.websockets import WebSocketDisconnect
-
-        from app.main import app
-
+    def test_ws_enforces_concurrency_cap_and_idle_timeout(self, ws_client: TestClient, ws_seeded: dict) -> None:
         scenario = ws_seeded["scenario"]
         agent = ws_seeded["agent"]
         fake = _FakeLiveOrchestrator(hold_open=True)
         app.dependency_overrides[get_live_orchestrator] = lambda: fake
         try:
-            client = TestClient(app)
             with (
                 patch.object(settings, "GEMINI_LIVE_MAX_CONCURRENT_PER_USER", 1),
                 patch.object(settings, "GEMINI_LIVE_IDLE_TIMEOUT_SECONDS", 0.08),
                 patch.object(settings, "GEMINI_LIVE_HEARTBEAT_INTERVAL_SECONDS", 0.03),
             ):
-                with client.websocket_connect("/api/v1/gemini-live/ws") as ws1:
+                with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws1:
                     ws1.send_json(
                         {
                             "type": "setup",
@@ -362,7 +390,7 @@ class TestGeminiLiveWebSocket:
                     )
                     assert ws1.receive_json()["type"] == "setup_complete"
 
-                    with client.websocket_connect("/api/v1/gemini-live/ws") as ws2:
+                    with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws2:
                         ws2.send_json(
                             {
                                 "type": "setup",
@@ -382,11 +410,7 @@ class TestGeminiLiveWebSocket:
         finally:
             app.dependency_overrides.pop(get_live_orchestrator, None)
 
-    def test_ws_setup_denies_other_users_private_scenario(self, ws_seeded: dict) -> None:
-        from starlette.testclient import TestClient
-
-        from app.main import app
-
+    def test_ws_setup_denies_other_users_private_scenario(self, ws_client: TestClient, ws_seeded: dict) -> None:
         sync_session: Session = ws_seeded["session"]
         other = User(
             email=f"ws-owner-{uuid.uuid4().hex[:8]}@example.com",
@@ -399,9 +423,9 @@ class TestGeminiLiveWebSocket:
 
         private_s = Scenario(
             name="Private WS Scenario",
-            description="Private",
-            overview="Private",
-            system_instructions="Private",
+            description="Private description",
+            overview="Private overview",
+            system_instructions="Private instructions",
             initial_prompt="Hi",
             teaching_objectives="Obj",
             owner_id=other.id,
@@ -410,8 +434,7 @@ class TestGeminiLiveWebSocket:
         sync_session.commit()
         sync_session.refresh(private_s)
 
-        client = TestClient(app)
-        with client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+        with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
             ws.send_json(
                 {
                     "type": "setup",
@@ -424,17 +447,12 @@ class TestGeminiLiveWebSocket:
             assert err["type"] == "error"
             assert "Access denied" in err["message"]
 
-    def test_ws_live_whiteboard_sync_conflict_and_artifact_export(self, ws_seeded: dict) -> None:
+    def test_ws_live_whiteboard_sync_conflict_and_artifact_export(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
         """Teacher whiteboard_update commits, pushes text+image to Live queue, and detects 409 conflicts."""
-        import base64
-
-        from google.adk.artifacts import InMemoryArtifactService
-        from starlette.testclient import TestClient
-        from starlette.websockets import WebSocketDisconnect
-
-        from app.api.v1.deps import get_artifact_service
-        from app.main import app
-
         sync_session: Session = ws_seeded["session"]
         scenario: Scenario = ws_seeded["scenario"]
         scenario.whiteboard_enabled = True
@@ -447,8 +465,7 @@ class TestGeminiLiveWebSocket:
         app.dependency_overrides[get_live_orchestrator] = lambda: fake
         app.dependency_overrides[get_artifact_service] = lambda: artifacts
         try:
-            client = TestClient(app)
-            with client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
                 ws.send_json(
                     {
                         "type": "setup",
@@ -501,3 +518,400 @@ class TestGeminiLiveWebSocket:
         finally:
             app.dependency_overrides.pop(get_live_orchestrator, None)
             app.dependency_overrides.pop(get_artifact_service, None)
+
+    def test_ws_setup_denies_other_users_private_agent_and_mismatched_scenario(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """WS setup rejects another user's private agent and agents from another scenario."""
+        sync_session: Session = ws_seeded["session"]
+        scenario: Scenario = ws_seeded["scenario"]
+        personality: AgentPersonality = ws_seeded["personality"]
+
+        other = User(
+            email=f"ws-agent-owner-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password=User.hash_password("ValidPassword123!"),
+            is_approved=True,
+        )
+        other_scenario = Scenario(
+            name="Other Global Scenario",
+            description="Other description",
+            overview="Other overview",
+            system_instructions="Other instructions",
+            initial_prompt="Hi",
+            teaching_objectives="Obj",
+            owner_id=None,
+        )
+        sync_session.add_all([other, other_scenario])
+        sync_session.commit()
+        sync_session.refresh(other)
+        sync_session.refresh(other_scenario)
+
+        private_agent = Agent(
+            id=unique_id("priv-agent"),
+            name="Private Student",
+            scenario_id=scenario.id,
+            agent_personality_id=personality.id,
+            owner_id=other.id,
+        )
+        mismatched_agent = Agent(
+            id=unique_id("mismatch-agent"),
+            name="Other Scenario Student",
+            scenario_id=other_scenario.id,
+            agent_personality_id=personality.id,
+            owner_id=None,
+        )
+        sync_session.add_all([private_agent, mismatched_agent])
+        sync_session.commit()
+
+        with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+            ws.send_json(
+                {
+                    "type": "setup",
+                    "token": ws_seeded["token"],
+                    "scenario_id": scenario.id,
+                    "agent_id": private_agent.id,
+                }
+            )
+            err = ws.receive_json()
+            assert err["type"] == "error"
+            assert "Access denied" in err["message"]
+
+        with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+            ws.send_json(
+                {
+                    "type": "setup",
+                    "token": ws_seeded["token"],
+                    "scenario_id": scenario.id,
+                    "agent_id": mismatched_agent.id,
+                }
+            )
+            err2 = ws.receive_json()
+            assert err2["type"] == "error"
+            assert "Access denied" in err2["message"]
+
+    def test_ws_silent_pcm_frames_do_not_defeat_idle_timeout(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """Continuous silent PCM audio frames must not reset the idle-silence guardrail."""
+        fake = _FakeLiveOrchestrator(hold_open=True)
+        app.dependency_overrides[get_live_orchestrator] = lambda: fake
+        try:
+            with (
+                patch.object(settings, "GEMINI_LIVE_IDLE_TIMEOUT_SECONDS", 0.08),
+                patch.object(settings, "GEMINI_LIVE_HEARTBEAT_INTERVAL_SECONDS", 0.02),
+            ):
+                with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                    ws.send_json(
+                        {
+                            "type": "setup",
+                            "token": ws_seeded["token"],
+                            "scenario_id": ws_seeded["scenario"].id,
+                            "agent_id": ws_seeded["agent"].id,
+                        }
+                    )
+                    assert ws.receive_json()["type"] == "setup_complete"
+                    # Send continuous silent PCM frames while waiting for idle timeout
+                    ws.send_bytes(b"\x00\x00" * 160)
+                    ws.send_bytes(b"\x00\x00" * 160)
+                    ended = ws.receive_json()
+                    assert ended == {"type": "session_ended", "reason": "idle_timeout"}
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+    @pytest.mark.parametrize(
+        "exc_factory",
+        [
+            lambda: genai_errors.APIError(503, {"error": {"message": "upstream unavailable"}}),
+            lambda: ConnectionClosedError(Close(1011, "server crash"), None),
+        ],
+    )
+    def test_ws_closes_cleanly_and_releases_lease_on_live_stream_error(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+        exc_factory,
+    ) -> None:
+        """APIError / ConnectionClosed from ADK Live must notify client, close WS, and release lease."""
+
+        class _FailingOrchestrator:
+            async def open_live_stream(self, spec: LiveSessionSpec, queue: LiveRequestQueue):
+                del spec, queue
+                raise exc_factory()
+                yield  # pragma: no cover
+
+        app.dependency_overrides[get_live_orchestrator] = lambda: _FailingOrchestrator()
+        try:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "token": ws_seeded["token"],
+                        "scenario_id": ws_seeded["scenario"].id,
+                        "agent_id": ws_seeded["agent"].id,
+                    }
+                )
+                assert ws.receive_json()["type"] == "setup_complete"
+                err = ws.receive_json()
+                assert err["type"] == "error"
+                assert err["code"] == "live_stream_error"
+                with pytest.raises(WebSocketDisconnect):
+                    ws.receive_text()
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+        conns = ws_seeded["session"].execute(select(ActiveLiveConnection)).scalars().all()
+        assert len(conns) == 1
+        assert conns[0].disconnected_at is not None
+
+    def test_ws_closes_cleanly_when_live_stream_ends_normally(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """When ADK Live stream completes cleanly, the bridge must close WS instead of hanging."""
+
+        class _FiniteOrchestrator:
+            async def open_live_stream(self, spec: LiveSessionSpec, queue: LiveRequestQueue):
+                del spec, queue
+                yield LiveOutboundFrame(
+                    json_payload={"type": "transcript_agent", "text": "Bye!", "is_final": True},
+                    is_conversation_activity=True,
+                )
+
+        app.dependency_overrides[get_live_orchestrator] = lambda: _FiniteOrchestrator()
+        try:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "token": ws_seeded["token"],
+                        "scenario_id": ws_seeded["scenario"].id,
+                        "agent_id": ws_seeded["agent"].id,
+                    }
+                )
+                assert ws.receive_json()["type"] == "setup_complete"
+                assert ws.receive_json() == {
+                    "type": "transcript_agent",
+                    "text": "Bye!",
+                    "is_final": True,
+                }
+                with pytest.raises(WebSocketDisconnect) as exc_info:
+                    ws.receive_text()
+                assert exc_info.value.code == 1000
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+    def test_ws_resumed_session_skips_initial_prompt_and_rejects_classroom_run(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """Resuming a 1-on-1 run skips initial_prompt; attaching a classroom run_id is denied."""
+        sync_session: Session = ws_seeded["session"]
+        scenario: Scenario = ws_seeded["scenario"]
+        agent: Agent = ws_seeded["agent"]
+        user: User = ws_seeded["user"]
+        assert user.id is not None and scenario.id is not None
+
+        classroom_run = SimulationSession(
+            id=f"cls-run-{uuid.uuid4().hex[:8]}",
+            user_id=user.id,
+            scenario_id=scenario.id,
+            mode=SimulationMode.CLASSROOM,
+            orchestrator_backend=OrchestratorBackend.ADK,
+            research_subject_id="subj_cls",
+            app_version="test",
+            prompt_template_version="v1",
+        )
+        live_run = SimulationSession(
+            id=f"live-resume-{uuid.uuid4().hex[:8]}",
+            user_id=user.id,
+            scenario_id=scenario.id,
+            mode=SimulationMode.ONE_ON_ONE,
+            orchestrator_backend=OrchestratorBackend.ADK,
+            research_subject_id="subj_live",
+            app_version="test",
+            prompt_template_version="v1",
+        )
+        prev_conn = ActiveLiveConnection(
+            id=str(uuid.uuid4()),
+            user_id=user.id,
+            run_id=live_run.id,
+            resumption_handle="saved-handle-99",
+            expires_at=live_run.created_at,
+            disconnected_at=live_run.created_at,
+        )
+        sync_session.add_all([classroom_run, live_run])
+        sync_session.flush()
+        sync_session.add(prev_conn)
+        sync_session.commit()
+
+        # Classroom run_id must be rejected
+        with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+            ws.send_json(
+                {
+                    "type": "setup",
+                    "token": ws_seeded["token"],
+                    "scenario_id": scenario.id,
+                    "agent_id": agent.id,
+                    "run_id": classroom_run.id,
+                }
+            )
+            err = ws.receive_json()
+            assert err["type"] == "error"
+
+        # Resumed 1-on-1 run must NOT re-send initial_prompt
+        fake = _FakeLiveOrchestrator(hold_open=True)
+        app.dependency_overrides[get_live_orchestrator] = lambda: fake
+        try:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "token": ws_seeded["token"],
+                        "scenario_id": scenario.id,
+                        "agent_id": agent.id,
+                        "run_id": live_run.id,
+                    }
+                )
+                setup_msg = ws.receive_json()
+                assert setup_msg["type"] == "setup_complete"
+                assert setup_msg["run_id"] == live_run.id
+                assert "initial_prompt" not in setup_msg
+                ws.send_json({"type": "end"})
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+        assert fake.received_specs[0].resumption_handle == "saved-handle-99"
+        assert scenario.initial_prompt not in fake.captured_texts
+
+    def test_ws_auto_created_run_freezes_full_snapshot_with_summary_feedback(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """Auto-created 1-on-1 SimulationSession freezes full scenario snapshot including feedback."""
+        sync_session: Session = ws_seeded["session"]
+        scenario: Scenario = ws_seeded["scenario"]
+        assert scenario.id is not None
+
+        summary_fb = Feedback(
+            scenario_id=scenario.id,
+            feedback_type=FeedbackType.SUMMARY,
+            objective="Evaluate questioning",
+            instructions="Highlight strengths",
+            constraints="Be concise",
+            context="Math 1-on-1",
+            output_format="JSON",
+        )
+        sync_session.add(summary_fb)
+        sync_session.commit()
+
+        fake = _FakeLiveOrchestrator(hold_open=True)
+        app.dependency_overrides[get_live_orchestrator] = lambda: fake
+        try:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "token": ws_seeded["token"],
+                        "scenario_id": scenario.id,
+                        "agent_id": ws_seeded["agent"].id,
+                    }
+                )
+                setup_msg = ws.receive_json()
+                run_id = setup_msg["run_id"]
+                ws.send_json({"type": "end"})
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+        run = sync_session.get(SimulationSession, run_id)
+        assert run is not None
+        assert run.scenario_snapshot["feedback"]["summary"]["objective"] == "Evaluate questioning"
+        assert run.scenario_snapshot["agents"][0]["objective"] == "Learn"
+
+    def test_ws_heartbeat_survives_transient_db_error(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """A transient SQLAlchemyError during renew_lease must not kill the live session."""
+        fake = _FakeLiveOrchestrator(hold_open=True)
+        app.dependency_overrides[get_live_orchestrator] = lambda: fake
+        calls = 0
+
+        async def _flaky_renew(self, connection_id: str, *, ttl_seconds: int, resumption_handle: str | None = None):
+            nonlocal calls
+            del self, connection_id, ttl_seconds, resumption_handle
+            calls += 1
+            if calls == 1:
+                raise SQLAlchemyError("transient db blip")
+            return True
+
+        try:
+            with (
+                patch.object(settings, "GEMINI_LIVE_HEARTBEAT_INTERVAL_SECONDS", 0.02),
+                patch.object(settings, "GEMINI_LIVE_IDLE_TIMEOUT_SECONDS", 0.12),
+                patch("app.services.database.live_connection.LiveConnectionRepository.renew_lease", _flaky_renew),
+            ):
+                with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                    ws.send_json(
+                        {
+                            "type": "setup",
+                            "token": ws_seeded["token"],
+                            "scenario_id": ws_seeded["scenario"].id,
+                            "agent_id": ws_seeded["agent"].id,
+                        }
+                    )
+                    assert ws.receive_json()["type"] == "setup_complete"
+                    ended = ws.receive_json()
+                    assert ended == {"type": "session_ended", "reason": "idle_timeout"}
+            assert calls >= 2
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+    def test_ws_uses_db_configured_gemini_live_model_and_thinking_level(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """Admin-configured gemini_live model and thinking_level flow into LiveSessionSpec."""
+        sync_session: Session = ws_seeded["session"]
+        live_model = LlmModel(name="gemini-live-1")
+        sync_session.add(live_model)
+        sync_session.commit()
+        sync_session.refresh(live_model)
+        assert live_model.id is not None
+
+        sync_session.add(
+            AgentLlmConfig(
+                agent_type=AgentType.GEMINI_LIVE,
+                llm_model_id=live_model.id,
+                thinking_level=ThinkingLevel.HIGH,
+            )
+        )
+        sync_session.commit()
+
+        fake = _FakeLiveOrchestrator(hold_open=True)
+        app.dependency_overrides[get_live_orchestrator] = lambda: fake
+        try:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "token": ws_seeded["token"],
+                        "scenario_id": ws_seeded["scenario"].id,
+                        "agent_id": ws_seeded["agent"].id,
+                    }
+                )
+                assert ws.receive_json()["type"] == "setup_complete"
+                ws.send_json({"type": "end"})
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+        assert fake.received_specs[0].model_name == "gemini-live-1"
+        assert fake.received_specs[0].thinking_level == ThinkingLevel.HIGH

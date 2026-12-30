@@ -4,7 +4,7 @@
 </h2>
 
 <mat-dialog-content>
-  <div class="dialog-form">
+  <form class="dialog-form" (submit)="$event.preventDefault(); onSave()">
     <mat-form-field appearance="outline" class="full-width">
       <mat-label>Name</mat-label>
       <input matInput [formField]="editForm.name" placeholder="Agent Name" />
@@ -42,7 +42,12 @@
       <mat-select [formField]="editForm.voice">
         <mat-option value="">-- No Voice --</mat-option>
         @for (voice of data.voices; track voice.id) {
-          <mat-option [value]="voice.voice_name">{{ voice.voice_name }}</mat-option>
+          <mat-option [value]="voice.voice_name">
+            {{ voice.display_name || voice.voice_name }}
+            @if (voice.voice_type === 'prompted') {
+              (Custom)
+            }
+          </mat-option>
         }
       </mat-select>
     </mat-form-field>
@@ -108,7 +113,7 @@
         placeholder="Agent context"
       ></textarea>
     </mat-form-field>
-  </div>
+  </form>
 </mat-dialog-content>
 
 <mat-dialog-actions align="end">

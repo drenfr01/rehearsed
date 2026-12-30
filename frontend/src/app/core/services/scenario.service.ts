@@ -1,9 +1,8 @@
-import { inject, Injectable, signal, effect } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { environment } from '../../../environments/environment';
-import { Scenario } from '../models/scenario.model';
-import { Agent } from '../models/agent.model';
+import { HttpClient, HttpResourceRef, httpResource } from '@angular/common/http';
+import { effect, inject, Injectable, signal } from '@angular/core';
 import { Observable, tap } from 'rxjs';
+import { AgentResponse, ScenarioWithOwnerResponse } from '@core/api';
+import { environment } from '../../../environments/environment';
 
 const CURRENT_SCENARIO_KEY = 'rehearsed_current_scenario';
 
@@ -11,14 +10,15 @@ const CURRENT_SCENARIO_KEY = 'rehearsed_current_scenario';
   providedIn: 'root',
 })
 export class ScenarioService {
-  private httpClient = inject(HttpClient);
-  private scenarios = signal<Scenario[]>([]);
-  private currentScenario = signal<Scenario | null>(this.loadCurrentScenarioFromStorage());
-  loadedScenarios = this.scenarios.asReadonly();
-  loadedCurrentScenario = this.currentScenario.asReadonly();
+  private readonly httpClient = inject(HttpClient);
+  private readonly baseUrl = `${environment.baseUrl}/api/v1/scenario`;
+  private readonly currentScenario = signal<ScenarioWithOwnerResponse | null>(
+    this.loadCurrentScenarioFromStorage(),
+  );
+  readonly loadedCurrentScenario = this.currentScenario.asReadonly();
 
   constructor() {
-    // Effect to persist current scenario to localStorage
+    // Persist active scenario to localStorage across page reloads.
     effect(() => {
       const scenario = this.currentScenario();
       if (scenario) {
@@ -29,37 +29,41 @@ export class ScenarioService {
     });
   }
 
-  private loadCurrentScenarioFromStorage(): Scenario | null {
+  private loadCurrentScenarioFromStorage(): ScenarioWithOwnerResponse | null {
     try {
       const stored = localStorage.getItem(CURRENT_SCENARIO_KEY);
-      return stored ? JSON.parse(stored) : null;
+      return stored ? (JSON.parse(stored) as ScenarioWithOwnerResponse) : null;
     } catch (error) {
       console.error('Error loading scenario from localStorage:', error);
       return null;
     }
   }
 
-  getScenarios(): Observable<Scenario[]> {
-    return this.httpClient.get<Scenario[]>(`${environment.baseUrl}/api/v1/scenario/get-all`).pipe(
-      tap((scenarios: Scenario[]) => {
-        this.scenarios.set(scenarios);
-      }),
+  createScenariosResource(): HttpResourceRef<ScenarioWithOwnerResponse[]> {
+    return httpResource<ScenarioWithOwnerResponse[]>(() => `${this.baseUrl}/get-all`, {
+      defaultValue: [],
+    });
+  }
+
+  createAgentsByScenarioResource(
+    scenarioId: () => number | null,
+  ): HttpResourceRef<AgentResponse[]> {
+    return httpResource<AgentResponse[]>(
+      () => {
+        const id = scenarioId();
+        return id === null ? undefined : `${this.baseUrl}/${id}/agents`;
+      },
+      { defaultValue: [] },
     );
   }
 
-  setCurrentScenario(scenarioId: number): Observable<Scenario> {
+  setCurrentScenario(scenarioId: number): Observable<ScenarioWithOwnerResponse> {
     return this.httpClient
-      .get<Scenario>(`${environment.baseUrl}/api/v1/scenario/get-by-id/${scenarioId}`)
+      .get<ScenarioWithOwnerResponse>(`${this.baseUrl}/get-by-id/${scenarioId}`)
       .pipe(
-        tap((scenario: Scenario) => {
+        tap((scenario: ScenarioWithOwnerResponse) => {
           this.currentScenario.set(scenario);
         }),
       );
-  }
-
-  getAgentsByScenario(scenarioId: number): Observable<Agent[]> {
-    return this.httpClient.get<Agent[]>(
-      `${environment.baseUrl}/api/v1/scenario/${scenarioId}/agents`,
-    );
   }
 }

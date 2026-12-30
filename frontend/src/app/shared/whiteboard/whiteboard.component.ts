@@ -1,7 +1,8 @@
 import {
+  ChangeDetectionStrategy,
+  Component,
   DestroyRef,
   ElementRef,
-  Component,
   afterNextRender,
   computed,
   effect,
@@ -14,32 +15,38 @@ import {
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import Konva from 'konva';
-import rough from 'roughjs';
 import {
   CapturedSnapshot,
   FreehandStroke,
   WhiteboardElement,
   WhiteboardTool,
-} from '../../core/models/whiteboard.model';
+} from '@core/models/whiteboard.model';
 import {
-  PLANE_VIEWPORT,
-  SNAPSHOT_HEIGHT,
-  SNAPSHOT_WIDTH,
   WHITEBOARD_LOGICAL_HEIGHT,
   WHITEBOARD_LOGICAL_WIDTH,
-  computeEqualGroupBox,
-  computeGroupItemCenters,
-  computeLinearEquationSegment,
-  isStudentElement,
-  resolveElementStrokeColor,
   simplifyPolylineRdp,
-} from '../../core/utils/whiteboard.util';
+} from '@core/utils/whiteboard.util';
+import {
+  captureStageSnapshot,
+  renderWhiteboardBackground,
+  renderWhiteboardScene,
+} from '@shared/whiteboard/whiteboard-renderer.util';
+import Konva from 'konva';
 
-const PEN_COLORS = ['#1e293b', '#0d9488', '#e11d48'] as const;
+interface PenColorSwatch {
+  readonly hex: string;
+  readonly label: string;
+}
+
+const PEN_COLORS: readonly PenColorSwatch[] = [
+  { hex: '#1e293b', label: 'Slate' },
+  { hex: '#0d9488', label: 'Teal' },
+  { hex: '#e11d48', label: 'Coral' },
+];
 
 @Component({
   selector: 'app-whiteboard',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatButtonModule, MatIconModule, MatTooltipModule],
   templateUrl: './whiteboard.component.html',
   styleUrl: './whiteboard.component.css',
@@ -73,7 +80,7 @@ export class WhiteboardComponent {
 
   protected readonly penColors = PEN_COLORS;
   protected readonly activeTool = signal<WhiteboardTool>('pen');
-  protected readonly activePenColor = signal<string>(PEN_COLORS[0]);
+  protected readonly activePenColor = signal<string>(PEN_COLORS[0].hex);
   protected readonly labelDraft = signal<string>('');
   protected readonly groupCountDraft = signal<number>(3);
   protected readonly slopeDraft = signal<number>(1);
@@ -92,6 +99,7 @@ export class WhiteboardComponent {
   private isDrawing = false;
   private resizeObserver: ResizeObserver | null = null;
   private strokeSeq = 0;
+  private bgRenderSeq = 0;
 
   constructor() {
     afterNextRender(() => {
@@ -118,10 +126,14 @@ export class WhiteboardComponent {
     });
 
     this.destroyRef.onDestroy(() => {
+      this.bgRenderSeq++;
       this.resizeObserver?.disconnect();
       this.resizeObserver = null;
       this.stage?.destroy();
       this.stage = null;
+      this.bgLayer = null;
+      this.elementsLayer = null;
+      this.inkLayer = null;
     });
   }
 
@@ -168,36 +180,17 @@ export class WhiteboardComponent {
     });
   }
 
-  captureSnapshot(): CapturedSnapshot | null {
-    if (!this.stage) {
-      return null;
+  protected onKeyboardElementAction(elementId: string): void {
+    if (this.disabled()) return;
+    if (this.activeTool() === 'pen') {
+      this.elementPinned.emit(elementId);
+      return;
     }
-    try {
-      const source = this.stage.toCanvas({
-        pixelRatio: 1,
-        width: WHITEBOARD_LOGICAL_WIDTH,
-        height: WHITEBOARD_LOGICAL_HEIGHT,
-      });
-      const offscreen = document.createElement('canvas');
-      offscreen.width = SNAPSHOT_WIDTH;
-      offscreen.height = SNAPSHOT_HEIGHT;
-      const ctx = offscreen.getContext('2d');
-      if (!ctx) return null;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
-      ctx.drawImage(source, 0, 0, SNAPSHOT_WIDTH, SNAPSHOT_HEIGHT);
+    this.handleElementClick(elementId);
+  }
 
-      let dataUrl = offscreen.toDataURL('image/webp', 0.78);
-      let mimeType = 'image/webp';
-      if (!dataUrl.startsWith('data:image/webp')) {
-        dataUrl = offscreen.toDataURL('image/jpeg', 0.8);
-        mimeType = 'image/jpeg';
-      }
-      const commaIdx = dataUrl.indexOf(',');
-      return commaIdx >= 0 ? { base64: dataUrl.slice(commaIdx + 1), mimeType } : null;
-    } catch {
-      return null;
-    }
+  captureSnapshot(): CapturedSnapshot | null {
+    return captureStageSnapshot(this.stage);
   }
 
   private initializeStage(): void {
@@ -236,242 +229,30 @@ export class WhiteboardComponent {
 
   private renderBackground(): void {
     if (!this.bgLayer) return;
-    this.bgLayer.destroyChildren();
-    this.bgLayer.add(
-      new Konva.Rect({
-        x: 0,
-        y: 0,
-        width: WHITEBOARD_LOGICAL_WIDTH,
-        height: WHITEBOARD_LOGICAL_HEIGHT,
-        fill: '#ffffff',
-      }),
+    const seq = ++this.bgRenderSeq;
+    renderWhiteboardBackground(
+      this.bgLayer,
+      this.backgroundImageUrl(),
+      () => !!this.bgLayer && seq === this.bgRenderSeq,
     );
-
-    const url = this.backgroundImageUrl();
-    if (url) {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        if (!this.bgLayer) return;
-        this.bgLayer.add(
-          new Konva.Image({
-            image: img,
-            x: 0,
-            y: 0,
-            width: WHITEBOARD_LOGICAL_WIDTH,
-            height: WHITEBOARD_LOGICAL_HEIGHT,
-            opacity: 0.9,
-          }),
-        );
-        this.bgLayer.batchDraw();
-      };
-      img.src = url;
-    }
-    this.bgLayer.batchDraw();
   }
 
   private renderScene(): void {
     if (!this.elementsLayer || !this.inkLayer) return;
-    this.elementsLayer.destroyChildren();
-    this.inkLayer.destroyChildren();
-
-    const els = this.elements();
-    if (els.some((el) => el.kind === 'coordinate_plane')) {
-      this.renderCoordinateAxes(this.elementsLayer);
-    }
-
-    let groupIndex = 0;
-    for (const el of els) {
-      const color = resolveElementStrokeColor(el, this.studentColors());
-      const focused = this.focusedElementId() === el.id;
-      if (el.kind === 'equal_groups') {
-        this.renderEqualGroup(this.elementsLayer, el, groupIndex++, color, focused);
-      } else {
-        this.renderLinearEquation(this.elementsLayer, el, color, focused);
-      }
-    }
-
-    for (const stroke of this.freehandStrokes()) {
-      const line = new Konva.Line({
-        id: stroke.id,
-        points: stroke.points,
-        stroke: stroke.color,
-        strokeWidth: stroke.width,
-        lineCap: 'round',
-        lineJoin: 'round',
-        tension: 0.3,
-        hitStrokeWidth: 16,
-      });
-      line.on('pointerclick', () => {
+    renderWhiteboardScene({
+      elementsLayer: this.elementsLayer,
+      inkLayer: this.inkLayer,
+      elements: this.elements(),
+      freehandStrokes: this.freehandStrokes(),
+      focusedElementId: this.focusedElementId(),
+      studentColors: this.studentColors(),
+      onElementClick: (elementId) => this.handleElementClick(elementId),
+      onStrokeClick: (strokeId) => {
         if (!this.disabled() && this.activeTool() === 'eraser') {
-          this.strokeErased.emit(stroke.id);
+          this.strokeErased.emit(strokeId);
         }
-      });
-      this.inkLayer.add(line);
-    }
-
-    this.elementsLayer.batchDraw();
-    this.inkLayer.batchDraw();
-  }
-
-  private renderCoordinateAxes(layer: Konva.Layer): void {
-    const { x, y, width, height, xMin, xMax, yMin, yMax } = PLANE_VIEWPORT;
-    const gridGroup = new Konva.Group({ listening: false });
-    const zeroX = x + ((0 - xMin) / (xMax - xMin)) * width;
-    const zeroY = y + ((yMax - 0) / (yMax - yMin)) * height;
-
-    gridGroup.add(
-      new Konva.Rect({ x, y, width, height, stroke: '#cbd5e1', strokeWidth: 1.5, fill: '#f8fafc' }),
-      new Konva.Line({ points: [x, zeroY, x + width, zeroY], stroke: '#334155', strokeWidth: 2 }),
-      new Konva.Line({ points: [zeroX, y, zeroX, y + height], stroke: '#334155', strokeWidth: 2 }),
-    );
-    layer.add(gridGroup);
-  }
-
-  private renderEqualGroup(
-    layer: Konva.Layer,
-    el: WhiteboardElement,
-    index: number,
-    color: string,
-    focused: boolean,
-  ): void {
-    const box = computeEqualGroupBox(index);
-    const imperfections = el.imperfections ?? [];
-    const unequal = imperfections.includes('unequal_spacing');
-    const missingLabels = imperfections.includes('missing_labels');
-    const crossedOut = imperfections.includes('crossed_out');
-    const group = new Konva.Group({ id: el.id });
-
-    if (isStudentElement(el)) {
-      group.add(this.buildRoughGroupImage(box.width, box.height, el, color, unequal));
-      group.position({ x: box.x, y: box.y });
-    } else {
-      group.add(
-        new Konva.Rect({
-          x: box.x,
-          y: box.y,
-          width: box.width,
-          height: box.height,
-          stroke: color,
-          strokeWidth: focused ? 4 : 2.5,
-          cornerRadius: 12,
-          fill: focused ? 'rgba(245, 158, 11, 0.08)' : '#f8fafc',
-        }),
-      );
-      for (const dot of computeGroupItemCenters(box, el.params.item_count ?? 1, unequal)) {
-        group.add(new Konva.Circle({ x: dot.x, y: dot.y, radius: dot.r, fill: color }));
-      }
-    }
-
-    if (focused || el.params.highlighted) {
-      group.add(
-        new Konva.Rect({
-          x: box.x - 4,
-          y: box.y - 4,
-          width: box.width + 8,
-          height: box.height + 8,
-          stroke: '#f59e0b',
-          strokeWidth: 3,
-          dash: [8, 6],
-          cornerRadius: 14,
-          listening: false,
-        }),
-      );
-    }
-
-    if (!missingLabels && el.params.label) {
-      group.add(
-        new Konva.Text({
-          x: box.x + 12,
-          y: box.y + 10,
-          text: el.params.label,
-          fontSize: 18,
-          fontStyle: 'bold',
-          fill: color,
-          listening: false,
-        }),
-      );
-    }
-
-    if (crossedOut) {
-      group.add(
-        new Konva.Line({
-          points: [box.x + 10, box.y + 10, box.x + box.width - 10, box.y + box.height - 10],
-          stroke: '#ef4444',
-          strokeWidth: 3,
-          listening: false,
-        }),
-      );
-    }
-
-    group.on('pointerclick', () => this.handleElementClick(el.id));
-    layer.add(group);
-  }
-
-  private buildRoughGroupImage(
-    width: number,
-    height: number,
-    el: WhiteboardElement,
-    color: string,
-    unequal: boolean,
-  ): Konva.Image {
-    const offscreen = document.createElement('canvas');
-    offscreen.width = width;
-    offscreen.height = height;
-    const rc = rough.canvas(offscreen);
-    rc.rectangle(4, 4, width - 8, height - 8, {
-      stroke: color,
-      strokeWidth: 2.5,
-      roughness: 1.8,
+      },
     });
-    for (const dot of computeGroupItemCenters(
-      { x: 0, y: 0, width, height },
-      el.params.item_count ?? 1,
-      unequal,
-    )) {
-      rc.circle(dot.x, dot.y, dot.r * 2, {
-        stroke: color,
-        fill: color,
-        fillStyle: 'hachure',
-        roughness: 1.6,
-      });
-    }
-    return new Konva.Image({ image: offscreen, x: 0, y: 0, width, height });
-  }
-
-  private renderLinearEquation(
-    layer: Konva.Layer,
-    el: WhiteboardElement,
-    color: string,
-    focused: boolean,
-  ): void {
-    const segment = computeLinearEquationSegment(el.params.slope ?? 1, el.params.y_intercept ?? 0);
-    if (!segment) return;
-    const group = new Konva.Group({ id: el.id });
-    group.add(
-      new Konva.Line({
-        points: segment,
-        stroke: focused ? '#f59e0b' : color,
-        strokeWidth: focused ? 5 : 3.5,
-        dash: isStudentElement(el) ? [10, 4] : undefined,
-        hitStrokeWidth: 16,
-      }),
-    );
-    if (el.params.label) {
-      group.add(
-        new Konva.Text({
-          x: Math.min(segment[2] - 80, WHITEBOARD_LOGICAL_WIDTH - 220),
-          y: Math.max(24, segment[3] - 26),
-          text: el.params.label,
-          fontSize: 16,
-          fontStyle: 'bold',
-          fill: color,
-          listening: false,
-        }),
-      );
-    }
-    group.on('pointerclick', () => this.handleElementClick(el.id));
-    layer.add(group);
   }
 
   private handleElementClick(elementId: string): void {

@@ -3,7 +3,23 @@
 from dataclasses import dataclass
 from typing import Any
 
+from app.models.agent import VoicePitch, VoiceType
 from app.models.feedback import FeedbackType
+
+
+@dataclass(frozen=True, slots=True)
+class AgentVoiceCreateData:
+    """Data required to persist a prebuilt or custom Voice Design agent voice."""
+
+    voice_name: str
+    display_name: str | None = None
+    voice_type: VoiceType | str = VoiceType.PREBUILT
+    prompt: str | None = None
+    base_voice: str | None = None
+    gender: str | None = None
+    pitch: VoicePitch | str | None = None
+    accent: str | None = None
+    live_fallback_voice_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

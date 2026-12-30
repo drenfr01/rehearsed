@@ -1,9 +1,10 @@
-"""Static cache-friendly prompt builders and multimodal history callbacks for ADK."""
+"""Static cache-friendly prompt builders and transient multimodal history callbacks for ADK."""
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 
 from google.adk.agents.callback_context import CallbackContext
+from google.adk.events import Event
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
@@ -11,6 +12,36 @@ from google.genai import types
 from app.core.adk.types import HistorySummary, InlineFeedbackConfig, StudentProfile
 from app.core.prompts.feedback import format_feedback_instructions
 from app.core.prompts.students import STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE
+from app.core.whiteboard.engine import unwrap_whiteboard_dialogue
+
+DEFAULT_HISTORY_EVENT_LIMIT = 80
+
+
+def extract_visible_text(parts: Sequence[types.Part] | None) -> str:
+    """Concatenate visible text parts, excluding Gemini thought parts."""
+    if not parts:
+        return ""
+    return "".join(part.text for part in parts if part.text and not getattr(part, "thought", False))
+
+
+def format_conversation_history(
+    history: Sequence[HistorySummary],
+    *,
+    student_names: Mapping[str, str] | None = None,
+    max_turns: int | None = None,
+    empty_label: str = "(no prior turns)",
+) -> str:
+    """Format conversation history entries using human-readable speaker names."""
+    items = list(history)[-max_turns:] if max_turns is not None else list(history)
+    if not items:
+        return empty_label
+    lines: list[str] = []
+    for item in items:
+        speaker = "Teacher" if item.speaker == "user" else item.speaker
+        if student_names and speaker in student_names:
+            speaker = student_names[speaker]
+        lines.append(f"{speaker}: {item.text}")
+    return "\n".join(lines)
 
 
 def build_student_system_instruction(
@@ -39,6 +70,7 @@ def build_inline_feedback_prompt(
     student_name: str,
     student_reply: str,
     recent_history: Sequence[HistorySummary] = (),
+    student_names: Mapping[str, str] | None = None,
 ) -> str:
     """Build a focused coaching prompt evaluating a single teacher-student exchange."""
     instructions = format_feedback_instructions(
@@ -48,8 +80,11 @@ def build_inline_feedback_prompt(
         context=config.context,
         output_format=config.output_format,
     ).strip()
-    history_lines = [f"{item.speaker}: {item.text}" for item in list(recent_history)[-4:]]
-    history_block = "\n".join(history_lines) if history_lines else "(no prior turns)"
+    history_block = format_conversation_history(
+        recent_history,
+        student_names=student_names,
+        max_turns=DEFAULT_HISTORY_EVENT_LIMIT,
+    )
     return (
         f"{instructions}\n\n"
         f"<RECENT_HISTORY>\n{history_block}\n</RECENT_HISTORY>\n\n"
@@ -132,3 +167,139 @@ def build_one_on_one_system_prompt(params: OneOnOnePromptParams) -> str:
 - Keep responses conversational and appropriately sized for spoken dialogue
 - React naturally to what the teacher says, ask follow-up questions when appropriate
 - If the teacher makes a mistake or says something your character would disagree with, respond authentically"""
+
+
+def resolve_event_speaker(event: Event, student_names: Mapping[str, str]) -> tuple[str, str]:
+    """Return ``(student_id, display_name)`` for a non-user ADK event using metadata or lookup."""
+    meta = event.custom_metadata or {}
+    student_id = str(meta.get("selected_student_id") or event.author)
+    display_name = str(meta.get("student_name") or student_names.get(student_id, student_id))
+    return student_id, display_name
+
+
+def _event_to_classroom_content(
+    event: Event,
+    *,
+    selected_student_id: str,
+    student_names: Mapping[str, str],
+) -> types.Content | None:
+    """Convert one ADK session event into a clean, unfenced Gemini ``Content`` turn."""
+    if not event.content or not event.content.parts:
+        return None
+    if event.author == "user":
+        return types.Content(role="user", parts=list(event.content.parts))
+
+    visible_text = unwrap_whiteboard_dialogue(extract_visible_text(event.content.parts).strip())
+    if not visible_text:
+        return None
+    event_student_id, display_name = resolve_event_speaker(event, student_names)
+    if event_student_id == selected_student_id:
+        return types.Content(role="model", parts=[types.Part(text=visible_text)])
+    return types.Content(role="user", parts=[types.Part(text=f"[{display_name}]: {visible_text}")])
+
+
+def build_classroom_contents(
+    events: Sequence[Event],
+    *,
+    selected_student_id: str,
+    student_names: Mapping[str, str],
+    current_turn_image_bytes: bytes | None = None,
+    current_turn_image_mime_type: str = "image/png",
+) -> list[types.Content]:
+    """Assemble clean multi-student history with ``[StudentName]:`` peer labels and transient image."""
+    contents: list[types.Content] = []
+    for event in events:
+        content = _event_to_classroom_content(
+            event,
+            selected_student_id=selected_student_id,
+            student_names=student_names,
+        )
+        if content is not None:
+            contents.append(content)
+    while contents and contents[0].role != "user":
+        contents.pop(0)
+    if current_turn_image_bytes and contents:
+        latest = contents[-1]
+        latest_parts = list(latest.parts or [])
+        latest_parts.append(
+            types.Part.from_bytes(
+                data=current_turn_image_bytes,
+                mime_type=current_turn_image_mime_type or "image/png",
+            )
+        )
+        contents[-1] = types.Content(role=latest.role, parts=latest_parts)
+    return contents
+
+
+def _capture_prior_history(
+    events: Sequence[Event],
+    student_names: Mapping[str, str],
+    sink: list[HistorySummary],
+) -> None:
+    """Populate ``sink`` with prior turns (excluding the current turn's appended user message)."""
+    prior_events = list(events[:-1]) if events and events[-1].author == "user" else list(events)
+    sink.clear()
+    for event in prior_events:
+        if not event.content or not event.content.parts:
+            continue
+        text = extract_visible_text(event.content.parts).strip()
+        if not text:
+            continue
+        if event.author == "user":
+            sink.append(HistorySummary(speaker="Teacher", text=text))
+        else:
+            _, display_name = resolve_event_speaker(event, student_names)
+            sink.append(HistorySummary(speaker=display_name, text=unwrap_whiteboard_dialogue(text)))
+
+
+def _strip_adk_identity_suffix(llm_request: LlmRequest, agent_name: str) -> None:
+    """Remove ADK's framework identity boilerplate appended by ``_IdentityLlmRequestProcessor``."""
+    if not agent_name or llm_request.config is None:
+        return
+    sys_inst = llm_request.config.system_instruction
+    if not isinstance(sys_inst, str):
+        return
+    identity_line = f'You are an agent. Your internal name is "{agent_name}".'
+    if sys_inst.endswith(f"\n\n{identity_line}"):
+        llm_request.config.system_instruction = sys_inst[: -(len(identity_line) + 2)]
+    elif sys_inst == identity_line:
+        llm_request.config.system_instruction = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ClassroomHistoryCallbackConfig:
+    """Configuration for the per-turn ``before_model_callback`` history builder."""
+
+    selected_student_id: str
+    student_names: Mapping[str, str] = field(default_factory=dict)
+    current_turn_image_bytes: bytes | None = None
+    current_turn_image_mime_type: str = "image/png"
+    prior_history_sink: list[HistorySummary] | None = None
+    agent_name: str = ""
+
+
+def build_classroom_contents_callback(
+    config: ClassroomHistoryCallbackConfig,
+) -> Callable[[CallbackContext, LlmRequest], LlmResponse | None]:
+    """Create a ``before_model_callback`` building clean unfenced history + transient board image."""
+    frozen_names = dict(config.student_names)
+
+    def _callback(callback_context: CallbackContext, llm_request: LlmRequest) -> LlmResponse | None:
+        _strip_adk_identity_suffix(llm_request, config.agent_name)
+        session = getattr(callback_context, "session", None)
+        events = getattr(session, "events", None) if session is not None else None
+        if events:
+            if config.prior_history_sink is not None:
+                _capture_prior_history(events, frozen_names, config.prior_history_sink)
+            rebuilt = build_classroom_contents(
+                events,
+                selected_student_id=config.selected_student_id,
+                student_names=frozen_names,
+                current_turn_image_bytes=config.current_turn_image_bytes,
+                current_turn_image_mime_type=config.current_turn_image_mime_type,
+            )
+            if rebuilt:
+                llm_request.contents = rebuilt
+        return strip_historical_images_callback(callback_context, llm_request)
+
+    return _callback

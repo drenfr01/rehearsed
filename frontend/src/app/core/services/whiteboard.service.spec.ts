@@ -20,7 +20,7 @@ describe('WhiteboardService', () => {
     httpMock.verify();
   });
 
-  it('hydrates state from GET /whiteboard', async () => {
+  it('hydrates state from GET /whiteboard and generates unique IDs after reload', async () => {
     const promise = firstValueFrom(service.loadState('run-wb-1'));
     const req = httpMock.expectOne((r) => r.url.includes('/api/v1/sessions/run-wb-1/whiteboard'));
     expect(req.request.method).toBe('GET');
@@ -29,11 +29,11 @@ describe('WhiteboardService', () => {
       board_version: 2,
       elements: [
         {
-          id: 'el_1',
+          id: 'el_t_group_1',
           kind: 'equal_groups',
-          created_by: 'student_vex',
+          created_by: 'teacher',
           created_at_turn: 1,
-          last_modified_by: 'student_vex',
+          last_modified_by: 'teacher',
           last_modified_at_turn: 1,
           params: { item_count: 3, label: 'Tank 1' },
         },
@@ -47,38 +47,55 @@ describe('WhiteboardService', () => {
     expect(service.elements().length).toBe(1);
     expect(service.freehandStrokes().length).toBe(1);
     expect(service.narratedBoard()).toContain('1 element');
+
+    service.stampEqualGroup(4, '');
+    const ids = service.elements().map((el) => el.id);
+    expect(new Set(ids).size).toBe(2);
+    expect(service.elements()[1].params?.label).toBe('Group 2');
   });
 
-  it('supports stamp, pin, erase, clear, undo, redo, and buildTurnPayload', () => {
+  it('supports stamp group/line, label, pin, erase, clear, undo/redo with focus, and buildTurnPayload', () => {
     service.stampEqualGroup(3, 'Tank 1');
-    expect(service.elements().length).toBe(1);
-    expect(service.pendingTeacherOps()[0].action).toBe('add_group');
+    service.stampLinearEquation(2, -1, '');
+    expect(service.elements().length).toBe(2);
+    expect(service.elements()[1].params?.label).toBe('y = 2x + -1');
 
-    const stampedId = service.elements()[0].id;
-    service.pinElement(stampedId);
-    expect(service.focusedElementId()).toBe(stampedId);
-    service.pinElement(stampedId);
+    const groupId = service.elements()[0].id;
+    service.labelElement(groupId, '   '); // blank no-op
+    expect(service.elements()[0].params?.label).toBe('Tank 1');
+    service.labelElement(groupId, 'Tank Renamed');
+    expect(service.elements()[0].params?.label).toBe('Tank Renamed');
+
+    service.pinElement(groupId);
+    expect(service.focusedElementId()).toBe(groupId);
+    service.pinElement(groupId);
     expect(service.focusedElementId()).toBeNull();
-    service.pinElement(stampedId);
+    service.pinElement(groupId);
 
     const payload = service.buildTurnPayload(() => ({ base64: 'YWJj', mimeType: 'image/webp' }));
-    expect(payload.board_diff.length).toBe(1);
-    expect(payload.focused_element_id).toBe(stampedId);
+    expect(payload.board_diff.length).toBe(3);
+    expect(payload.focused_element_id).toBe(groupId);
     expect(payload.snapshot_base64).toBe('YWJj');
 
+    // Erasing a pinned element clears focus; undo restores both element and focus
+    service.eraseElement(groupId);
+    expect(service.elements().length).toBe(1);
+    expect(service.focusedElementId()).toBeNull();
     service.undo();
-    expect(service.elements().length).toBe(0);
+    expect(service.elements().length).toBe(2);
+    expect(service.focusedElementId()).toBe(groupId);
     service.redo();
     expect(service.elements().length).toBe(1);
 
-    service.eraseElement(stampedId);
-    expect(service.elements().length).toBe(0);
+    service.addFreehandStroke({ id: 'st-local', color: '#000', width: 3, points: [0, 0, 10, 10] });
+    service.eraseStroke('st-local');
+    expect(service.freehandStrokes()).toEqual([]);
 
     service.clearBoard();
     expect(service.pendingTeacherOps()).toEqual([{ action: 'clear_board' }]);
   });
 
-  it('preserves unsaved local freehand strokes on 409 conflict reconciliation', () => {
+  it('reconciles 409 conflicts and Tx-2 conflict flags while preserving unsaved local strokes', () => {
     service.addFreehandStroke({ id: 'local-1', color: '#000', width: 3, points: [0, 0, 20, 20] });
     service.reconcileConflict({
       message: 'Conflict',
@@ -90,6 +107,55 @@ describe('WhiteboardService', () => {
     expect(service.boardVersion()).toBe(5);
     expect(service.freehandStrokes().map((s) => s.id)).toEqual(['server-1', 'local-1']);
     expect(service.conflictNotice()).toContain('unsent marks were kept');
+
+    // Defensive guard if applyServerUpdate receives conflict: true
+    service.applyServerUpdate({
+      turn_id: 't-conflict',
+      board_version: 6,
+      elements: [],
+      freehand_strokes: [{ id: 'server-1', color: '#0d9488', width: 3, points: [1, 1, 5, 5] }],
+      narrated_board: 'Updated',
+      student_actions: [],
+      fallback_triggered: false,
+      conflict: true,
+    });
+    expect(service.boardVersion()).toBe(6);
+    expect(service.freehandStrokes().map((s) => s.id)).toEqual(['server-1', 'local-1']);
+
+    // Normal server update clears conflict notice and undo history
+    service.applyServerUpdate({
+      turn_id: 't-ok',
+      board_version: 7,
+      elements: [],
+      freehand_strokes: [],
+      narrated_board: 'Clean',
+      student_actions: [],
+      fallback_triggered: false,
+    });
+    expect(service.boardVersion()).toBe(7);
+    expect(service.conflictNotice()).toBe('');
+    expect(service.canUndo()).toBeFalse();
+
+    service.syncBoardVersion(9);
+    expect(service.boardVersion()).toBe(9);
+    service.syncBoardVersion(-1);
+    expect(service.boardVersion()).toBe(9);
+
+    service.reset();
+    expect(service.boardVersion()).toBe(0);
+    expect(service.narratedBoard()).toBe('');
+  });
+
+  it('caps undo stack at 30 snapshots', () => {
+    for (let i = 0; i < 35; i++) {
+      service.stampEqualGroup(2, `G${i}`);
+    }
+    let undos = 0;
+    while (service.canUndo()) {
+      service.undo();
+      undos++;
+    }
+    expect(undos).toBe(30);
   });
 
   it('downloads research export blob from /export?format=zip', async () => {

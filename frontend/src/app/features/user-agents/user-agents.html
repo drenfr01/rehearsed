@@ -87,7 +87,12 @@
                   <mat-select formControlName="voice">
                     <mat-option value="">-- No Voice --</mat-option>
                     @for (voice of voices(); track voice.id) {
-                      <mat-option [value]="voice.voice_name">{{ voice.voice_name }}</mat-option>
+                      <mat-option [value]="voice.voice_name">
+                        {{ voice.display_name || voice.voice_name }}
+                        @if (voice.voice_type === 'prompted') {
+                          (Custom)
+                        }
+                      </mat-option>
                     }
                   </mat-select>
                 </mat-form-field>
@@ -135,7 +140,7 @@
     <mat-card-content>
       @if (isLoading()) {
         <div class="loading-container">
-          <app-loading-spinner></app-loading-spinner>
+          <app-loading-spinner />
           <p>Loading agents...</p>
         </div>
       } @else {
@@ -153,24 +158,28 @@
 
             <ng-container matColumnDef="scenario">
               <th mat-header-cell *matHeaderCellDef>Scenario</th>
-              <td mat-cell *matCellDef="let agent">{{ getScenarioName(agent.scenario_id) }}</td>
+              <td mat-cell *matCellDef="let agent">
+                {{ scenarioNames().get(agent.scenario_id) ?? 'Unknown' }}
+              </td>
             </ng-container>
 
             <ng-container matColumnDef="personality">
               <th mat-header-cell *matHeaderCellDef>Personality</th>
               <td mat-cell *matCellDef="let agent">
-                {{ getPersonalityName(agent.agent_personality_id) }}
+                {{ personalityNames().get(agent.agent_personality_id) ?? 'Unknown' }}
               </td>
             </ng-container>
 
             <ng-container matColumnDef="voice">
               <th mat-header-cell *matHeaderCellDef>Voice</th>
-              <td mat-cell *matCellDef="let agent">{{ agent.voice || '-' }}</td>
+              <td mat-cell *matCellDef="let agent">
+                {{ voiceLabels().get(agent.voice) || agent.voice || '-' }}
+              </td>
             </ng-container>
 
             <ng-container matColumnDef="created_at">
               <th mat-header-cell *matHeaderCellDef>Created At</th>
-              <td mat-cell *matCellDef="let agent">{{ formatDate(agent.created_at) }}</td>
+              <td mat-cell *matCellDef="let agent">{{ agent.created_at | displayDate }}</td>
             </ng-container>
 
             <ng-container matColumnDef="actions">
@@ -181,6 +190,7 @@
                   color="primary"
                   (click)="openEditDialog(agent)"
                   matTooltip="Edit"
+                  aria-label="Edit"
                 >
                   <mat-icon>edit</mat-icon>
                 </button>
@@ -189,6 +199,7 @@
                   color="warn"
                   (click)="deleteAgent(agent.id, agent.name)"
                   matTooltip="Delete"
+                  aria-label="Delete"
                 >
                   <mat-icon>delete</mat-icon>
                 </button>

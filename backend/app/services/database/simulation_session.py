@@ -6,7 +6,9 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import desc, text
+from sqlalchemy import delete, desc, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -23,6 +25,9 @@ from app.models.simulation import (
     WhiteboardHistory,
     WhiteboardState,
 )
+
+# Dedicated Postgres advisory lock namespace preventing collisions with other features.
+_TURN_LEASE_LOCK_NAMESPACE = 740_101
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +76,7 @@ class TurnLeaseResult:
     state: TurnLeaseState
     record: TurnIdempotency
     replay_payload: dict[str, Any] | None = None
+    lease_expires_at: datetime | None = None
 
 
 def _ensure_utc(value: datetime | None) -> datetime | None:
@@ -104,6 +110,19 @@ class SimulationSessionRepository:
         """Initialize repository with a request-scoped AsyncSession."""
         self._session = session
 
+    async def lock_session(self, session_id: str) -> None:
+        """Acquire the namespaced per-session Postgres transaction advisory lock."""
+        await self._lock_session_turn(session_id)
+
+    async def _lock_session_turn(self, session_id: str) -> None:
+        """Acquire a namespaced Postgres advisory lock for ``session_id``."""
+        bind = self._session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            await self._session.execute(
+                text("SELECT pg_advisory_xact_lock(:ns, hashtext(:sid))"),
+                {"ns": _TURN_LEASE_LOCK_NAMESPACE, "sid": session_id},
+            )
+
     async def create_run(self, run: SimulationSession) -> SimulationSession:
         """Persist a new SimulationSession record and flush."""
         self._session.add(run)
@@ -123,12 +142,20 @@ class SimulationSessionRepository:
         """Fetch a simulation run by its UUID."""
         return await self._session.get(SimulationSession, run_id)
 
-    async def list_runs_for_user(self, user_id: int) -> list[SimulationSession]:
-        """List all simulation runs owned by ``user_id`` ordered newest first."""
+    async def list_runs_for_user(
+        self,
+        user_id: int,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[SimulationSession]:
+        """List simulation runs owned by ``user_id`` ordered newest first with pagination."""
         statement = (
             select(SimulationSession)
             .where(col(SimulationSession.user_id) == user_id)
             .order_by(desc(col(SimulationSession.created_at)))
+            .limit(limit)
+            .offset(offset)
         )
         result = await self._session.execute(statement)
         return list(result.scalars().all())
@@ -146,8 +173,10 @@ class SimulationSessionRepository:
         initial_state: dict[str, Any] | None = None,
     ) -> WhiteboardState:
         """Initialize authoritative whiteboard state row for a simulation run."""
-        elements = list(initial_state.get("elements", [])) if isinstance(initial_state, dict) else []
-        strokes = list(initial_state.get("freehand_strokes", [])) if isinstance(initial_state, dict) else []
+        raw_elements = initial_state.get("elements") if isinstance(initial_state, dict) else None
+        raw_strokes = initial_state.get("freehand_strokes") if isinstance(initial_state, dict) else None
+        elements = list(raw_elements) if isinstance(raw_elements, list) else []
+        strokes = list(raw_strokes) if isinstance(raw_strokes, list) else []
         state = WhiteboardState(
             session_id=session_id,
             board_version=0,
@@ -167,25 +196,28 @@ class SimulationSessionRepository:
         feedback_items: list[str],
         status: InlineFeedbackStatus = InlineFeedbackStatus.READY,
     ) -> InlineFeedbackRecord:
-        """Create or update turn-keyed inline coaching feedback and flush."""
-        existing = await self.get_inline_feedback(session_id, turn_id)
-        if existing is not None:
-            existing.feedback_items = list(feedback_items)
-            existing.status = status
-            self._session.add(existing)
-            await self._session.flush()
-            await self._session.refresh(existing)
-            return existing
-
-        record = InlineFeedbackRecord(
-            session_id=session_id,
-            turn_id=turn_id,
-            feedback_items=list(feedback_items),
-            status=status,
+        """Atomically create or update turn-keyed inline coaching feedback and flush."""
+        bind = self._session.get_bind()
+        dialect_name = bind.dialect.name if bind is not None else "postgresql"
+        insert_fn = sqlite_insert if dialect_name == "sqlite" else pg_insert
+        stmt = (
+            insert_fn(InlineFeedbackRecord)
+            .values(
+                session_id=session_id,
+                turn_id=turn_id,
+                feedback_items=list(feedback_items),
+                status=status,
+            )
+            .on_conflict_do_update(
+                index_elements=["session_id", "turn_id"],
+                set_={"feedback_items": list(feedback_items), "status": status},
+            )
         )
-        self._session.add(record)
+        await self._session.execute(stmt)
         await self._session.flush()
-        await self._session.refresh(record)
+        record = await self.get_inline_feedback(session_id, turn_id)
+        if record is None:
+            raise RuntimeError(f"Inline feedback row missing after upsert for ({session_id}, {turn_id})")
         return record
 
     async def get_inline_feedback(
@@ -210,6 +242,12 @@ class SimulationSessionRepository:
         )
         result = await self._session.execute(statement)
         return list(result.scalars().all())
+
+    async def delete_inline_feedback(self, session_id: str) -> None:
+        """Delete all persisted inline feedback rows for ``session_id``."""
+        statement = delete(InlineFeedbackRecord).where(col(InlineFeedbackRecord.session_id) == session_id)
+        await self._session.execute(statement)
+        await self._session.flush()
 
     async def get_whiteboard_version(self, session_id: str) -> int:
         """Return the committed ``board_version`` for ``session_id``, or ``0`` if absent."""
@@ -256,15 +294,6 @@ class SimulationSessionRepository:
         result = await self._session.execute(statement)
         return result.scalar_one_or_none()
 
-    async def _lock_session_advisory(self, session_id: str) -> None:
-        """Acquire a per-session Postgres transaction advisory lock when available."""
-        bind = self._session.get_bind()
-        if bind is not None and bind.dialect.name == "postgresql":
-            await self._session.execute(
-                text("SELECT pg_advisory_xact_lock(hashtext(:sid))"),
-                {"sid": session_id},
-            )
-
     def _encode_history_ops(
         self,
         actions: Sequence[WhiteboardAction],
@@ -285,6 +314,85 @@ class SimulationSessionRepository:
             )
         return encoded
 
+    def _apply_teacher_update(
+        self,
+        session_id: str,
+        state: WhiteboardState,
+        elements: list[dict[str, Any]],
+        strokes: list[dict[str, Any]],
+        teacher_update: TeacherBoardUpdate,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Apply a teacher delta to elements/strokes and append a ``WhiteboardHistory`` row."""
+        has_delta = bool(
+            teacher_update.board_diff
+            or teacher_update.freehand_strokes is not None
+            or teacher_update.focused_element_id
+            or teacher_update.artifact_key
+        )
+        if not has_delta:
+            return elements, strokes
+        next_version = state.board_version + 1
+        updated_elements = apply_board_ops(
+            elements, teacher_update.board_diff, actor_id="teacher", turn_index=next_version
+        )
+        updated_strokes = (
+            simplify_freehand_strokes(teacher_update.freehand_strokes)
+            if teacher_update.freehand_strokes is not None
+            else strokes
+        )
+        state.board_version = next_version
+        self._session.add(
+            WhiteboardHistory(
+                session_id=session_id,
+                turn_id=teacher_update.turn_id,
+                board_version=next_version,
+                actor=WhiteboardActor.TEACHER,
+                ops=self._encode_history_ops(
+                    teacher_update.board_diff,
+                    focused_element_id=teacher_update.focused_element_id,
+                ),
+                artifact_key=teacher_update.artifact_key,
+            )
+        )
+        return updated_elements, updated_strokes
+
+    def _apply_student_update(
+        self,
+        session_id: str,
+        state: WhiteboardState,
+        elements: list[dict[str, Any]],
+        student_update: StudentBoardUpdate,
+    ) -> list[dict[str, Any]]:
+        """Apply a validated student delta to elements and append a ``WhiteboardHistory`` row."""
+        has_delta = bool(
+            student_update.actions or student_update.focused_element_id or student_update.fallback_triggered
+        )
+        if not has_delta:
+            return elements
+        next_version = state.board_version + 1
+        updated_elements = apply_board_ops(
+            elements,
+            student_update.actions,
+            actor_id=student_update.student_id,
+            turn_index=next_version,
+        )
+        state.board_version = next_version
+        self._session.add(
+            WhiteboardHistory(
+                session_id=session_id,
+                turn_id=student_update.turn_id,
+                board_version=next_version,
+                actor=WhiteboardActor.STUDENT,
+                ops=self._encode_history_ops(
+                    student_update.actions,
+                    focused_element_id=student_update.focused_element_id,
+                    fallback_triggered=student_update.fallback_triggered,
+                ),
+                artifact_key=None,
+            )
+        )
+        return updated_elements
+
     async def commit_board_turn(
         self,
         session_id: str,
@@ -293,7 +401,7 @@ class SimulationSessionRepository:
         student_update: StudentBoardUpdate | None = None,
     ) -> BoardCommitResult:
         """Atomically validate version, apply teacher+student ops, and append history."""
-        await self._lock_session_advisory(session_id)
+        await self._lock_session_turn(session_id)
         state = await self.get_or_init_whiteboard_state(session_id)
         if teacher_update is not None and state.board_version != teacher_update.base_version:
             return BoardCommitResult(conflict=True, state=state)
@@ -301,59 +409,9 @@ class SimulationSessionRepository:
         elements = list(state.elements or [])
         strokes = list(state.freehand_strokes or [])
         if teacher_update is not None:
-            has_teacher_delta = bool(
-                teacher_update.board_diff
-                or teacher_update.freehand_strokes is not None
-                or teacher_update.focused_element_id
-                or teacher_update.artifact_key
-            )
-            if has_teacher_delta:
-                next_version = state.board_version + 1
-                elements = apply_board_ops(
-                    elements, teacher_update.board_diff, actor_id="teacher", turn_index=next_version
-                )
-                if teacher_update.freehand_strokes is not None:
-                    strokes = simplify_freehand_strokes(teacher_update.freehand_strokes)
-                state.board_version = next_version
-                self._session.add(
-                    WhiteboardHistory(
-                        session_id=session_id,
-                        turn_id=teacher_update.turn_id,
-                        board_version=next_version,
-                        actor=WhiteboardActor.TEACHER,
-                        ops=self._encode_history_ops(
-                            teacher_update.board_diff,
-                            focused_element_id=teacher_update.focused_element_id,
-                        ),
-                        artifact_key=teacher_update.artifact_key,
-                    )
-                )
-
-        if student_update is not None and (
-            student_update.actions or student_update.focused_element_id or student_update.fallback_triggered
-        ):
-            next_version = state.board_version + 1
-            elements = apply_board_ops(
-                elements,
-                student_update.actions,
-                actor_id=student_update.student_id,
-                turn_index=next_version,
-            )
-            state.board_version = next_version
-            self._session.add(
-                WhiteboardHistory(
-                    session_id=session_id,
-                    turn_id=student_update.turn_id,
-                    board_version=next_version,
-                    actor=WhiteboardActor.STUDENT,
-                    ops=self._encode_history_ops(
-                        student_update.actions,
-                        focused_element_id=student_update.focused_element_id,
-                        fallback_triggered=student_update.fallback_triggered,
-                    ),
-                    artifact_key=None,
-                )
-            )
+            elements, strokes = self._apply_teacher_update(session_id, state, elements, strokes, teacher_update)
+        if student_update is not None:
+            elements = self._apply_student_update(session_id, state, elements, student_update)
 
         state.elements = elements
         state.freehand_strokes = strokes
@@ -372,6 +430,49 @@ class SimulationSessionRepository:
         result = await self._session.execute(statement)
         return result.scalars().first()
 
+    async def _create_turn_record(
+        self,
+        session_id: str,
+        turn_id: str,
+        now: datetime,
+        expires_at: datetime,
+    ) -> TurnLeaseResult:
+        """Insert a fresh ``IN_PROGRESS`` turn lease record."""
+        record = TurnIdempotency(
+            session_id=session_id,
+            turn_id=turn_id,
+            status=TurnStatus.IN_PROGRESS,
+            lease_expires_at=expires_at,
+            updated_at=now,
+        )
+        self._session.add(record)
+        await self._session.flush()
+        await self._session.refresh(record)
+        return TurnLeaseResult(
+            state=TurnLeaseState.ACQUIRED,
+            record=record,
+            lease_expires_at=_ensure_utc(record.lease_expires_at),
+        )
+
+    async def _reclaim_turn_record(
+        self,
+        existing: TurnIdempotency,
+        now: datetime,
+        expires_at: datetime,
+    ) -> TurnLeaseResult:
+        """Reclaim a failed, blocked, or expired turn lease."""
+        existing.status = TurnStatus.IN_PROGRESS
+        existing.lease_expires_at = expires_at
+        existing.updated_at = now
+        self._session.add(existing)
+        await self._session.flush()
+        await self._session.refresh(existing)
+        return TurnLeaseResult(
+            state=TurnLeaseState.ACQUIRED,
+            record=existing,
+            lease_expires_at=_ensure_utc(existing.lease_expires_at),
+        )
+
     async def acquire_turn_lease(
         self,
         session_id: str,
@@ -380,28 +481,12 @@ class SimulationSessionRepository:
         lease_seconds: int = 120,
     ) -> TurnLeaseResult:
         """Serialize on Postgres and acquire/replay/reject a ``(session_id, turn_id)`` lease."""
-        bind = self._session.get_bind()
-        if bind is not None and bind.dialect.name == "postgresql":
-            await self._session.execute(
-                text("SELECT pg_advisory_xact_lock(hashtext(:sid))"),
-                {"sid": session_id},
-            )
-
+        await self._lock_session_turn(session_id)
         now = datetime.now(UTC)
         expires_at = now + timedelta(seconds=lease_seconds)
         existing = await self._get_turn_record(session_id, turn_id)
         if existing is None:
-            record = TurnIdempotency(
-                session_id=session_id,
-                turn_id=turn_id,
-                status=TurnStatus.IN_PROGRESS,
-                lease_expires_at=expires_at,
-                updated_at=now,
-            )
-            self._session.add(record)
-            await self._session.flush()
-            await self._session.refresh(record)
-            return TurnLeaseResult(state=TurnLeaseState.ACQUIRED, record=record)
+            return await self._create_turn_record(session_id, turn_id, now, expires_at)
 
         status_value = str(existing.status)
         if status_value == TurnStatus.COMPLETED.value:
@@ -415,13 +500,7 @@ class SimulationSessionRepository:
         if status_value == TurnStatus.IN_PROGRESS.value and lease_expiry is not None and lease_expiry > now:
             return TurnLeaseResult(state=TurnLeaseState.IN_PROGRESS, record=existing)
 
-        existing.status = TurnStatus.IN_PROGRESS
-        existing.lease_expires_at = expires_at
-        existing.updated_at = now
-        self._session.add(existing)
-        await self._session.flush()
-        await self._session.refresh(existing)
-        return TurnLeaseResult(state=TurnLeaseState.ACQUIRED, record=existing)
+        return await self._reclaim_turn_record(existing, now, expires_at)
 
     async def get_session_usage_totals(self, session_id: str) -> tuple[int, int]:
         """Return ``(completed_turn_count, cumulative_tokens)`` for ``session_id``."""
@@ -441,11 +520,23 @@ class SimulationSessionRepository:
         *,
         status: TurnStatus,
         response_payload: dict[str, Any] | None = None,
+        expected_lease_expires_at: datetime | None = None,
     ) -> TurnIdempotency | None:
-        """Finalize a turn lease with its terminal status and optional replay payload."""
+        """Finalize a turn lease under lock, fencing against stale lease holders."""
+        await self._lock_session_turn(session_id)
         record = await self._get_turn_record(session_id, turn_id)
         if record is None:
             return None
+        if expected_lease_expires_at is not None:
+            current_expiry = _ensure_utc(record.lease_expires_at)
+            if current_expiry != _ensure_utc(expected_lease_expires_at):
+                logger.warning(
+                    "turn_lease_finalize_fenced",
+                    session_id=session_id,
+                    turn_id=turn_id,
+                    status=str(status),
+                )
+                return None
         record.status = status
         record.lease_expires_at = None
         record.updated_at = datetime.now(UTC)

@@ -1,25 +1,29 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpResourceRef, httpResource } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
+import { AgentLlmConfigResponse, AgentLlmConfigUpdateRequest, LlmModelResponse } from '@core/api';
 import { environment } from '../../../environments/environment';
-import { AgentLlmConfig, AgentLlmConfigUpdate, LlmModel } from '../models/llm-config.model';
 
 @Injectable({
   providedIn: 'root',
 })
 export class LlmConfigService {
-  private httpClient = inject(HttpClient);
-  private baseUrl = `${environment.baseUrl}/api/v1`;
+  private readonly httpClient = inject(HttpClient);
+  private readonly baseUrl = `${environment.baseUrl}/api/v1`;
 
-  getLlmModels(): Observable<LlmModel[]> {
-    return this.httpClient.get<LlmModel[]>(`${this.baseUrl}/llm-models`);
+  createLlmModelsResource(): HttpResourceRef<LlmModelResponse[]> {
+    return httpResource<LlmModelResponse[]>(() => `${this.baseUrl}/llm-models`, {
+      defaultValue: [],
+    });
   }
 
-  getAgentLlmConfigs(): Observable<AgentLlmConfig[]> {
-    return this.httpClient.get<AgentLlmConfig[]>(`${this.baseUrl}/llm-config`);
+  createAgentLlmConfigsResource(): HttpResourceRef<AgentLlmConfigResponse[]> {
+    return httpResource<AgentLlmConfigResponse[]>(() => `${this.baseUrl}/llm-config`, {
+      defaultValue: [],
+    });
   }
 
-  updateAgentLlmConfig(update: AgentLlmConfigUpdate): Observable<AgentLlmConfig> {
-    return this.httpClient.post<AgentLlmConfig>(`${this.baseUrl}/llm-config`, update);
+  updateAgentLlmConfig(update: AgentLlmConfigUpdateRequest): Observable<AgentLlmConfigResponse> {
+    return this.httpClient.post<AgentLlmConfigResponse>(`${this.baseUrl}/llm-config`, update);
   }
 }

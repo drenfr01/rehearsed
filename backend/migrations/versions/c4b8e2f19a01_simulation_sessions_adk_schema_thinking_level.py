@@ -18,9 +18,7 @@ down_revision: str | Sequence[str] | None = "d7519b05b6c8"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-_AGENT_TYPES = (
-    "'student_agent', 'student_choice_agent', 'voice_ingress', 'inline_feedback', 'summary_feedback'"
-)
+_AGENT_TYPES = "'student_agent', 'student_choice_agent', 'voice_ingress', 'inline_feedback', 'summary_feedback'"
 _THINKING_LEVELS = "'minimal', 'low', 'medium', 'high', 'xhigh'"
 
 
@@ -28,13 +26,13 @@ def _json_type() -> sa.types.TypeEngine:
     return postgresql.JSONB(astext_type=sa.Text()).with_variant(sa.JSON(), "sqlite")
 
 
-def _create_simulation_tables() -> None:
+def _create_simulation_session_table() -> None:
     op.create_table(
         "simulation_session",
-        sa.Column("created_at", sqlmodel.sql.sqltypes.UTCDateTime(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("id", sqlmodel.sql.sqltypes.AutoString(), nullable=False),
         sa.Column("user_id", sa.Integer(), nullable=False),
-        sa.Column("scenario_id", sa.Integer(), nullable=False),
+        sa.Column("scenario_id", sa.Integer(), nullable=True),
         sa.Column("mode", sa.String(length=32), server_default="classroom", nullable=False),
         sa.Column("scenario_snapshot", _json_type(), nullable=False),
         sa.Column("orchestrator_backend", sa.String(length=32), server_default="langgraph", nullable=False),
@@ -44,8 +42,8 @@ def _create_simulation_tables() -> None:
         sa.Column("resolved_llm_config", _json_type(), nullable=False),
         sa.CheckConstraint("mode IN ('classroom', 'one_on_one')", name="ck_simulation_session_mode"),
         sa.CheckConstraint("orchestrator_backend IN ('langgraph', 'adk')", name="ck_simulation_session_backend"),
-        sa.ForeignKeyConstraint(["scenario_id"], ["scenario.id"]),
-        sa.ForeignKeyConstraint(["user_id"], ["user.id"]),
+        sa.ForeignKeyConstraint(["scenario_id"], ["scenario.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["user_id"], ["user.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(op.f("ix_simulation_session_user_id"), "simulation_session", ["user_id"], unique=False)
@@ -57,9 +55,11 @@ def _create_simulation_tables() -> None:
         unique=False,
     )
 
+
+def _create_turn_idempotency_table() -> None:
     op.create_table(
         "turn_idempotency",
-        sa.Column("created_at", sqlmodel.sql.sqltypes.UTCDateTime(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("session_id", sa.String(), nullable=False),
         sa.Column("turn_id", sa.String(length=64), nullable=False),
@@ -77,9 +77,11 @@ def _create_simulation_tables() -> None:
     )
     op.create_index(op.f("ix_turn_idempotency_session_id"), "turn_idempotency", ["session_id"], unique=False)
 
+
+def _create_inline_feedback_table() -> None:
     op.create_table(
         "inline_feedback",
-        sa.Column("created_at", sqlmodel.sql.sqltypes.UTCDateTime(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("session_id", sa.String(), nullable=False),
         sa.Column("turn_id", sa.String(length=64), nullable=False),
@@ -92,9 +94,11 @@ def _create_simulation_tables() -> None:
     )
     op.create_index(op.f("ix_inline_feedback_session_id"), "inline_feedback", ["session_id"], unique=False)
 
+
+def _create_whiteboard_tables() -> None:
     op.create_table(
         "whiteboard_state",
-        sa.Column("created_at", sqlmodel.sql.sqltypes.UTCDateTime(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("session_id", sa.String(), nullable=False),
         sa.Column("board_version", sa.Integer(), server_default="0", nullable=False),
         sa.Column("elements", _json_type(), nullable=False),
@@ -106,7 +110,7 @@ def _create_simulation_tables() -> None:
 
     op.create_table(
         "whiteboard_history",
-        sa.Column("created_at", sqlmodel.sql.sqltypes.UTCDateTime(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("session_id", sa.String(), nullable=False),
         sa.Column("turn_id", sa.String(length=64), nullable=False),
@@ -129,7 +133,10 @@ def upgrade() -> None:
     if is_postgres:
         op.execute("CREATE SCHEMA IF NOT EXISTS adk")
 
-    _create_simulation_tables()
+    _create_simulation_session_table()
+    _create_turn_idempotency_table()
+    _create_inline_feedback_table()
+    _create_whiteboard_tables()
 
     op.add_column(
         "scenario",

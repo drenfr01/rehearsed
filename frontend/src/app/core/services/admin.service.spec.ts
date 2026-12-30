@@ -1,8 +1,9 @@
+import { ApplicationRef } from '@angular/core';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient, withXhr } from '@angular/common/http';
-import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { AdminService } from './admin.service';
 import { environment } from '../../../environments/environment';
+import { AdminService } from './admin.service';
 
 describe('AdminService', () => {
   let service: AdminService;
@@ -11,7 +12,7 @@ describe('AdminService', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(withXhr()), provideHttpClientTesting()],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
     });
     service = TestBed.inject(AdminService);
     httpTesting = TestBed.inject(HttpTestingController);
@@ -28,22 +29,14 @@ describe('AdminService', () => {
   // ========== User Methods ==========
 
   describe('User methods', () => {
-    it('getAllUsers should GET /users', () => {
-      service.getAllUsers().subscribe((users) => {
-        expect(users.length).toBe(1);
-      });
+    it('createUsersResource should GET /users', async () => {
+      const resource = TestBed.runInInjectionContext(() => service.createUsersResource());
+      TestBed.tick();
       const req = httpTesting.expectOne(`${baseUrl}/users`);
       expect(req.request.method).toBe('GET');
       req.flush([{ id: 1, email: 'a@b.com', is_admin: false, is_approved: true, created_at: '' }]);
-    });
-
-    it('getUser should GET /users/:id', () => {
-      service.getUser(5).subscribe((user) => {
-        expect(user.id).toBe(5);
-      });
-      const req = httpTesting.expectOne(`${baseUrl}/users/5`);
-      expect(req.request.method).toBe('GET');
-      req.flush({ id: 5, email: 'u@t.com', is_admin: false, is_approved: true, created_at: '' });
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value().length).toBe(1);
     });
 
     it('createUser should POST /users', () => {
@@ -80,11 +73,14 @@ describe('AdminService', () => {
       req.flush({ message: 'deleted' });
     });
 
-    it('getPendingUsers should GET /users/pending', () => {
-      service.getPendingUsers().subscribe();
+    it('createPendingUsersResource should GET /users/pending', async () => {
+      const resource = TestBed.runInInjectionContext(() => service.createPendingUsersResource());
+      TestBed.tick();
       const req = httpTesting.expectOne(`${baseUrl}/users/pending`);
       expect(req.request.method).toBe('GET');
       req.flush([]);
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value()).toEqual([]);
     });
 
     it('approveUser should POST /users/:id/approve', () => {
@@ -107,20 +103,16 @@ describe('AdminService', () => {
   // ========== AgentPersonality Methods ==========
 
   describe('AgentPersonality methods', () => {
-    it('getAllAgentPersonalities should GET /agent-personalities', () => {
-      service.getAllAgentPersonalities().subscribe((ps) => {
-        expect(ps.length).toBe(0);
-      });
+    it('createAgentPersonalitiesResource should GET /agent-personalities', async () => {
+      const resource = TestBed.runInInjectionContext(() =>
+        service.createAgentPersonalitiesResource(),
+      );
+      TestBed.tick();
       const req = httpTesting.expectOne(`${baseUrl}/agent-personalities`);
       expect(req.request.method).toBe('GET');
       req.flush([]);
-    });
-
-    it('getAgentPersonality should GET /agent-personalities/:id', () => {
-      service.getAgentPersonality(1).subscribe();
-      const req = httpTesting.expectOne(`${baseUrl}/agent-personalities/1`);
-      expect(req.request.method).toBe('GET');
-      req.flush({ id: 1, name: 'Curious', personality_description: 'desc' });
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value().length).toBe(0);
     });
 
     it('createAgentPersonality should POST /agent-personalities', () => {
@@ -129,14 +121,14 @@ describe('AdminService', () => {
       const req = httpTesting.expectOne(`${baseUrl}/agent-personalities`);
       expect(req.request.method).toBe('POST');
       expect(req.request.body).toEqual(data);
-      req.flush({ id: 2, ...data });
+      req.flush({ id: 2, ...data, created_at: '' });
     });
 
     it('updateAgentPersonality should PUT /agent-personalities/:id', () => {
       service.updateAgentPersonality(1, { name: 'Updated' }).subscribe();
       const req = httpTesting.expectOne(`${baseUrl}/agent-personalities/1`);
       expect(req.request.method).toBe('PUT');
-      req.flush({ id: 1, name: 'Updated', personality_description: 'desc' });
+      req.flush({ id: 1, name: 'Updated', personality_description: 'desc', created_at: '' });
     });
 
     it('deleteAgentPersonality should DELETE /agent-personalities/:id', () => {
@@ -147,48 +139,34 @@ describe('AdminService', () => {
     });
   });
 
-  // ========== AgentVoice Methods ==========
-
-  describe('AgentVoice methods', () => {
-    it('getAgentVoices should GET /user-content/agent-voices', () => {
-      service.getAgentVoices().subscribe();
-      const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/user-content/agent-voices`);
-      expect(req.request.method).toBe('GET');
-      req.flush([]);
-    });
-  });
-
   // ========== Avatar Methods ==========
 
   describe('Avatar methods', () => {
-    it('getAvatars should GET /avatars', () => {
-      service.getAvatars().subscribe((avatars) => {
-        expect(avatars.length).toBe(2);
-      });
+    it('createAvatarsResource should GET /avatars', async () => {
+      const resource = TestBed.runInInjectionContext(() => service.createAvatarsResource());
+      TestBed.tick();
       const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/avatars`);
       expect(req.request.method).toBe('GET');
       req.flush([
         { id: 1, name: 'Ash', file_path: 'Ash.jpg' },
         { id: 2, name: 'Sage', file_path: 'Sage.jpg' },
       ]);
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value().length).toBe(2);
     });
   });
 
   // ========== Agent Methods ==========
 
   describe('Agent methods', () => {
-    it('getAllAgents should GET /agents', () => {
-      service.getAllAgents().subscribe();
+    it('createAgentsResource should GET /agents', async () => {
+      const resource = TestBed.runInInjectionContext(() => service.createAgentsResource());
+      TestBed.tick();
       const req = httpTesting.expectOne(`${baseUrl}/agents`);
       expect(req.request.method).toBe('GET');
       req.flush([]);
-    });
-
-    it('getAgent should GET /agents/:id', () => {
-      service.getAgent('agent-1').subscribe();
-      const req = httpTesting.expectOne(`${baseUrl}/agents/agent-1`);
-      expect(req.request.method).toBe('GET');
-      req.flush({ id: 'agent-1', name: 'Test' });
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value()).toEqual([]);
     });
 
     it('createAgent should POST /agents', () => {
@@ -217,18 +195,14 @@ describe('AdminService', () => {
   // ========== Scenario Methods ==========
 
   describe('Scenario methods', () => {
-    it('getAllScenarios should GET /scenarios', () => {
-      service.getAllScenarios().subscribe();
+    it('createScenariosResource should GET /scenarios', async () => {
+      const resource = TestBed.runInInjectionContext(() => service.createScenariosResource());
+      TestBed.tick();
       const req = httpTesting.expectOne(`${baseUrl}/scenarios`);
       expect(req.request.method).toBe('GET');
       req.flush([]);
-    });
-
-    it('getScenario should GET /scenarios/:id', () => {
-      service.getScenario(1).subscribe();
-      const req = httpTesting.expectOne(`${baseUrl}/scenarios/1`);
-      expect(req.request.method).toBe('GET');
-      req.flush({ id: 1, name: 'S1' });
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value()).toEqual([]);
     });
 
     it('createScenario should POST /scenarios', () => {
@@ -264,18 +238,14 @@ describe('AdminService', () => {
   // ========== Feedback Methods ==========
 
   describe('Feedback methods', () => {
-    it('getAllFeedback should GET /feedback', () => {
-      service.getAllFeedback().subscribe();
+    it('createFeedbackResource should GET /feedback', async () => {
+      const resource = TestBed.runInInjectionContext(() => service.createFeedbackResource());
+      TestBed.tick();
       const req = httpTesting.expectOne(`${baseUrl}/feedback`);
       expect(req.request.method).toBe('GET');
       req.flush([]);
-    });
-
-    it('getFeedback should GET /feedback/:id', () => {
-      service.getFeedback(1).subscribe();
-      const req = httpTesting.expectOne(`${baseUrl}/feedback/1`);
-      expect(req.request.method).toBe('GET');
-      req.flush({ id: 1 });
+      await TestBed.inject(ApplicationRef).whenStable();
+      expect(resource.value()).toEqual([]);
     });
 
     it('createFeedback should POST /feedback', () => {

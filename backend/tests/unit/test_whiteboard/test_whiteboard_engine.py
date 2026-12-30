@@ -223,3 +223,82 @@ class TestValidatorsNarratorAndArtifacts:
             mime_type="image/webp",
         )
         assert failed is None
+
+    def test_extract_event_messages_unwraps_whiteboard_json_dialogue(self) -> None:
+        from google.adk.events import Event
+        from google.genai import types
+
+        from app.core.adk.orchestrator import _extract_event_messages
+
+        wb_json = json.dumps(
+            {
+                "dialogue": "I drew Tank 1 with 3 fish!",
+                "whiteboard_actions": [{"action": "add_group", "item_count": 3, "label": "Tank 1"}],
+            }
+        )
+        event = Event(
+            author="classroom_student",
+            content=types.Content(role="model", parts=[types.Part(text=wb_json)]),
+            custom_metadata={"selected_student_id": "student_1_vex"},
+        )
+        messages = _extract_event_messages(event)
+        assert messages == [
+            {
+                "author": "classroom_student",
+                "text": "I drew Tank 1 with 3 fish!",
+                "metadata": {"selected_student_id": "student_1_vex"},
+            }
+        ]
+
+    def test_classroom_history_and_router_unwrap_persisted_whiteboard_json(self) -> None:
+        from google.adk.events import Event
+        from google.genai import types
+
+        from app.core.adk.classroom_agent import extract_recent_history
+        from app.core.adk.prompts import build_classroom_contents
+
+        wb_json = json.dumps(
+            {
+                "dialogue": "Each tank gets 3 fish.",
+                "whiteboard_actions": [{"action": "add_group", "item_count": 3, "label": "Tank 1"}],
+            }
+        )
+        events = [
+            Event(author="user", content=types.Content(role="user", parts=[types.Part(text="Show 12 / 4")])),
+            Event(
+                author="classroom_student",
+                content=types.Content(role="model", parts=[types.Part(text=wb_json)]),
+                custom_metadata={"selected_student_id": "student_1_vex"},
+            ),
+            Event(author="user", content=types.Content(role="user", parts=[types.Part(text="Why?")])),
+        ]
+        recent = extract_recent_history(events, student_names={"student_1_vex": "Vex"})
+        assert recent[1].speaker == "Vex"
+        assert recent[1].text == "Each tank gets 3 fish."
+
+        contents = build_classroom_contents(
+            events,
+            selected_student_id="student_2_ash",
+            student_names={"student_1_vex": "Vex", "student_2_ash": "Ash"},
+        )
+        assert contents[1].parts and contents[1].parts[0].text == "[Vex]: Each tank gets 3 fish."
+
+    def test_decode_whiteboard_snapshot_rejects_bad_mime_and_oversize(self) -> None:
+        import base64
+
+        from app.services.whiteboard_service import (
+            MAX_WHITEBOARD_SNAPSHOT_BYTES,
+            SnapshotDecodeError,
+            decode_whiteboard_snapshot,
+        )
+
+        raw_ok = base64.b64encode(b"ok-bytes").decode("ascii")
+        assert decode_whiteboard_snapshot(raw_ok, "IMAGE/WEBP") == (b"ok-bytes", "image/webp")
+        assert decode_whiteboard_snapshot(None, "image/webp") == (None, "image/webp")
+
+        with pytest.raises(SnapshotDecodeError, match="Unsupported snapshot MIME"):
+            decode_whiteboard_snapshot(raw_ok, "image/svg+xml")
+
+        oversized = base64.b64encode(b"x" * (MAX_WHITEBOARD_SNAPSHOT_BYTES + 1)).decode("ascii")
+        with pytest.raises(SnapshotDecodeError, match="2 MB"):
+            decode_whiteboard_snapshot(oversized, "image/webp")

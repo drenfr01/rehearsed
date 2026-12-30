@@ -4,9 +4,10 @@ Revision ID: d7519b05b6c8
 Revises: b2b6536faafe
 Create Date: 2026-12-27 19:19:48.416719
 """
+
 from collections.abc import Sequence
 
-import sqlmodel
+import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
@@ -39,7 +40,7 @@ def upgrade() -> None:
             table,
             column,
             existing_type=postgresql.TIMESTAMP(),
-            type_=sqlmodel.sql.sqltypes.UTCDateTime(),
+            type_=sa.DateTime(timezone=True),
             existing_nullable=False,
             postgresql_using=f"{column} AT TIME ZONE 'UTC'",
         )
@@ -51,7 +52,7 @@ def downgrade() -> None:
         op.alter_column(
             table,
             column,
-            existing_type=sqlmodel.sql.sqltypes.UTCDateTime(),
+            existing_type=sa.DateTime(timezone=True),
             type_=postgresql.TIMESTAMP(),
             existing_nullable=False,
             postgresql_using=f"{column} AT TIME ZONE 'UTC'",

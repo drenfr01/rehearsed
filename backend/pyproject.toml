@@ -11,10 +11,8 @@ dependencies = [
     "bcrypt>=4.3.0",
     "email-validator>=2.2.0",
     "fastapi[standard]>=0.115.12",
-    "google-adk>=1.0.0",
-    "google-cloud-modelarmor>=0.1.0",
-    "google-cloud-texttospeech>=2.33.0",
-    "google-genai>=1.56.0",
+    "google-adk>=2.0.0",
+    "google-genai>=3.2.0",
     "greenlet>=3.1.0",
     "langfuse>=3.10.0",
     "openinference-instrumentation-google-adk>=0.1.0",
@@ -26,7 +24,7 @@ dependencies = [
     "python-dotenv>=1.1.0",
     "python-multipart>=0.0.20",
     "slowapi>=0.1.9",
-    "sqlmodel>=0.0.24",
+    "sqlmodel>=0.0.53",
     "structlog>=25.2.0",
     "uvicorn>=0.34.0",
 ]
@@ -47,10 +45,6 @@ test = [
     "pytest>=8.3.5",
     "pytest-asyncio>=1.3.0",
     "pytest-cov>=7.0.0",
-]
-eval = [
-    "tqdm>=4.67.1",
-    "colorama>=0.4.6",
 ]
 
 
@@ -95,9 +89,6 @@ convention = "google"
 # Remove entries as each file is cleaned up.
 exclude = [
     "app/core/logging.py",
-    "app/schemas/scenario.py",
-    "app/seed_data/agent_personality_seed_data.py",
-    "app/seed_data/agent_seed_data.py",
     "app/seed_data/feedback_seed_data.py",
     "app/seed_data/scenario_seed_data.py",
 ]

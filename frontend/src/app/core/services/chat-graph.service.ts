@@ -1,46 +1,41 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, effect, inject, signal } from '@angular/core';
-import { Observable, catchError, finalize, map, of, switchMap, tap, throwError } from 'rxjs';
-import { environment } from '../../../environments/environment';
 import {
   FeedbackStatus,
-  GuardrailBlockedPayload,
-  InlineFeedbackPayload,
   Message,
-  SessionRunResponse,
-  SessionSummaryFeedbackApiResponse,
-  StudentAudioChunkPayload,
-  StudentAudioPayload,
-  StudentResponsePayload,
-  StudentTextDeltaPayload,
+  SSE_EVENT_TYPES,
+  SessionSummaryFeedbackResponse,
+  SessionTurnRequest,
+  SimulationSessionCreateRequest,
+  SimulationSessionResponse,
+  SseTurnEvent,
   SummaryFeedbackResponse,
-  TurnDonePayload,
-  TurnErrorPayload,
-  TurnWarningPayload,
-  UtteranceTranscribedPayload,
-} from '../models/chat-graph.model';
-import { WhiteboardTurnPayload, WhiteboardUpdateEventPayload } from '../models/whiteboard.model';
-import { isWhiteboardConflictDetail } from '../utils/whiteboard.util';
-import { DEFAULT_PCM_SAMPLE_RATE, PcmAudioPlayerService } from './pcm-audio-player.service';
-import { SseClient, SseEvent, SseHttpError } from './sse-client.service';
-import { WhiteboardService } from './whiteboard.service';
+} from '@core/models/chat-graph.model';
+import { WhiteboardTurnPayload } from '@core/models/whiteboard.model';
+import { ClassroomAudioService } from '@core/services/classroom-audio.service';
+import { DEFAULT_PCM_SAMPLE_RATE } from '@core/services/pcm-audio-player.service';
+import { SseClient, SseEvent, SseHttpError } from '@core/services/sse-client.service';
+import { WhiteboardService } from '@core/services/whiteboard.service';
+import { base64ToUint8Array, blobToBase64 } from '@core/utils/base64.util';
+import {
+  applyStudentResponseToMessages,
+  applyTextDeltaToMessages,
+  generateTurnId,
+  markMessageHasAudio,
+  readStorageJson,
+  readStorageString,
+  removeTurnMessages,
+  stripAudioForStorage,
+  toSseTurnEvent,
+  userAudioKey,
+  writeStorageJson,
+  writeStorageString,
+} from '@core/utils/chat-graph.util';
+import { isWhiteboardConflictDetail } from '@core/utils/whiteboard.util';
+import { Observable, catchError, finalize, from, map, of, switchMap, tap, throwError } from 'rxjs';
+import { environment } from '../../../environments/environment';
 
-function base64ToBytes(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
+const TRANSCRIBING_PLACEHOLDER = 'Transcribing...';
 
 @Injectable({
   providedIn: 'root',
@@ -48,20 +43,22 @@ function bytesToBase64(bytes: Uint8Array): string {
 export class ChatGraphService {
   private readonly httpClient = inject(HttpClient);
   private readonly sseClient = inject(SseClient);
-  private readonly pcmPlayer = inject(PcmAudioPlayerService);
+  private readonly classroomAudio = inject(ClassroomAudioService);
   private readonly whiteboardService = inject(WhiteboardService);
 
   private readonly GRAPH_MESSAGES_KEY = 'chat_graph_messages';
   private readonly INLINE_FEEDBACK_KEY = 'chat_inline_feedback';
   private readonly ACTIVE_RUN_ID_KEY = 'chat_active_run_id';
-  private readonly MAX_AUDIO_CACHE_ENTRIES = 20;
 
-  private readonly audioCache = new Map<string, string>();
-  private readonly pcmChunksByTurn = new Map<string, Uint8Array[]>();
-  private readonly activeRunId = signal<string | null>(this.loadActiveRunId());
-  private readonly graphMessages = signal<Message[]>(this.loadGraphMessagesFromStorage());
+  private pendingInitialPrompt: string | null = null;
+  private readonly activeRunId = signal<string | null>(readStorageString(this.ACTIVE_RUN_ID_KEY));
+  private readonly graphMessages = signal<Message[]>(
+    readStorageJson<Message[]>(this.GRAPH_MESSAGES_KEY, []),
+  );
   private readonly summaryFeedback = signal<SummaryFeedbackResponse | string>('');
-  private readonly inlineFeedback = signal<string[]>(this.loadInlineFeedbackFromStorage());
+  private readonly inlineFeedback = signal<string[]>(
+    readStorageJson<string[]>(this.INLINE_FEEDBACK_KEY, []),
+  );
   private readonly feedbackStatus = signal<FeedbackStatus | null>(null);
   private readonly transcribedText = signal<string>('');
   private readonly warnings = signal<string[]>([]);
@@ -77,52 +74,24 @@ export class ChatGraphService {
   readonly loadedIsStreaming = this.isStreaming.asReadonly();
 
   constructor() {
-    effect(() => {
-      const messages = this.stripAudioForStorage(this.graphMessages());
-      try {
-        localStorage.setItem(this.GRAPH_MESSAGES_KEY, JSON.stringify(messages));
-      } catch (error) {
-        console.warn('Failed to persist graph messages to localStorage:', error);
-      }
-    });
-
-    effect(() => {
-      const feedback = this.inlineFeedback();
-      try {
-        localStorage.setItem(this.INLINE_FEEDBACK_KEY, JSON.stringify(feedback));
-      } catch (error) {
-        console.warn('Failed to persist inline feedback to localStorage:', error);
-      }
-    });
-
-    effect(() => {
-      const runId = this.activeRunId();
-      try {
-        if (runId) {
-          localStorage.setItem(this.ACTIVE_RUN_ID_KEY, runId);
-        } else {
-          localStorage.removeItem(this.ACTIVE_RUN_ID_KEY);
-        }
-      } catch (error) {
-        console.warn('Failed to persist active run id to localStorage:', error);
-      }
-    });
+    effect(() =>
+      writeStorageJson(this.GRAPH_MESSAGES_KEY, stripAudioForStorage(this.graphMessages())),
+    );
+    effect(() => writeStorageJson(this.INLINE_FEEDBACK_KEY, this.inlineFeedback()));
+    effect(() => writeStorageString(this.ACTIVE_RUN_ID_KEY, this.activeRunId()));
   }
 
   startClassroomRun(scenarioId: number, initialPrompt?: string): Observable<string> {
     this.resetGraphMessages();
-    return this.createSessionRun(scenarioId).pipe(
-      switchMap((runId) => {
-        const prompt = initialPrompt?.trim();
-        if (!prompt) {
-          return of(runId);
-        }
-        return this.sendTurn(prompt, null, scenarioId).pipe(
-          map(() => runId),
-          switchMap((id, index) => (index === 0 ? of(id) : [])),
-        );
-      }),
-    );
+    const prompt = initialPrompt?.trim();
+    this.pendingInitialPrompt = prompt ? prompt : null;
+    return this.createSessionRun(scenarioId);
+  }
+
+  consumePendingInitialPrompt(): string | null {
+    const prompt = this.pendingInitialPrompt;
+    this.pendingInitialPrompt = null;
+    return prompt;
   }
 
   sendTurn(
@@ -135,10 +104,47 @@ export class ChatGraphService {
     if (!trimmed) {
       return throwError(() => new Error('Message text cannot be empty.'));
     }
-
     return this.ensureActiveRunId(scenarioId).pipe(
       switchMap((runId) =>
-        this.executeTurnStream(runId, trimmed, targetAgentId, whiteboardPayload),
+        this.streamTurn(runId, trimmed, {
+          teacher_text: trimmed,
+          target_agent_id: targetAgentId,
+          include_audio: true,
+          ...(whiteboardPayload ?? {}),
+        }),
+      ),
+    );
+  }
+
+  sendAudioTurn(
+    audioBlob: Blob,
+    targetAgentId: string | null = null,
+    scenarioId?: number,
+    whiteboardPayload?: WhiteboardTurnPayload,
+  ): Observable<SseEvent> {
+    if (audioBlob.size === 0) {
+      return throwError(() => new Error('Audio recording is empty.'));
+    }
+    const rawMime = audioBlob.type || 'audio/webm';
+    const normalizedMime = rawMime.split(';', 1)[0].trim().toLowerCase() || 'audio/webm';
+    return from(blobToBase64(audioBlob)).pipe(
+      switchMap((audioBase64) =>
+        this.ensureActiveRunId(scenarioId).pipe(
+          switchMap((runId) =>
+            this.streamTurn(
+              runId,
+              TRANSCRIBING_PLACEHOLDER,
+              {
+                audio_base64: audioBase64,
+                audio_mime_type: normalizedMime,
+                target_agent_id: targetAgentId,
+                include_audio: true,
+                ...(whiteboardPayload ?? {}),
+              },
+              audioBlob,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -148,9 +154,8 @@ export class ChatGraphService {
     if (!runId) {
       return throwError(() => new Error('No active classroom session to summarize.'));
     }
-
     return this.httpClient
-      .post<SessionSummaryFeedbackApiResponse>(
+      .post<SessionSummaryFeedbackResponse>(
         `${environment.baseUrl}/api/v1/sessions/${runId}/summary-feedback`,
         {},
       )
@@ -160,35 +165,10 @@ export class ChatGraphService {
       );
   }
 
-  sendAudioTurn(
-    audioBase64: string,
-    audioMimeType = 'audio/webm',
-    targetAgentId: string | null = null,
-    scenarioId?: number,
-    whiteboardPayload?: WhiteboardTurnPayload,
-  ): Observable<SseEvent> {
-    if (!audioBase64.trim()) {
-      return throwError(() => new Error('Recorded audio cannot be empty.'));
-    }
-
-    return this.ensureActiveRunId(scenarioId).pipe(
-      switchMap((runId) =>
-        this.executeAudioTurnStream(
-          runId,
-          audioBase64,
-          audioMimeType,
-          targetAgentId,
-          whiteboardPayload,
-        ),
-      ),
-    );
-  }
-
   resetGraphMessages(): void {
-    this.pcmPlayer.stop();
+    this.pendingInitialPrompt = null;
+    this.classroomAudio.clearCache();
     this.whiteboardService.reset();
-    this.audioCache.clear();
-    this.pcmChunksByTurn.clear();
     this.activeRunId.set(null);
     this.graphMessages.set([]);
     this.inlineFeedback.set([]);
@@ -197,18 +177,19 @@ export class ChatGraphService {
     this.transcribedText.set('');
     this.warnings.set([]);
     this.isStreaming.set(false);
-    localStorage.removeItem(this.GRAPH_MESSAGES_KEY);
-    localStorage.removeItem(this.INLINE_FEEDBACK_KEY);
-    localStorage.removeItem(this.ACTIVE_RUN_ID_KEY);
+    writeStorageString(this.GRAPH_MESSAGES_KEY, null);
+    writeStorageString(this.INLINE_FEEDBACK_KEY, null);
+    writeStorageString(this.ACTIVE_RUN_ID_KEY, null);
   }
 
   private createSessionRun(scenarioId: number): Observable<string> {
+    const payload: SimulationSessionCreateRequest = {
+      scenario_id: scenarioId,
+      mode: 'classroom',
+      orchestrator_backend: 'adk',
+    };
     return this.httpClient
-      .post<SessionRunResponse>(`${environment.baseUrl}/api/v1/sessions`, {
-        scenario_id: scenarioId,
-        mode: 'classroom',
-        orchestrator_backend: 'adk',
-      })
+      .post<SimulationSessionResponse>(`${environment.baseUrl}/api/v1/sessions`, payload)
       .pipe(
         map((response) => response.id),
         tap((runId) => this.activeRunId.set(runId)),
@@ -226,332 +207,166 @@ export class ChatGraphService {
     return this.createSessionRun(scenarioId);
   }
 
-  private executeTurnStream(
+  private streamTurn(
     runId: string,
-    teacherText: string,
-    targetAgentId: string | null,
-    whiteboardPayload?: WhiteboardTurnPayload,
+    placeholderText: string,
+    payload: Omit<SessionTurnRequest, 'turn_id'>,
+    recordedAudio?: Blob,
   ): Observable<SseEvent> {
-    this.pcmPlayer.stop();
-    const turnId = this.generateTurnId();
-    const userMessage: Message = { role: 'user', content: teacherText, turn_id: turnId };
-    this.graphMessages.update((messages) => [...messages, userMessage]);
-    this.inlineFeedback.set([]);
-    this.feedbackStatus.set('pending');
-    this.warnings.set([]);
-    this.isStreaming.set(true);
-
-    const url = `${environment.baseUrl}/api/v1/sessions/${runId}/turn`;
-    return this.sseClient
-      .postStream(url, {
-        turn_id: turnId,
-        teacher_text: teacherText,
-        target_agent_id: targetAgentId,
-        include_audio: true,
-        ...(whiteboardPayload ?? {}),
-      })
-      .pipe(
-        tap((event) => this.handleSseEvent(event)),
-        catchError((err: unknown) => this.handleTurnHttpError(err)),
-        finalize(() => {
-          this.isStreaming.set(false);
-          if (this.feedbackStatus() === 'pending') {
-            this.feedbackStatus.set(null);
-          }
-        }),
-      );
-  }
-
-  private executeAudioTurnStream(
-    runId: string,
-    audioBase64: string,
-    audioMimeType: string,
-    targetAgentId: string | null,
-    whiteboardPayload?: WhiteboardTurnPayload,
-  ): Observable<SseEvent> {
-    this.pcmPlayer.stop();
-    const turnId = this.generateTurnId();
-    const placeholder: Message = { role: 'user', content: 'Transcribing...', turn_id: turnId };
-    this.graphMessages.update((messages) => [...messages, placeholder]);
-    this.inlineFeedback.set([]);
-    this.feedbackStatus.set('pending');
-    this.warnings.set([]);
-    this.isStreaming.set(true);
-
-    const url = `${environment.baseUrl}/api/v1/sessions/${runId}/turn`;
-    return this.sseClient
-      .postStream(url, {
-        turn_id: turnId,
-        audio_base64: audioBase64,
-        audio_mime_type: audioMimeType || 'audio/webm',
-        target_agent_id: targetAgentId,
-        include_audio: true,
-        ...(whiteboardPayload ?? {}),
-      })
-      .pipe(
-        tap((event) => this.handleSseEvent(event)),
-        catchError((err: unknown) => this.handleTurnHttpError(err)),
-        finalize(() => {
-          this.isStreaming.set(false);
-          if (this.feedbackStatus() === 'pending') {
-            this.feedbackStatus.set(null);
-          }
-        }),
-      );
-  }
-
-  private handleTurnHttpError(err: unknown): Observable<never> {
-    if (
-      err instanceof SseHttpError &&
-      err.status === 409 &&
-      isWhiteboardConflictDetail(err.detail)
-    ) {
-      this.whiteboardService.reconcileConflict(err.detail);
+    this.classroomAudio.stopPlayback();
+    const turnId = generateTurnId();
+    if (recordedAudio) {
+      this.classroomAudio.cacheBlob(userAudioKey(turnId), recordedAudio);
     }
-    return throwError(() => err);
+    const userMessage: Message = {
+      role: 'user',
+      content: placeholderText,
+      turn_id: turnId,
+      ...(recordedAudio ? { has_audio: true } : {}),
+    };
+    this.graphMessages.update((messages) => [...messages, userMessage]);
+    this.feedbackStatus.set('pending');
+    this.warnings.set([]);
+    this.isStreaming.set(true);
+
+    const request: SessionTurnRequest = { turn_id: turnId, ...payload };
+    const url = `${environment.baseUrl}/api/v1/sessions/${runId}/turn`;
+    return this.sseClient.postStream(url, request).pipe(
+      tap((event) => {
+        const typed = toSseTurnEvent(event.event, event.data);
+        if (typed) {
+          this.handleSseEvent(typed);
+        }
+      }),
+      catchError((err: unknown) => {
+        if (
+          err instanceof SseHttpError &&
+          err.status === 409 &&
+          isWhiteboardConflictDetail(err.detail)
+        ) {
+          this.whiteboardService.reconcileConflict(err.detail);
+        }
+        this.clearUnresolvedPlaceholder(turnId);
+        return throwError(() => err);
+      }),
+      finalize(() => {
+        if (this.classroomAudio.commitPcmChunks(turnId)) {
+          this.graphMessages.update((messages) => markMessageHasAudio(messages, turnId));
+        }
+        this.clearUnresolvedPlaceholder(turnId);
+        this.isStreaming.set(false);
+        if (this.feedbackStatus() === 'pending') {
+          this.feedbackStatus.set(null);
+        }
+      }),
+    );
   }
 
-  private handleSseEvent(event: SseEvent): void {
+  private handleSseEvent(event: SseTurnEvent): void {
     switch (event.event) {
-      case 'utterance_transcribed':
-        this.applyUtteranceTranscribed(event.data as unknown as UtteranceTranscribedPayload);
+      case SSE_EVENT_TYPES.UTTERANCE_TRANSCRIBED:
+        this.applyUtteranceTranscribed(event.data.turn_id, event.data.text);
         break;
-      case 'student_text_delta':
-        this.applyTextDelta(event.data as unknown as StudentTextDeltaPayload);
+      case SSE_EVENT_TYPES.STUDENT_TEXT_DELTA:
+        this.graphMessages.update((messages) => applyTextDeltaToMessages(messages, event.data));
         break;
-      case 'student_response':
-        this.applyStudentResponse(event.data as unknown as StudentResponsePayload);
-        break;
-      case 'whiteboard_update':
-        this.whiteboardService.applyServerUpdate(
-          event.data as unknown as WhiteboardUpdateEventPayload,
+      case SSE_EVENT_TYPES.STUDENT_RESPONSE:
+        this.graphMessages.update((messages) =>
+          applyStudentResponseToMessages(messages, event.data),
         );
         break;
-      case 'student_audio':
-        this.applyStudentAudio(event.data as unknown as StudentAudioPayload);
+      case SSE_EVENT_TYPES.WHITEBOARD_UPDATE:
+        this.whiteboardService.applyServerUpdate(event.data);
         break;
-      case 'student_audio_chunk':
-        this.applyStudentAudioChunk(event.data as unknown as StudentAudioChunkPayload);
+      case SSE_EVENT_TYPES.WHITEBOARD_CONFLICT:
+        this.whiteboardService.reconcileConflict(event.data);
         break;
-      case 'inline_feedback':
-        this.applyInlineFeedbackEvent(event.data as unknown as InlineFeedbackPayload);
-        break;
-      case 'guardrail_blocked':
-        this.applyGuardrailBlocked(event.data as unknown as GuardrailBlockedPayload);
-        break;
-      case 'warning':
-        this.applyWarningEvent(event.data as unknown as TurnWarningPayload);
-        break;
-      case 'error':
-        this.applyErrorEvent(event.data as unknown as TurnErrorPayload);
-        break;
-      case 'done': {
-        const donePayload = event.data as unknown as TurnDonePayload;
-        this.whiteboardService.syncBoardVersion(donePayload.board_version);
-        this.isStreaming.set(false);
-        if (donePayload.status === 'failed') {
-          this.feedbackStatus.set('failed');
+      case SSE_EVENT_TYPES.STUDENT_AUDIO_CHUNK:
+        if (event.data.audio_base64) {
+          this.classroomAudio.appendPcmChunk(
+            event.data.turn_id,
+            base64ToUint8Array(event.data.audio_base64),
+            event.data.sample_rate ?? DEFAULT_PCM_SAMPLE_RATE,
+          );
         }
         break;
-      }
-      default:
+      case SSE_EVENT_TYPES.STUDENT_AUDIO:
+        if (event.data.audio_base64) {
+          this.classroomAudio.cacheAudio(
+            event.data.turn_id,
+            event.data.audio_base64,
+            event.data.mime_type ?? 'audio/mpeg',
+          );
+          this.graphMessages.update((messages) =>
+            markMessageHasAudio(messages, event.data.turn_id),
+          );
+        }
+        break;
+      case SSE_EVENT_TYPES.INLINE_FEEDBACK:
+        if (event.data.items.length > 0) {
+          this.inlineFeedback.update((existing) => [...existing, ...event.data.items]);
+        }
+        this.feedbackStatus.set('ready');
+        break;
+      case SSE_EVENT_TYPES.GUARDRAIL_BLOCKED:
+        this.whiteboardService.syncBoardVersion(event.data.board_version);
+        this.classroomAudio.discardPendingPcm(event.data.turn_id);
+        this.graphMessages.update((messages) => removeTurnMessages(messages, event.data.turn_id));
+        this.feedbackStatus.set('failed');
+        this.warnings.update((items) => [...items, event.data.message]);
+        break;
+      case SSE_EVENT_TYPES.WARNING:
+        this.warnings.update((items) => [...items, event.data.message]);
+        break;
+      case SSE_EVENT_TYPES.ERROR:
+        this.whiteboardService.syncBoardVersion(event.data.board_version);
+        this.classroomAudio.discardPendingPcm(event.data.turn_id);
+        this.clearUnresolvedPlaceholder(event.data.turn_id);
+        this.feedbackStatus.set('failed');
+        this.warnings.update((items) => [...items, event.data.message]);
+        break;
+      case SSE_EVENT_TYPES.DONE:
+        this.whiteboardService.syncBoardVersion(event.data.board_version);
+        if (this.classroomAudio.commitPcmChunks(event.data.turn_id)) {
+          this.graphMessages.update((messages) =>
+            markMessageHasAudio(messages, event.data.turn_id),
+          );
+        }
+        if (event.data.status === 'failed') {
+          this.clearUnresolvedPlaceholder(event.data.turn_id);
+          this.feedbackStatus.set('failed');
+        }
+        this.isStreaming.set(false);
         break;
     }
   }
 
-  private applyUtteranceTranscribed(payload: UtteranceTranscribedPayload): void {
-    const text = (payload.text || '').trim();
-    this.transcribedText.set(text);
-    if (!text) return;
+  private applyUtteranceTranscribed(turnId: string, text: string): void {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      this.clearUnresolvedPlaceholder(turnId);
+      return;
+    }
+    this.transcribedText.set(trimmed);
     this.graphMessages.update((messages) =>
-      messages.map((m) =>
-        m.role === 'user' && m.turn_id === payload.turn_id ? { ...m, content: text } : m,
+      messages.map((message) =>
+        message.role === 'user' && message.turn_id === turnId
+          ? { ...message, content: trimmed }
+          : message,
       ),
     );
   }
 
-  private applyTextDelta(payload: StudentTextDeltaPayload): void {
-    if (!payload.delta) return;
-    this.graphMessages.update((messages) => {
-      const idx = messages.findIndex(
-        (m) => m.role === 'assistant' && m.turn_id === payload.turn_id,
-      );
-      if (idx === -1) {
-        return [
-          ...messages,
-          { role: 'assistant', content: payload.delta, turn_id: payload.turn_id },
-        ];
-      }
-      const next = [...messages];
-      next[idx] = { ...next[idx], content: next[idx].content + payload.delta };
-      return next;
-    });
-  }
-
-  private applyStudentResponse(payload: StudentResponsePayload): void {
-    this.graphMessages.update((messages) => {
-      const idx = messages.findIndex(
-        (m) => m.role === 'assistant' && m.turn_id === payload.turn_id,
-      );
-      const finalized: Message = {
-        role: 'assistant',
-        content: payload.text,
-        student_name: payload.student_name,
-        student_id: payload.student_id,
-        turn_id: payload.turn_id,
-      };
-      if (idx === -1) {
-        return [...messages, finalized];
-      }
-      const next = [...messages];
-      next[idx] = { ...next[idx], ...finalized };
-      return next;
-    });
-  }
-
-  private applyStudentAudio(payload: StudentAudioPayload): void {
-    if (!payload.audio_base64 || !payload.turn_id) return;
-    this.cacheAudio(payload.turn_id, payload.audio_base64);
+  private clearUnresolvedPlaceholder(turnId: string): void {
     this.graphMessages.update((messages) =>
-      messages.map((m) =>
-        m.role === 'assistant' && m.turn_id === payload.turn_id
-          ? {
-              ...m,
-              audio_base64: payload.audio_base64,
-              audio_id: payload.turn_id,
-              audio_mime_type: payload.mime_type ?? 'audio/mpeg',
-            }
-          : m,
+      messages.filter(
+        (message) =>
+          !(
+            message.role === 'user' &&
+            message.turn_id === turnId &&
+            message.content === TRANSCRIBING_PLACEHOLDER
+          ),
       ),
     );
-  }
-
-  private applyStudentAudioChunk(payload: StudentAudioChunkPayload): void {
-    if (!payload.audio_base64 || !payload.turn_id) return;
-    const sampleRate = payload.sample_rate || DEFAULT_PCM_SAMPLE_RATE;
-    const chunkBytes = base64ToBytes(payload.audio_base64);
-    this.pcmPlayer.enqueuePcmBytes(chunkBytes, sampleRate);
-
-    const existing = this.pcmChunksByTurn.get(payload.turn_id) ?? [];
-    existing.push(chunkBytes);
-    this.pcmChunksByTurn.set(payload.turn_id, existing);
-
-    const totalLen = existing.reduce((sum, part) => sum + part.byteLength, 0);
-    const merged = new Uint8Array(totalLen);
-    let offset = 0;
-    for (const part of existing) {
-      merged.set(part, offset);
-      offset += part.byteLength;
-    }
-    const combinedBase64 = bytesToBase64(merged);
-    this.cacheAudio(payload.turn_id, combinedBase64);
-    this.graphMessages.update((messages) =>
-      messages.map((m) =>
-        m.role === 'assistant' && m.turn_id === payload.turn_id
-          ? {
-              ...m,
-              audio_base64: combinedBase64,
-              audio_id: payload.turn_id,
-              audio_mime_type: payload.mime_type || 'audio/pcm',
-              audio_sample_rate: sampleRate,
-            }
-          : m,
-      ),
-    );
-  }
-
-  private applyInlineFeedbackEvent(payload: InlineFeedbackPayload): void {
-    const items = Array.isArray(payload.items) ? payload.items : [];
-    this.inlineFeedback.set(items);
-    this.feedbackStatus.set('ready');
-  }
-
-  private applyGuardrailBlocked(payload: GuardrailBlockedPayload): void {
-    this.whiteboardService.syncBoardVersion(payload.board_version);
-    this.graphMessages.update((messages) =>
-      messages.filter((m) => !(m.role === 'assistant' && m.turn_id === payload.turn_id)),
-    );
-    this.warnings.update((items) => [...items, payload.message]);
-    this.feedbackStatus.set(null);
-  }
-
-  private applyWarningEvent(payload: TurnWarningPayload): void {
-    if (payload.message) {
-      this.warnings.update((items) => [...items, payload.message]);
-    }
-    if (payload.code === 'inline_feedback_unavailable') {
-      this.feedbackStatus.set('failed');
-    }
-  }
-
-  private applyErrorEvent(payload: TurnErrorPayload): void {
-    this.whiteboardService.syncBoardVersion(payload.board_version);
-    if (payload.message) {
-      this.warnings.update((items) => [...items, payload.message]);
-    }
-    this.feedbackStatus.set('failed');
-  }
-
-  private stripAudioForStorage(messages: Message[]): Message[] {
-    return messages.map((msg) => {
-      const rest: Message = { ...msg };
-      delete rest.audio_base64;
-      return rest;
-    });
-  }
-
-  private cacheAudio(cacheKey: string, audioBase64: string): void {
-    if (this.audioCache.has(cacheKey)) {
-      this.audioCache.delete(cacheKey);
-    }
-    this.audioCache.set(cacheKey, audioBase64);
-
-    while (this.audioCache.size > this.MAX_AUDIO_CACHE_ENTRIES) {
-      const oldestKey = this.audioCache.keys().next().value;
-      if (oldestKey === undefined) break;
-      this.audioCache.delete(oldestKey);
-      this.graphMessages.update((messages) =>
-        messages.map((m) =>
-          m.audio_id === oldestKey || m.turn_id === oldestKey
-            ? { ...m, audio_base64: undefined }
-            : m,
-        ),
-      );
-    }
-  }
-
-  private generateTurnId(): string {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      return crypto.randomUUID();
-    }
-    return `turn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  }
-
-  private loadActiveRunId(): string | null {
-    try {
-      return localStorage.getItem(this.ACTIVE_RUN_ID_KEY);
-    } catch {
-      return null;
-    }
-  }
-
-  private loadGraphMessagesFromStorage(): Message[] {
-    try {
-      const stored = localStorage.getItem(this.GRAPH_MESSAGES_KEY);
-      return stored ? (JSON.parse(stored) as Message[]) : [];
-    } catch (error) {
-      console.error('Error loading graph messages from localStorage:', error);
-      return [];
-    }
-  }
-
-  private loadInlineFeedbackFromStorage(): string[] {
-    try {
-      const stored = localStorage.getItem(this.INLINE_FEEDBACK_KEY);
-      return stored ? (JSON.parse(stored) as string[]) : [];
-    } catch (error) {
-      console.error('Error loading inline feedback from localStorage:', error);
-      return [];
-    }
   }
 }

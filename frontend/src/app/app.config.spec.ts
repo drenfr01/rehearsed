@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { HttpClient, provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
+import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { bearerTokenInterceptor, unauthorizedInterceptor } from './app.config';
@@ -17,10 +17,7 @@ describe('HTTP interceptors (app.config)', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        provideHttpClient(
-          withXhr(),
-          withInterceptors([bearerTokenInterceptor, unauthorizedInterceptor]),
-        ),
+        provideHttpClient(withInterceptors([bearerTokenInterceptor, unauthorizedInterceptor])),
         provideHttpClientTesting(),
         { provide: AuthService, useValue: authServiceSpy },
       ],
@@ -45,17 +42,17 @@ describe('HTTP interceptors (app.config)', () => {
       req.flush([]);
     });
 
-    it('prefers userToken over token when creating a session', () => {
-      localStorage.setItem('userToken', 'user-tok');
+    it('uses active token on session creation even if a stale userToken exists', () => {
+      localStorage.setItem('userToken', 'expired-user-tok');
       localStorage.setItem('token', 'sess-tok');
 
       http.post('/api/v1/auth/session', {}).subscribe();
       const req = httpMock.expectOne('/api/v1/auth/session');
-      expect(req.request.headers.get('Authorization')).toBe('Bearer user-tok');
+      expect(req.request.headers.get('Authorization')).toBe('Bearer sess-tok');
       req.flush({});
     });
 
-    it('falls back to token on session creation when userToken is missing', () => {
+    it('attaches token on session creation when userToken is missing', () => {
       localStorage.setItem('token', 'sess-tok');
 
       http.post('/api/v1/auth/session', {}).subscribe();

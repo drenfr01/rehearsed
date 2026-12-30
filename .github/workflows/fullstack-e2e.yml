@@ -1,0 +1,104 @@
+name: Full-Stack E2E (Angular + FastAPI + Postgres)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - '.github/workflows/fullstack-e2e.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - '.github/workflows/fullstack-e2e.yml'
+
+concurrency:
+  group: fullstack-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fullstack-e2e:
+    name: Playwright E2E (Live FastAPI + Postgres)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rehearsed_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version-file: "backend/.python-version"
+
+      - name: Install UV
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.9.18"
+          enable-cache: true
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen --extra dev --group test
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.x"
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Generate Hey API types from OpenAPI schema
+        working-directory: frontend
+        run: npm run api:generate
+
+      - name: Type-check Playwright E2E tests
+        working-directory: frontend
+        run: npm run e2e:typecheck
+
+      - name: Build production-optimized Angular app for full-stack E2E
+        working-directory: frontend
+        run: |
+          cp src/environments/environment.e2e.ts src/environments/environment.ts
+          npm run build:e2e
+
+      - name: Install Playwright Chromium browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Full-Stack Playwright E2E suite against live FastAPI + Postgres
+        working-directory: frontend
+        env:
+          APP_ENV: development
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/rehearsed_e2e"
+          JWT_SECRET_KEY: "ci-fullstack-e2e-jwt-secret-key-at-least-32-bytes"
+          ALLOWED_ORIGINS: "http://127.0.0.1:4201,http://localhost:4201"
+        run: npm run e2e:fullstack
+
+      - name: Upload Playwright test results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fullstack-playwright-test-results
+          path: frontend/test-results/
+          retention-days: 7

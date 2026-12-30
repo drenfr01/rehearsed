@@ -16,10 +16,8 @@
               [formField]="form.email"
               placeholder="teacher@example.com"
             />
-            @if (form.email().touched()) {
-              @for (err of form.email().errors(); track err.kind) {
-                <mat-error>{{ err.message }}</mat-error>
-              }
+            @for (err of form.email().errors(); track err.kind) {
+              <mat-error>{{ err.message }}</mat-error>
             }
           </mat-form-field>
         </div>
@@ -28,10 +26,8 @@
           <mat-form-field appearance="outline" class="full-width">
             <mat-label>Password</mat-label>
             <input matInput type="password" [formField]="form.password" placeholder="••••••••" />
-            @if (form.password().touched()) {
-              @for (err of form.password().errors(); track err.kind) {
-                <mat-error>{{ err.message }}</mat-error>
-              }
+            @for (err of form.password().errors(); track err.kind) {
+              <mat-error>{{ err.message }}</mat-error>
             }
           </mat-form-field>
         </div>

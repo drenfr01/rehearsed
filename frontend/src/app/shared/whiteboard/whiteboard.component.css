@@ -101,3 +101,25 @@
   border-radius: 6px;
   padding: 6px 10px;
 }
+
+.element-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.element-chip {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  border-radius: 9999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.element-chip.pinned {
+  border-color: #f59e0b;
+  background: #fef3c7;
+  font-weight: 600;
+}

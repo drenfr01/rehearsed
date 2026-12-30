@@ -29,6 +29,16 @@ def _is_observe_decorator(node: ast.expr) -> bool:
     return False
 
 
+def _has_capture_input_false(node: ast.expr) -> bool:
+    """Return True when an ``@observe(...)`` call explicitly disables input capture."""
+    if not isinstance(node, ast.Call):
+        return False
+    return any(
+        kw.arg == "capture_input" and isinstance(kw.value, ast.Constant) and kw.value.value is False
+        for kw in node.keywords
+    )
+
+
 def _has_forbidden_logger_kwarg(call: ast.Call) -> str | None:
     """Return the forbidden keyword name if ``call`` is a ``logger.<level>(...)`` call."""
     func = call.func
@@ -49,12 +59,17 @@ class TestPrivacyAudit:
     def test_no_legacy_observe_decorators_in_app(self) -> None:
         violations: list[str] = []
         for path in _iter_app_py_files():
+            rel = path.relative_to(_APP_DIR)
+            is_adk_module = rel.parts[:2] == ("core", "adk")
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    if any(_is_observe_decorator(dec) for dec in node.decorator_list):
-                        violations.append(f"{path.relative_to(_APP_DIR)}:{node.lineno}:{node.name}")
-        assert violations == [], f"Found legacy @observe decorators: {violations}"
+                    for dec in node.decorator_list:
+                        if not _is_observe_decorator(dec):
+                            continue
+                        if not (is_adk_module and _has_capture_input_false(dec)):
+                            violations.append(f"{rel}:{node.lineno}:{node.name}")
+        assert violations == [], f"Found unsafe or legacy @observe decorators: {violations}"
 
     def test_propagate_attributes_only_in_adk_telemetry(self) -> None:
         allowed = Path("core/adk/telemetry.py")

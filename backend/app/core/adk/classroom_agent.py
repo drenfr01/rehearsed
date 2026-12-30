@@ -1,32 +1,41 @@
-"""ADK custom ``BaseAgent`` coordinating per-turn student routing and response generation."""
+"""Lean single-agent ADK student builder and session history extraction helpers."""
 
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from google import genai
-from google.adk.agents import BaseAgent, LlmAgent
-from google.adk.agents.invocation_context import InvocationContext
+from google.adk.agents import LlmAgent
+from google.adk.agents.callback_context import CallbackContext
 from google.adk.events import Event
 from google.adk.models.base_llm import BaseLlm
+from google.adk.models.llm_response import LlmResponse
 from google.adk.planners import BuiltInPlanner
 from google.genai import types
-from pydantic import ConfigDict, Field
 
 from app.core.adk.models import ConfiguredGemini, build_thinking_config
-from app.core.adk.prompts import build_student_system_instruction, strip_historical_images_callback
-from app.core.adk.routing import fast_path_select_student, route_student_with_llm
+from app.core.adk.prompts import (
+    ClassroomHistoryCallbackConfig,
+    build_classroom_contents_callback,
+    build_student_system_instruction,
+    extract_visible_text,
+    resolve_event_speaker,
+)
 from app.core.adk.types import (
-    AgentRuntimeConfig,
     HistorySummary,
-    RoutingDecision,
     ScenarioTurnSnapshot,
     StudentProfile,
+    resolve_agent_config,
 )
 from app.core.config import settings
 from app.core.logging import logger
+from app.core.whiteboard.engine import unwrap_whiteboard_dialogue
 from app.core.whiteboard.schemas import build_turn_response_schema
-from app.models.agent_llm_config import AgentType, ThinkingLevel
+from app.models.agent_llm_config import AgentType
 from app.models.simulation import TurnStatus
+
+CLASSROOM_STUDENT_AGENT_NAME = "classroom_student"
+EMPTY_STUDENT_REPLY_FALLBACK = "I'm not sure how to explain that yet—could you help me get started?"
 
 GeminiModelFactory = Callable[[str, genai.Client], BaseLlm]
 
@@ -36,142 +45,124 @@ def _default_model_factory(model_name: str, client: genai.Client) -> BaseLlm:
     return ConfiguredGemini(model=model_name, client=client)
 
 
-def _extract_latest_user_text(ctx: InvocationContext) -> str:
-    """Extract concatenated text from the invocation's ``user_content``."""
-    if ctx.user_content is None or not ctx.user_content.parts:
-        return ""
-    texts = [part.text for part in ctx.user_content.parts if part.text]
-    return " ".join(texts).strip()
+def extract_non_thought_text(parts: Sequence[types.Part] | None) -> str:
+    """Concatenate visible text parts, excluding Gemini thought parts."""
+    return extract_visible_text(parts)
 
 
-def _extract_recent_history(ctx: InvocationContext) -> list[HistorySummary]:
-    """Summarize prior text events in the ADK session for compact routing prompts."""
+def build_student_display_name_map(students: Sequence[StudentProfile]) -> dict[str, str]:
+    """Map student IDs to human-readable display names."""
+    return {student.id: student.name for student in students}
+
+
+def extract_recent_history(
+    events: Sequence[Event],
+    *,
+    student_names: Mapping[str, str] | None = None,
+) -> list[HistorySummary]:
+    """Summarize prior visible text events in the ADK session using human display names."""
+    names = student_names or {}
     summaries: list[HistorySummary] = []
-    for event in ctx.session.events:
+    for event in events:
         if not event.content or not event.content.parts:
             continue
-        text = " ".join(part.text for part in event.content.parts if part.text).strip()
+        text = extract_visible_text(event.content.parts).strip()
         if not text:
             continue
-        speaker = "Teacher" if event.author == "user" else event.author
+        if event.author == "user":
+            speaker = "Teacher"
+        else:
+            _, speaker = resolve_event_speaker(event, names)
+            text = unwrap_whiteboard_dialogue(text)
         summaries.append(HistorySummary(speaker=speaker, text=text))
     return summaries
 
 
-def _resolve_agent_config(snapshot: ScenarioTurnSnapshot, agent_type: AgentType) -> AgentRuntimeConfig:
-    """Look up DB-configured model and thinking level for ``agent_type`` with safe fallbacks."""
-    cfg = snapshot.agent_configs.get(agent_type.value)
-    if cfg is not None:
-        return cfg
-    fallback_model = (
-        settings.LLM_ANSWERING_STUDENT_MODEL if agent_type == AgentType.STUDENT_CHOICE_AGENT else settings.LLM_MODEL
-    )
-    default_level = ThinkingLevel.MINIMAL if agent_type == AgentType.STUDENT_CHOICE_AGENT else ThinkingLevel.LOW
-    return AgentRuntimeConfig(model_name=fallback_model, thinking_level=default_level)
+@dataclass(frozen=True, slots=True)
+class StudentAgentBuildRequest:
+    """Bundled parameters for constructing a per-turn student ``LlmAgent``."""
 
-
-def _student_agent_name(student: StudentProfile) -> str:
-    """Normalize a student ID into a valid ADK agent identifier."""
-    sanitized = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in student.id)
-    if not sanitized or sanitized[0].isdigit():
-        return f"student_{sanitized}"
-    return sanitized
-
-
-def _annotate_event(event: Event, *, turn_id: str, selected_student_id: str, is_blocked: bool) -> Event:
-    """Attach turn metadata to emitted ADK events for downstream replay and telemetry."""
-    metadata = dict(event.custom_metadata or {})
-    metadata["parent_turn_id"] = turn_id
-    metadata["selected_student_id"] = selected_student_id
-    metadata["turn_status"] = TurnStatus.BLOCKED.value if is_blocked else TurnStatus.COMPLETED.value
-    event.custom_metadata = metadata
-    return event
-
-
-class ClassroomTurnAgent(BaseAgent):
-    """Per-turn coordinator that routes to one student ``LlmAgent`` and streams its reply."""
-
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
+    student: StudentProfile
     snapshot: ScenarioTurnSnapshot
-    turn_id: str
-    target_agent_id: str | None = None
-    active_element_ids: tuple[str, ...] = ()
     genai_client: genai.Client
-    model_factory: GeminiModelFactory = Field(default=_default_model_factory)
-    last_routing: RoutingDecision | None = None
-    last_history: list[HistorySummary] = Field(default_factory=list)
+    model_factory: GeminiModelFactory = _default_model_factory
+    active_element_ids: tuple[str, ...] = ()
+    current_turn_image_bytes: bytes | None = None
+    current_turn_image_mime_type: str = "image/png"
+    prior_history_sink: list[HistorySummary] | None = None
 
-    async def _select_student(self, ctx: InvocationContext, teacher_text: str) -> RoutingDecision:
-        """Pick the responding student via 0 ms fast path or enum-constrained LLM router."""
-        fast = fast_path_select_student(
-            teacher_text,
-            self.snapshot.students,
-            target_agent_id=self.target_agent_id,
-        )
-        if fast is not None:
-            logger.info("adk_student_routed", student_id=fast.id, router_ms=0.0, used_fast_path=True)
-            return RoutingDecision(selected_student=fast, router_ms=0.0, used_fast_path=True)
 
-        router_cfg = _resolve_agent_config(self.snapshot, AgentType.STUDENT_CHOICE_AGENT)
-        return await route_student_with_llm(
-            client=self.genai_client,
-            model_name=router_cfg.model_name,
-            teacher_text=teacher_text,
-            students=self.snapshot.students,
-            recent_history=self.last_history,
-            thinking_level=router_cfg.thinking_level,
-        )
+def build_student_after_model_callback(
+    student: StudentProfile,
+) -> Callable[[CallbackContext, LlmResponse], LlmResponse | None]:
+    """Attach student metadata and persist a safe fallback reply if the model emitted no visible text."""
 
-    def _build_student_agent(self, student: StudentProfile) -> LlmAgent:
-        """Construct the selected student's ``LlmAgent`` with DB-configured model and planner."""
-        student_cfg = _resolve_agent_config(self.snapshot, AgentType.STUDENT_AGENT)
-        max_output_tokens = (
-            settings.MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD
-            if self.snapshot.whiteboard_enabled
-            else settings.MAX_OUTPUT_TOKENS_STUDENT
-        )
-        instruction = build_student_system_instruction(
-            student,
-            representation_rules=self.snapshot.representation_rules,
-        )
-        planner = BuiltInPlanner(
-            thinking_config=build_thinking_config(student_cfg.thinking_level, include_thoughts=False)
-        )
-        model = self.model_factory(student_cfg.model_name, self.genai_client)
-        gen_config_kwargs: dict[str, Any] = {
-            "temperature": settings.DEFAULT_LLM_TEMPERATURE,
-            "max_output_tokens": max_output_tokens,
+    def _after_model(callback_context: CallbackContext, llm_response: LlmResponse) -> LlmResponse | None:
+        del callback_context
+        if llm_response.partial:
+            return None
+        merged_meta = {
+            **dict(llm_response.custom_metadata or {}),
+            "selected_student_id": student.id,
+            "student_name": student.name,
+            "turn_status": TurnStatus.COMPLETED.value,
         }
-        if self.snapshot.whiteboard_enabled:
-            gen_config_kwargs["response_mime_type"] = "application/json"
-            gen_config_kwargs["response_json_schema"] = build_turn_response_schema(self.active_element_ids)
-        return LlmAgent(
-            name=_student_agent_name(student),
-            model=model,
-            instruction=instruction,
-            planner=planner,
-            disallow_transfer_to_parent=True,
-            disallow_transfer_to_peers=True,
-            before_model_callback=strip_historical_images_callback,
-            generate_content_config=types.GenerateContentConfig(**gen_config_kwargs),
+        visible = extract_visible_text(llm_response.content.parts if llm_response.content else None).strip()
+        if visible:
+            return llm_response.model_copy(update={"custom_metadata": merged_meta})
+        logger.warning(
+            "adk_empty_student_reply",
+            student_id=student.id,
+            error_code=str(llm_response.error_code) if llm_response.error_code else None,
+            finish_reason=str(llm_response.finish_reason) if llm_response.finish_reason else None,
+        )
+        return llm_response.model_copy(
+            update={
+                "content": types.Content(role="model", parts=[types.Part(text=EMPTY_STUDENT_REPLY_FALLBACK)]),
+                "custom_metadata": merged_meta,
+            }
         )
 
-    async def _run_async_impl(self, ctx: InvocationContext) -> AsyncGenerator[Event]:
-        """Route the turn, invoke the selected student agent, and annotate emitted events."""
-        teacher_text = _extract_latest_user_text(ctx)
-        self.last_history = _extract_recent_history(ctx)
-        decision = await self._select_student(ctx, teacher_text)
-        self.last_routing = decision
+    return _after_model
 
-        student_agent = self._build_student_agent(decision.selected_student)
-        async for event in student_agent.run_async(ctx):
-            blocked = bool(event.custom_metadata and event.custom_metadata.get("model_armor_blocked"))
-            yield _annotate_event(
-                event,
-                turn_id=self.turn_id,
-                selected_student_id=decision.selected_student.id,
-                is_blocked=blocked,
-            )
-            if blocked:
-                return
+
+def build_student_agent(spec: StudentAgentBuildRequest) -> LlmAgent:
+    """Construct one stateless student ``LlmAgent`` with static prefix and clean history callback."""
+    student_cfg = resolve_agent_config(spec.snapshot.agent_configs, AgentType.STUDENT_AGENT)
+    max_output_tokens = (
+        settings.MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD
+        if spec.snapshot.whiteboard_enabled
+        else settings.MAX_OUTPUT_TOKENS_STUDENT
+    )
+    instruction = build_student_system_instruction(
+        spec.student,
+        representation_rules=spec.snapshot.representation_rules,
+    )
+    callback_cfg = ClassroomHistoryCallbackConfig(
+        selected_student_id=spec.student.id,
+        student_names=build_student_display_name_map(spec.snapshot.students),
+        current_turn_image_bytes=spec.current_turn_image_bytes,
+        current_turn_image_mime_type=spec.current_turn_image_mime_type,
+        prior_history_sink=spec.prior_history_sink,
+        agent_name=CLASSROOM_STUDENT_AGENT_NAME,
+    )
+    planner = BuiltInPlanner(thinking_config=build_thinking_config(student_cfg.thinking_level, include_thoughts=False))
+    gen_config_kwargs: dict[str, Any] = {
+        "temperature": settings.DEFAULT_LLM_TEMPERATURE,
+        "max_output_tokens": max_output_tokens,
+    }
+    if spec.snapshot.whiteboard_enabled:
+        gen_config_kwargs["response_mime_type"] = "application/json"
+        gen_config_kwargs["response_json_schema"] = build_turn_response_schema(spec.active_element_ids)
+    return LlmAgent(
+        name=CLASSROOM_STUDENT_AGENT_NAME,
+        model=spec.model_factory(student_cfg.model_name, spec.genai_client),
+        static_instruction=instruction,
+        include_contents="none",
+        planner=planner,
+        disallow_transfer_to_parent=True,
+        disallow_transfer_to_peers=True,
+        before_model_callback=build_classroom_contents_callback(callback_cfg),
+        after_model_callback=build_student_after_model_callback(spec.student),
+        generate_content_config=types.GenerateContentConfig(**gen_config_kwargs),
+    )

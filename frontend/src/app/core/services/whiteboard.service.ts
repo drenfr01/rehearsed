@@ -1,7 +1,5 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { Observable, tap } from 'rxjs';
-import { environment } from '../../../environments/environment';
 import {
   CapturedSnapshot,
   FreehandStroke,
@@ -11,13 +9,20 @@ import {
   WhiteboardStateResponse,
   WhiteboardTurnPayload,
   WhiteboardUpdateEventPayload,
-} from '../models/whiteboard.model';
-import { capFreehandStrokes, simplifyPolylineRdp } from '../utils/whiteboard.util';
+} from '@core/models/whiteboard.model';
+import {
+  capFreehandStrokes,
+  generateLocalElementId,
+  simplifyPolylineRdp,
+} from '@core/utils/whiteboard.util';
+import { Observable, tap } from 'rxjs';
+import { environment } from '../../../environments/environment';
 
 interface BoardSnapshot {
   elements: WhiteboardElement[];
   freehandStrokes: FreehandStroke[];
   pendingTeacherOps: WhiteboardAction[];
+  focusedElementId: string | null;
   freehandChanged: boolean;
 }
 
@@ -39,7 +44,6 @@ export class WhiteboardService {
   private readonly _conflictNotice = signal('');
   private readonly _undoStack = signal<BoardSnapshot[]>([]);
   private readonly _redoStack = signal<BoardSnapshot[]>([]);
-  private localCounter = 0;
 
   readonly boardVersion = this._boardVersion.asReadonly();
   readonly elements = this._elements.asReadonly();
@@ -57,9 +61,9 @@ export class WhiteboardService {
     return this.http.get<WhiteboardStateResponse>(url).pipe(
       tap((state) => {
         this._boardVersion.set(state.board_version);
-        this._elements.set(state.elements);
-        this._freehandStrokes.set(state.freehand_strokes);
-        this._narratedBoard.set(state.narrated_board);
+        this._elements.set(state.elements ?? []);
+        this._freehandStrokes.set(state.freehand_strokes ?? []);
+        this._narratedBoard.set(state.narrated_board ?? '');
         this._pendingTeacherOps.set([]);
         this._focusedElementId.set(null);
         this._freehandChanged.set(false);
@@ -71,6 +75,15 @@ export class WhiteboardService {
   }
 
   applyServerUpdate(payload: WhiteboardUpdateEventPayload): void {
+    if (payload.conflict) {
+      this.reconcileConflict({
+        message: 'Whiteboard version conflict.',
+        board_version: payload.board_version,
+        elements: payload.elements,
+        freehand_strokes: payload.freehand_strokes,
+      });
+      return;
+    }
     this._boardVersion.set(payload.board_version);
     this._elements.set(payload.elements);
     this._freehandStrokes.set(payload.freehand_strokes);
@@ -104,7 +117,7 @@ export class WhiteboardService {
     this.pushUndoSnapshot();
     const simplified: FreehandStroke = {
       ...stroke,
-      points: simplifyPolylineRdp(stroke.points),
+      points: simplifyPolylineRdp(stroke.points ?? []),
     };
     this._freehandStrokes.update((strokes) => capFreehandStrokes([...strokes, simplified]));
     this._freehandChanged.set(true);
@@ -127,8 +140,9 @@ export class WhiteboardService {
 
   stampEqualGroup(itemCount: number, label: string): void {
     this.pushUndoSnapshot();
-    const id = `el_t_group_${++this.localCounter}`;
-    const trimmed = label.trim() || `Group ${this.localCounter}`;
+    const id = generateLocalElementId('group');
+    const groupNumber = this._elements().filter((el) => el.kind === 'equal_groups').length + 1;
+    const trimmed = label.trim() || `Group ${groupNumber}`;
     const count = Math.max(1, Math.min(50, Math.round(itemCount)));
     const nextTurn = this._boardVersion() + 1;
     const element: WhiteboardElement = {
@@ -149,7 +163,7 @@ export class WhiteboardService {
 
   stampLinearEquation(slope: number, yIntercept: number, label: string): void {
     this.pushUndoSnapshot();
-    const id = `el_t_line_${++this.localCounter}`;
+    const id = generateLocalElementId('line');
     const trimmed = label.trim() || `y = ${slope}x + ${yIntercept}`;
     const nextTurn = this._boardVersion() + 1;
     const element: WhiteboardElement = {
@@ -180,7 +194,7 @@ export class WhiteboardService {
     this.pushUndoSnapshot();
     this._elements.update((els) =>
       els.map((el) =>
-        el.id === elementId ? { ...el, params: { ...el.params, label: trimmed } } : el,
+        el.id === elementId ? { ...el, params: { ...(el.params ?? {}), label: trimmed } } : el,
       ),
     );
     this._pendingTeacherOps.update((ops) => [
@@ -261,9 +275,13 @@ export class WhiteboardService {
 
   private captureBoardSnapshot(): BoardSnapshot {
     return {
-      elements: this._elements().map((el) => ({ ...el, params: { ...el.params } })),
-      freehandStrokes: this._freehandStrokes().map((s) => ({ ...s, points: [...s.points] })),
+      elements: this._elements().map((el) => ({ ...el, params: { ...(el.params ?? {}) } })),
+      freehandStrokes: this._freehandStrokes().map((s) => ({
+        ...s,
+        points: [...(s.points ?? [])],
+      })),
       pendingTeacherOps: this._pendingTeacherOps().map((o) => ({ ...o })),
+      focusedElementId: this._focusedElementId(),
       freehandChanged: this._freehandChanged(),
     };
   }
@@ -272,6 +290,7 @@ export class WhiteboardService {
     this._elements.set(snapshot.elements);
     this._freehandStrokes.set(snapshot.freehandStrokes);
     this._pendingTeacherOps.set(snapshot.pendingTeacherOps);
+    this._focusedElementId.set(snapshot.focusedElementId);
     this._freehandChanged.set(snapshot.freehandChanged);
   }
 

@@ -4,10 +4,10 @@
       <!-- Agent Info Bar -->
       <div class="agent-bar">
         <div class="agent-bar-left">
-          @if (getAgentAvatarUrl()) {
+          @if (agentAvatarUrl()) {
             <img
-              [src]="getAgentAvatarUrl()"
-              [alt]="$safeNavigationMigration(agent()?.name)"
+              [src]="agentAvatarUrl()"
+              [alt]="agent()?.name ?? 'Student'"
               class="agent-bar-avatar"
             />
           } @else {
@@ -67,27 +67,12 @@
       }
 
       @if (whiteboardEnabled()) {
-        <app-whiteboard
-          [elements]="boardElements()"
-          [freehandStrokes]="boardStrokes()"
-          [focusedElementId]="boardFocusedId()"
-          [narratedBoard]="boardNarrator()"
-          [boardVersion]="boardVersion()"
-          [canUndo]="boardCanUndo()"
-          [canRedo]="boardCanRedo()"
+        <app-session-whiteboard
+          [runId]="runId()"
+          [students]="studentList()"
           [disabled]="connectionState() !== 'connected'"
-          [conflictNotice]="boardConflictNotice()"
-          [studentColors]="studentColorMap()"
-          (strokeAdded)="onBoardStrokeAdded($event)"
-          (stampGroup)="onBoardStampGroup($event)"
-          (stampLine)="onBoardStampLine($event)"
-          (elementPinned)="onBoardElementPinned($event)"
-          (elementLabeled)="onBoardElementLabeled($event)"
-          (elementErased)="onBoardElementErased($event)"
-          (strokeErased)="onBoardStrokeErased($event)"
-          (boardCleared)="onBoardCleared()"
-          (undoRequested)="onBoardUndo()"
-          (redoRequested)="onBoardRedo()"
+          (boardMutated)="onBoardMutated()"
+          (loadFailed)="onWhiteboardLoadError($event)"
         />
       }
 
@@ -110,10 +95,10 @@
               </div>
             } @else {
               <div class="entry-content-wrapper">
-                @if (getAgentAvatarUrl()) {
+                @if (agentAvatarUrl()) {
                   <img
-                    [src]="getAgentAvatarUrl()"
-                    [alt]="$safeNavigationMigration(agent()?.name)"
+                    [src]="agentAvatarUrl()"
+                    [alt]="agent()?.name ?? 'Student'"
                     class="entry-avatar-img"
                   />
                 } @else {
@@ -148,7 +133,7 @@
 
         @if (isGeneratingFeedback()) {
           <div class="empty-transcript">
-            <mat-spinner diameter="40"></mat-spinner>
+            <mat-spinner diameter="40" />
             <p>Generating session feedback...</p>
           </div>
         }
@@ -157,7 +142,7 @@
       <!-- Voice Control Area -->
       <div class="voice-control-area">
         <div class="input-row">
-          <mat-form-field appearance="outline" class="text-input-field">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic" class="text-input-field">
             <mat-label>Type a message (optional)</mat-label>
             <input
               matInput
@@ -182,10 +167,10 @@
 
           <button
             mat-fab
-            [color]="isRecording() ? 'warn' : 'primary'"
             (click)="toggleMic()"
             [disabled]="connectionState() !== 'connected'"
             class="mic-fab"
+            [class.recording]="isRecording()"
             [matTooltip]="isRecording() ? 'Mute microphone' : 'Unmute microphone'"
           >
             <mat-icon>{{ isRecording() ? 'mic' : 'mic_off' }}</mat-icon>

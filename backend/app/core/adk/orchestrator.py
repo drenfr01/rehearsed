@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
@@ -52,6 +51,7 @@ from app.core.tasks import BackgroundTaskRegistry, background_task_registry
 from app.core.whiteboard.engine import (
     check_pedagogical_alignment,
     extract_fallback_dialogue,
+    unwrap_whiteboard_dialogue,
     validate_student_whiteboard_output,
 )
 from app.core.whiteboard.schemas import build_turn_response_schema
@@ -99,20 +99,6 @@ def _event_text(event: Event) -> str:
     return extract_non_thought_text(event.content.parts)
 
 
-def _normalize_persisted_model_text(text: str) -> str:
-    """Unwrap constrained-decoded whiteboard JSON so reload/export/summary see spoken dialogue."""
-    stripped = text.strip()
-    if not stripped.startswith("{"):
-        return text
-    try:
-        parsed = json.loads(stripped)
-    except json.JSONDecodeError:
-        return text
-    if isinstance(parsed, dict) and isinstance(parsed.get("dialogue"), str) and "whiteboard_actions" in parsed:
-        return parsed["dialogue"].strip() or text
-    return text
-
-
 def _extract_event_messages(event: Event) -> list[dict[str, Any]]:
     """Extract finalized text or Live voice transcription entries from an ADK event."""
     if event.partial is True:
@@ -131,7 +117,7 @@ def _extract_event_messages(event: Event) -> list[dict[str, Any]]:
         text = _event_text(event)
         if text:
             if event.author != "user":
-                text = _normalize_persisted_model_text(text)
+                text = unwrap_whiteboard_dialogue(text)
             entries.append({"author": event.author, "text": text, "metadata": metadata})
     return entries
 

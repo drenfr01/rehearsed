@@ -13,6 +13,7 @@ class TurnStreamEventType(StrEnum):
     STUDENT_TEXT_DELTA = "student_text_delta"
     STUDENT_RESPONSE = "student_response"
     WHITEBOARD_UPDATE = "whiteboard_update"
+    WHITEBOARD_CONFLICT = "whiteboard_conflict"
     STUDENT_AUDIO_CHUNK = "student_audio_chunk"
     STUDENT_AUDIO = "student_audio"
     INLINE_FEEDBACK = "inline_feedback"

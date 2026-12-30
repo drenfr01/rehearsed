@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import BaseModel, Field, model_validator
 
 from app.core.adk.voice_ingress import normalize_audio_mime_type
-from app.core.whiteboard.schemas import FreehandStroke, WhiteboardAction
+from app.core.whiteboard.schemas import FreehandStroke, WhiteboardAction, WhiteboardElement
 from app.models.simulation import InlineFeedbackStatus, OrchestratorBackend, SimulationMode
 from app.schemas.feedback import SummaryFeedbackResponse
 
@@ -188,8 +188,8 @@ class WhiteboardStateResponse(BaseModel):
 
     run_id: str = Field(..., description="Simulation run UUID")
     board_version: int = Field(..., ge=0, description="Authoritative board version")
-    elements: list[dict[str, Any]] = Field(default_factory=list, description="Structured primitives")
-    freehand_strokes: list[dict[str, Any]] = Field(default_factory=list, description="Simplified freehand strokes")
+    elements: list[WhiteboardElement] = Field(default_factory=list, description="Structured primitives")
+    freehand_strokes: list[FreehandStroke] = Field(default_factory=list, description="Simplified freehand strokes")
     narrated_board: str = Field(default="", description="Deterministic BoardNarrator accessibility summary")
 
 

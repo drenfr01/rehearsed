@@ -41,7 +41,7 @@ async def get_llm_models(
     current_user: User = Depends(get_current_admin_user),
     uow: UnitOfWork = Depends(get_uow),
 ) -> list[LlmModelResponse]:
-    """Get all available LLM models with their supported thinking levels and roles."""
+    """Get all available LLM models with their supported thinking levels and agent roles."""
     models = await uow.llm_models.get_all_models()
     return [
         LlmModelResponse(

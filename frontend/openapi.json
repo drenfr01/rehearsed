@@ -360,6 +360,7 @@
           "voice_ingress",
           "inline_feedback",
           "summary_feedback",
+          "gemini_live",
           "tts"
         ],
         "title": "AgentType",
@@ -4386,7 +4387,7 @@
     },
     "/api/v1/llm-models": {
       "get": {
-        "description": "Get all available LLM models with their supported thinking levels and roles.",
+        "description": "Get all available LLM models with their supported thinking levels and agent roles.",
         "operationId": "llm_models_get_llm_models",
         "responses": {
           "200": {

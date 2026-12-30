@@ -238,7 +238,7 @@ async def delete_user(
         raise HTTPException(status_code=404, detail="User not found")
 
     sessions_deleted = await uow.sessions.delete_user_sessions(user_id)
-    await uow.users.delete_user(user_id)
+    await uow.users.delete_user(user_id, delete_sessions=False)
     logger.info(
         "admin_deleted_user",
         admin_id=admin_user.id,

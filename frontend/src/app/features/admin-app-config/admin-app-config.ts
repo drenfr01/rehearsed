@@ -39,6 +39,7 @@ const AGENT_TYPES: readonly AgentType[] = [
   'voice_ingress',
   'inline_feedback',
   'summary_feedback',
+  'gemini_live',
   'tts',
 ];
 
@@ -68,11 +69,16 @@ const AGENT_LABELS: Record<AgentType, { label: string; description: string; icon
     description: 'Generates the end-of-lesson summary report',
     icon: 'summarize',
   },
+  gemini_live: {
+    label: '1-on-1 Live Voice',
+    description: 'Powers real-time bidirectional voice conversations with a single student',
+    icon: 'record_voice_over',
+  },
   tts: {
     label: 'Classroom TTS',
     description:
       'Synthesizes student speech (Flash Lite for lowest latency, Flash for richer acting)',
-    icon: 'record_voice_over',
+    icon: 'graphic_eq',
   },
 };
 
@@ -121,7 +127,7 @@ export class AdminAppConfig {
       const config = configMap.get(agentType);
       const selectedModelId = config?.llm_model_id ?? null;
       const availableModels = allModels.filter((model) =>
-        model.allowed_agent_types.includes(agentType),
+        model.allowed_agent_types?.length ? model.allowed_agent_types.includes(agentType) : true,
       );
       return {
         agent_type: agentType,

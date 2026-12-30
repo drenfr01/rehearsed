@@ -227,38 +227,45 @@ export function makeAvatars(): AvatarResponse[] {
   ];
 }
 
+const CLASSROOM_AGENT_TYPES: AgentType[] = [
+  'student_agent',
+  'student_choice_agent',
+  'voice_ingress',
+  'inline_feedback',
+  'summary_feedback',
+];
+
 export function makeLlmModels(): LlmModelResponse[] {
-  const textRoles: AgentType[] = [
-    'student_agent',
-    'student_choice_agent',
-    'voice_ingress',
-    'inline_feedback',
-    'summary_feedback',
-  ];
   return [
     {
       id: 1,
       name: 'gemini-helium',
       allowed_thinking_levels: ['minimal', 'low', 'medium', 'high'] satisfies ThinkingLevel[],
-      allowed_agent_types: textRoles,
+      allowed_agent_types: CLASSROOM_AGENT_TYPES,
     },
     {
       id: 2,
       name: 'gemini-4-neon',
       allowed_thinking_levels: ['low', 'medium', 'high'] satisfies ThinkingLevel[],
-      allowed_agent_types: textRoles,
+      allowed_agent_types: CLASSROOM_AGENT_TYPES,
     },
     {
       id: 3,
-      name: 'gemini-3.8-flash-lite-tts',
-      allowed_thinking_levels: ['minimal'] satisfies ThinkingLevel[],
-      allowed_agent_types: ['tts'] satisfies AgentType[],
+      name: 'gemini-live-1',
+      allowed_thinking_levels: ['minimal', 'low', 'medium', 'high'] satisfies ThinkingLevel[],
+      allowed_agent_types: ['gemini_live'],
     },
     {
       id: 4,
+      name: 'gemini-3.8-flash-lite-tts',
+      allowed_thinking_levels: ['minimal'] satisfies ThinkingLevel[],
+      allowed_agent_types: ['tts'],
+    },
+    {
+      id: 5,
       name: 'gemini-3.8-flash-tts',
       allowed_thinking_levels: ['minimal'] satisfies ThinkingLevel[],
-      allowed_agent_types: ['tts'] satisfies AgentType[],
+      allowed_agent_types: ['tts'],
     },
   ];
 }
@@ -301,8 +308,14 @@ export function makeDefaultAgentLlmConfigs(): AgentLlmConfigResponse[] {
       thinking_level: 'medium',
     },
     {
-      agent_type: 'tts',
+      agent_type: 'gemini_live',
       llm_model_id: 3,
+      llm_model_name: 'gemini-live-1',
+      thinking_level: 'minimal',
+    },
+    {
+      agent_type: 'tts',
+      llm_model_id: 4,
       llm_model_name: 'gemini-3.8-flash-lite-tts',
       thinking_level: 'minimal',
     },

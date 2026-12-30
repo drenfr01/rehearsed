@@ -152,6 +152,24 @@ def _build_log_handlers() -> list[logging.Handler]:
     return handlers
 
 
+_NOISY_THIRD_PARTY_LOGGERS: tuple[str, ...] = (
+    "websockets",
+    "google_adk",
+    "google_genai",
+    "httpcore",
+    "httpx",
+    "urllib3",
+)
+
+
+def _quiet_noisy_loggers() -> None:
+    """Keep verbose third-party transport/SDK loggers at INFO or higher during DEBUG runs."""
+    for logger_name in _NOISY_THIRD_PARTY_LOGGERS:
+        third_party_logger = logging.getLogger(logger_name)
+        if third_party_logger.level == logging.NOTSET or third_party_logger.level < logging.INFO:
+            third_party_logger.setLevel(logging.INFO)
+
+
 def setup_logging() -> None:
     """Configure structlog with different formatters based on environment.
 
@@ -172,6 +190,7 @@ def setup_logging() -> None:
         level=settings.LOG_LEVEL,
         handlers=handlers,
     )
+    _quiet_noisy_loggers()
 
     # Configure structlog based on environment
     if settings.LOG_FORMAT == "console":

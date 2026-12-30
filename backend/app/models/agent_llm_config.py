@@ -21,6 +21,7 @@ class AgentType(StrEnum):
     VOICE_INGRESS = "voice_ingress"
     INLINE_FEEDBACK = "inline_feedback"
     SUMMARY_FEEDBACK = "summary_feedback"
+    GEMINI_LIVE = "gemini_live"
     TTS = "tts"
 
 
@@ -39,7 +40,7 @@ TTS_MODEL_NAMES: tuple[str, ...] = (
     "gemini-3.8-flash-tts",
 )
 
-_TEXT_AGENT_TYPES: tuple[AgentType, ...] = (
+_CLASSROOM_AGENT_TYPES: tuple[AgentType, ...] = (
     AgentType.STUDENT_AGENT,
     AgentType.STUDENT_CHOICE_AGENT,
     AgentType.VOICE_INGRESS,
@@ -61,12 +62,21 @@ MODEL_ALLOWED_THINKING_LEVELS: dict[str, tuple[ThinkingLevel, ...]] = {
         ThinkingLevel.XHIGH,
     ),
     "gemini-decision-2": (ThinkingLevel.MINIMAL,),
+    "gemini-live-1": (
+        ThinkingLevel.MINIMAL,
+        ThinkingLevel.LOW,
+        ThinkingLevel.MEDIUM,
+        ThinkingLevel.HIGH,
+    ),
     "gemini-3.8-flash-lite-tts": (ThinkingLevel.MINIMAL,),
     "gemini-3.8-flash-tts": (ThinkingLevel.MINIMAL,),
 }
 
 MODEL_ALLOWED_AGENT_TYPES: dict[str, tuple[AgentType, ...]] = {
+    "gemini-helium": _CLASSROOM_AGENT_TYPES,
+    "gemini-4-neon": _CLASSROOM_AGENT_TYPES,
     "gemini-decision-2": (AgentType.STUDENT_CHOICE_AGENT,),
+    "gemini-live-1": (AgentType.GEMINI_LIVE,),
     "gemini-3.8-flash-lite-tts": (AgentType.TTS,),
     "gemini-3.8-flash-tts": (AgentType.TTS,),
 }
@@ -83,21 +93,27 @@ def get_allowed_thinking_levels(model_name: str) -> tuple[ThinkingLevel, ...]:
     return MODEL_ALLOWED_THINKING_LEVELS.get(model_name, DEFAULT_ALLOWED_THINKING_LEVELS)
 
 
+def supports_live_thinking_level(model_name: str) -> bool:
+    """Return True when a Gemini Live model accepts custom ``thinking_level`` config."""
+    return model_name.strip().lower() in MODEL_ALLOWED_THINKING_LEVELS
+
+
 def get_allowed_agent_types(model_name: str) -> tuple[AgentType, ...]:
     """Return the allowed AgentType roles for ``model_name``."""
+    if model_name in MODEL_ALLOWED_AGENT_TYPES:
+        return MODEL_ALLOWED_AGENT_TYPES[model_name]
     normalized = model_name.strip().lower()
-    allowed = MODEL_ALLOWED_AGENT_TYPES.get(model_name)
-    if allowed is not None:
-        return allowed
     if normalized.startswith("gemini-decision"):
         return (AgentType.STUDENT_CHOICE_AGENT,)
+    if "-live" in normalized:
+        return (AgentType.GEMINI_LIVE,)
     if normalized.endswith("-tts") or "-tts-" in normalized:
         return (AgentType.TTS,)
-    return _TEXT_AGENT_TYPES
+    return _CLASSROOM_AGENT_TYPES
 
 
 def validate_model_for_agent_type(model_name: str, agent_type: AgentType) -> None:
-    """Reject models that are incompatible with ``agent_type`` (e.g. Decisions or TTS models)."""
+    """Reject models that are not supported for the target agent role."""
     allowed_roles = get_allowed_agent_types(model_name)
     if agent_type not in allowed_roles:
         allowed_names = [role.value for role in allowed_roles]

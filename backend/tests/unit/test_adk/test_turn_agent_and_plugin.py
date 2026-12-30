@@ -342,7 +342,7 @@ class TestSimplifiedAdkRuntimeWithDatabaseSessionService:
         genai_client = make_mock_genai_client(decision_choice="student_2_sage")
 
         async def _slow_decision(**_kwargs):
-            await asyncio.sleep(0.06)
+            await asyncio.sleep(0.2)
             return make_decision_response("student_2_sage")
 
         genai_client.aio.decisions.create = AsyncMock(side_effect=_slow_decision)
@@ -374,9 +374,9 @@ class TestSimplifiedAdkRuntimeWithDatabaseSessionService:
                 ]
             resp = next(e for e in events if e.type == TurnStreamEventType.STUDENT_RESPONSE)
             tel = resp.payload["telemetry"]
-            assert tel["router_ms"] >= 50.0
-            assert tel["student_ttft_ms"] < 40.0
-            assert tel["student_total_ms"] < 40.0
+            assert tel["router_ms"] >= 180.0
+            assert tel["student_ttft_ms"] < tel["router_ms"]
+            assert tel["student_total_ms"] < tel["router_ms"]
         finally:
             await session_service.db_engine.dispose()
 

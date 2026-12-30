@@ -10,7 +10,7 @@ describe('AdminAppConfig', () => {
   let fixture: ComponentFixture<AdminAppConfig>;
   let httpTesting: HttpTestingController;
 
-  const textRoles = [
+  const classroomRoles = [
     'student_agent',
     'student_choice_agent',
     'voice_ingress',
@@ -23,22 +23,28 @@ describe('AdminAppConfig', () => {
       id: 1,
       name: 'gemini-helium',
       allowed_thinking_levels: ['minimal', 'low', 'medium', 'high'],
-      allowed_agent_types: textRoles,
+      allowed_agent_types: classroomRoles,
     },
     {
       id: 2,
       name: 'gemini-4-neon',
       allowed_thinking_levels: ['low', 'medium', 'high', 'xhigh'],
-      allowed_agent_types: textRoles,
+      allowed_agent_types: classroomRoles,
     },
     {
       id: 3,
+      name: 'gemini-live-1',
+      allowed_thinking_levels: ['minimal', 'low', 'medium', 'high'],
+      allowed_agent_types: ['gemini_live'],
+    },
+    {
+      id: 4,
       name: 'gemini-3.8-flash-lite-tts',
       allowed_thinking_levels: ['minimal'],
       allowed_agent_types: ['tts'],
     },
     {
-      id: 4,
+      id: 5,
       name: 'gemini-3.8-flash-tts',
       allowed_thinking_levels: ['minimal'],
       allowed_agent_types: ['tts'],
@@ -77,8 +83,14 @@ describe('AdminAppConfig', () => {
       thinking_level: 'medium',
     },
     {
-      agent_type: 'tts',
+      agent_type: 'gemini_live',
       llm_model_id: 3,
+      llm_model_name: 'gemini-live-1',
+      thinking_level: 'minimal',
+    },
+    {
+      agent_type: 'tts',
+      llm_model_id: 4,
       llm_model_name: 'gemini-3.8-flash-lite-tts',
       thinking_level: 'minimal',
     },
@@ -114,18 +126,23 @@ describe('AdminAppConfig', () => {
     expect(component).toBeTruthy();
   });
 
-  it('should load models and all 6 agent configs including voice_ingress and tts', async () => {
+  it('should load models and all 7 agent configs with role-scoped available models', async () => {
     await flushInit();
-    expect(component.llmModels().length).toBe(4);
-    expect(component.displayRows().length).toBe(6);
+    expect(component.llmModels().length).toBe(5);
+    expect(component.displayRows().length).toBe(7);
     expect(component.displayRows().map((r) => r.agent_type)).toEqual([
       'student_agent',
       'student_choice_agent',
       'voice_ingress',
       'inline_feedback',
       'summary_feedback',
+      'gemini_live',
       'tts',
     ]);
+    const liveRow = component.displayRows().find((r) => r.agent_type === 'gemini_live')!;
+    expect(liveRow.availableModels.map((m) => m.name)).toEqual(['gemini-live-1']);
+    expect(liveRow.allowedThinkingLevels).toEqual(['minimal', 'low', 'medium', 'high']);
+
     const ttsRow = component.displayRows().find((r) => r.agent_type === 'tts')!;
     expect(ttsRow.supportsThinking).toBeFalse();
     expect(ttsRow.availableModels.map((m) => m.name)).toEqual([
@@ -143,23 +160,44 @@ describe('AdminAppConfig', () => {
   it('should switch Classroom TTS between Flash Lite and Flash models', async () => {
     await flushInit();
     const ttsRow = component.displayRows().find((r) => r.agent_type === 'tts')!;
-    component.onModelChange(ttsRow, 4);
+    component.onModelChange(ttsRow, 5);
 
     const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-config`);
     expect(req.request.method).toBe('POST');
     expect(req.request.body).toEqual({
       agent_type: 'tts',
-      llm_model_id: 4,
+      llm_model_id: 5,
       thinking_level: 'minimal',
     });
     req.flush({
       agent_type: 'tts',
-      llm_model_id: 4,
+      llm_model_id: 5,
       llm_model_name: 'gemini-3.8-flash-tts',
       thinking_level: 'minimal',
     });
     const updated = component.displayRows().find((r) => r.agent_type === 'tts')!;
-    expect(updated.selectedModelId).toBe(4);
+    expect(updated.selectedModelId).toBe(5);
+  });
+
+  it('should persist thinking level change for gemini_live', async () => {
+    await flushInit();
+    const liveRow = component.displayRows().find((r) => r.agent_type === 'gemini_live')!;
+    component.onThinkingLevelChange(liveRow, 'medium');
+
+    const req = httpTesting.expectOne(`${environment.baseUrl}/api/v1/llm-config`);
+    expect(req.request.body).toEqual({
+      agent_type: 'gemini_live',
+      llm_model_id: 3,
+      thinking_level: 'medium',
+    });
+    req.flush({
+      agent_type: 'gemini_live',
+      llm_model_id: 3,
+      llm_model_name: 'gemini-live-1',
+      thinking_level: 'medium',
+    });
+    const updatedRow = component.displayRows().find((r) => r.agent_type === 'gemini_live')!;
+    expect(updatedRow.selectedThinkingLevel).toBe('medium');
   });
 
   it('should clamp thinking level when switching to a model that disallows minimal', async () => {

@@ -36,10 +36,10 @@ eval-golden:
 	uv run python -m evals.golden --backend langgraph
 
 lint:
-	uv run ruff check app tests evals scripts/export_openapi.py migrations/env.py
+	uv run ruff check app tests evals scripts/export_openapi.py scripts/run_e2e_server.py migrations/env.py
 
 format:
-	uv run ruff format app tests evals scripts/export_openapi.py migrations/env.py
+	uv run ruff format app tests evals scripts/export_openapi.py scripts/run_e2e_server.py migrations/env.py
 
 migrate:
 	uv run alembic upgrade head

@@ -93,7 +93,7 @@ async function setupAppConfigMocks(
 }
 
 test.describe('Admin App Config (models & thinking_level clamping/rollback)', () => {
-  test('renders all 5 roles, clamps thinking_level on model switch, and persists direct thinking_level updates', async ({
+  test('renders all 6 roles, clamps thinking_level on model switch, and persists direct thinking_level updates', async ({
     page,
   }) => {
     const state = await setupAppConfigMocks(page);
@@ -105,6 +105,7 @@ test.describe('Admin App Config (models & thinking_level clamping/rollback)', ()
       'Voice Ingress',
       'Inline Feedback',
       'Summary Feedback',
+      '1-on-1 Live Voice',
     ]) {
       await expect(configCard(page, label)).toBeVisible();
     }

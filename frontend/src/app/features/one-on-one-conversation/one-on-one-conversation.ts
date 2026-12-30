@@ -123,11 +123,15 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     }
   }
 
-  toggleMic() {
+  async toggleMic() {
     if (this.isRecording()) {
       this.geminiLive.stopRecording();
-    } else {
-      this.geminiLive.startRecording();
+      return;
+    }
+    try {
+      await this.geminiLive.startRecording();
+    } catch {
+      // errors are surfaced via geminiLive.error signal
     }
   }
 

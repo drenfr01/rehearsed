@@ -20,10 +20,10 @@ from slowapi.errors import RateLimitExceeded
 
 from app.api.v1.api import api_router
 from app.api.v1.deps import create_artifact_service, text_to_speech_service, voice_designer_service
-from app.core.adk.models import build_vertex_client
+from app.core.adk.models import build_live_client, build_vertex_client
 from app.core.adk.session_service import create_adk_session_service
 from app.core.adk.telemetry import setup_adk_telemetry
-from app.core.config import Environment, settings
+from app.core.config import Environment, GeminiLiveBackend, settings
 from app.core.limiter import limiter
 from app.core.logging import logger
 from app.core.metrics import setup_metrics
@@ -61,11 +61,22 @@ def _init_tts_service(app: FastAPI) -> None:
     app.state.voice_designer_service = GeminiVoiceDesignService(genai_client=tts_client)
 
 
+def _init_live_clients() -> dict[GeminiLiveBackend, object]:
+    """Initialize shared Gemini Live clients for every backend with credentials."""
+    clients: dict[GeminiLiveBackend, object] = {}
+    if settings.GOOGLE_CLOUD_PROJECT:
+        clients[GeminiLiveBackend.VERTEXAI] = build_live_client(backend=GeminiLiveBackend.VERTEXAI)
+    if settings.GEMINI_LIVE_API_KEY:
+        clients[GeminiLiveBackend.AI_STUDIO] = build_live_client(backend=GeminiLiveBackend.AI_STUDIO)
+    return clients
+
+
 async def _init_lifespan_clients(app: FastAPI):
-    """Initialize ADK session service, shared GenAI client, and TTS service once."""
+    """Initialize ADK session service, shared GenAI clients, and TTS services once."""
     app.state.adk_session_service = None
     app.state.adk_engine = None
     app.state.genai_client = None
+    app.state.live_genai_clients = {}
     if settings.ENVIRONMENT == Environment.TEST:
         _init_tts_service(app)
         return None
@@ -80,6 +91,7 @@ async def _init_lifespan_clients(app: FastAPI):
         app.state.adk_engine = adk_engine
     if settings.GOOGLE_CLOUD_PROJECT:
         app.state.genai_client = build_vertex_client()
+    app.state.live_genai_clients = _init_live_clients()
     _init_tts_service(app)
     return adk_engine
 
@@ -110,8 +122,10 @@ async def lifespan(app: FastAPI):
     adk_engine = await _init_lifespan_clients(app)
     yield
     await background_task_registry.drain()
-    await _close_genai_client(app.state.tts_genai_client)
-    await _close_genai_client(app.state.genai_client)
+    await _close_genai_client(getattr(app.state, "tts_genai_client", None))
+    await _close_genai_client(getattr(app.state, "genai_client", None))
+    for live_client in getattr(app.state, "live_genai_clients", {}).values():
+        await _close_genai_client(live_client)
     if adk_engine is not None:
         await adk_engine.dispose()
     await database_service.dispose_async()

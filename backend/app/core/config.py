@@ -168,7 +168,7 @@ class Settings:
         self.LLM_HTTP_RETRY_ATTEMPTS = int(os.getenv("LLM_HTTP_RETRY_ATTEMPTS", "2"))
         self.GEMINI_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "gemini-live-1")
         self.GEMINI_LIVE_BACKEND = GeminiLiveBackend(
-            os.getenv("GEMINI_LIVE_BACKEND", GeminiLiveBackend.AI_STUDIO.value).strip().lower()
+            os.getenv("GEMINI_LIVE_BACKEND", GeminiLiveBackend.VERTEXAI.value).strip().lower()
         )
         self.GEMINI_LIVE_API_KEY = os.getenv("GEMINI_LIVE_API_KEY", self.LLM_API_KEY)
         self.GEMINI_LIVE_LOCATION = os.getenv("GEMINI_LIVE_LOCATION", "us-central1")

@@ -4,11 +4,13 @@ import {
   CapturedSnapshot,
   FreehandStroke,
   WhiteboardAction,
+  WhiteboardCommand,
   WhiteboardConflictDetail,
   WhiteboardElement,
   WhiteboardStateResponse,
   WhiteboardTurnPayload,
   WhiteboardUpdateEventPayload,
+  WhiteboardViewState,
 } from '@core/models/whiteboard.model';
 import {
   capFreehandStrokes,
@@ -19,57 +21,123 @@ import { Observable, tap } from 'rxjs';
 import { environment } from '../../../environments/environment';
 
 interface BoardSnapshot {
-  elements: WhiteboardElement[];
-  freehandStrokes: FreehandStroke[];
-  pendingTeacherOps: WhiteboardAction[];
-  focusedElementId: string | null;
-  freehandChanged: boolean;
+  readonly elements: WhiteboardElement[];
+  readonly freehandStrokes: FreehandStroke[];
+  readonly pendingTeacherOps: WhiteboardAction[];
+  readonly focusedElementId: string | null;
+  readonly freehandChanged: boolean;
+}
+
+interface WhiteboardState {
+  readonly present: BoardSnapshot;
+  readonly past: readonly BoardSnapshot[];
+  readonly future: readonly BoardSnapshot[];
+  readonly boardVersion: number;
+  readonly narratedBoard: string;
+  readonly conflictNotice: string;
 }
 
 const MAX_UNDO_HISTORY = 30;
+
+const EMPTY_SNAPSHOT: BoardSnapshot = {
+  elements: [],
+  freehandStrokes: [],
+  pendingTeacherOps: [],
+  focusedElementId: null,
+  freehandChanged: false,
+};
+
+const INITIAL_STATE: WhiteboardState = {
+  present: EMPTY_SNAPSHOT,
+  past: [],
+  future: [],
+  boardVersion: 0,
+  narratedBoard: '',
+  conflictNotice: '',
+};
 
 @Injectable({
   providedIn: 'root',
 })
 export class WhiteboardService {
   private readonly http = inject(HttpClient);
+  private readonly _state = signal<WhiteboardState>(INITIAL_STATE);
 
-  private readonly _boardVersion = signal(0);
-  private readonly _elements = signal<WhiteboardElement[]>([]);
-  private readonly _freehandStrokes = signal<FreehandStroke[]>([]);
-  private readonly _pendingTeacherOps = signal<WhiteboardAction[]>([]);
-  private readonly _focusedElementId = signal<string | null>(null);
-  private readonly _narratedBoard = signal('');
-  private readonly _freehandChanged = signal(false);
-  private readonly _conflictNotice = signal('');
-  private readonly _undoStack = signal<BoardSnapshot[]>([]);
-  private readonly _redoStack = signal<BoardSnapshot[]>([]);
+  readonly boardVersion = computed(() => this._state().boardVersion);
+  readonly elements = computed(() => this._state().present.elements);
+  readonly freehandStrokes = computed(() => this._state().present.freehandStrokes);
+  readonly pendingTeacherOps = computed(() => this._state().present.pendingTeacherOps);
+  readonly focusedElementId = computed(() => this._state().present.focusedElementId);
+  readonly narratedBoard = computed(() => this._state().narratedBoard);
+  readonly freehandChanged = computed(() => this._state().present.freehandChanged);
+  readonly conflictNotice = computed(() => this._state().conflictNotice);
+  readonly canUndo = computed(() => this._state().past.length > 0);
+  readonly canRedo = computed(() => this._state().future.length > 0);
 
-  readonly boardVersion = this._boardVersion.asReadonly();
-  readonly elements = this._elements.asReadonly();
-  readonly freehandStrokes = this._freehandStrokes.asReadonly();
-  readonly pendingTeacherOps = this._pendingTeacherOps.asReadonly();
-  readonly focusedElementId = this._focusedElementId.asReadonly();
-  readonly narratedBoard = this._narratedBoard.asReadonly();
-  readonly freehandChanged = this._freehandChanged.asReadonly();
-  readonly conflictNotice = this._conflictNotice.asReadonly();
-  readonly canUndo = computed(() => this._undoStack().length > 0);
-  readonly canRedo = computed(() => this._redoStack().length > 0);
+  readonly viewState = computed<WhiteboardViewState>(() => {
+    const state = this._state();
+    return {
+      boardVersion: state.boardVersion,
+      narratedBoard: state.narratedBoard,
+      canUndo: state.past.length > 0,
+      canRedo: state.future.length > 0,
+      conflictNotice: state.conflictNotice,
+    };
+  });
+
+  dispatch(command: WhiteboardCommand): void {
+    switch (command.type) {
+      case 'addStroke':
+        this.addFreehandStroke(command.stroke);
+        break;
+      case 'stampGroup':
+        this.stampEqualGroup(command.itemCount, command.label);
+        break;
+      case 'stampLine':
+        this.stampLinearEquation(command.slope, command.yIntercept, command.label);
+        break;
+      case 'pinElement':
+        this.pinElement(command.elementId);
+        break;
+      case 'labelElement':
+        this.labelElement(command.elementId, command.label);
+        break;
+      case 'eraseElement':
+        this.eraseElement(command.elementId);
+        break;
+      case 'eraseStroke':
+        this.eraseStroke(command.strokeId);
+        break;
+      case 'clearBoard':
+        this.clearBoard();
+        break;
+      case 'undo':
+        this.undo();
+        break;
+      case 'redo':
+        this.redo();
+        break;
+    }
+  }
 
   loadState(runId: string): Observable<WhiteboardStateResponse> {
     const url = `${environment.baseUrl}/api/v1/sessions/${encodeURIComponent(runId)}/whiteboard`;
     return this.http.get<WhiteboardStateResponse>(url).pipe(
       tap((state) => {
-        this._boardVersion.set(state.board_version);
-        this._elements.set(state.elements ?? []);
-        this._freehandStrokes.set(state.freehand_strokes ?? []);
-        this._narratedBoard.set(state.narrated_board ?? '');
-        this._pendingTeacherOps.set([]);
-        this._focusedElementId.set(null);
-        this._freehandChanged.set(false);
-        this._conflictNotice.set('');
-        this._undoStack.set([]);
-        this._redoStack.set([]);
+        this._state.set({
+          present: {
+            elements: state.elements ?? [],
+            freehandStrokes: state.freehand_strokes ?? [],
+            pendingTeacherOps: [],
+            focusedElementId: null,
+            freehandChanged: false,
+          },
+          past: [],
+          future: [],
+          boardVersion: state.board_version,
+          narratedBoard: state.narrated_board ?? '',
+          conflictNotice: '',
+        });
       }),
     );
   }
@@ -84,165 +152,204 @@ export class WhiteboardService {
       });
       return;
     }
-    this._boardVersion.set(payload.board_version);
-    this._elements.set(payload.elements);
-    this._freehandStrokes.set(payload.freehand_strokes);
-    this._narratedBoard.set(payload.narrated_board);
-    this._focusedElementId.set(payload.focused_element_id ?? null);
-    this._pendingTeacherOps.set([]);
-    this._freehandChanged.set(false);
-    this._conflictNotice.set('');
-    this._undoStack.set([]);
-    this._redoStack.set([]);
+    this._state.set({
+      present: {
+        elements: payload.elements,
+        freehandStrokes: payload.freehand_strokes,
+        pendingTeacherOps: [],
+        focusedElementId: payload.focused_element_id ?? null,
+        freehandChanged: false,
+      },
+      past: [],
+      future: [],
+      boardVersion: payload.board_version,
+      narratedBoard: payload.narrated_board,
+      conflictNotice: '',
+    });
   }
 
   syncBoardVersion(version: number | undefined): void {
     if (typeof version === 'number' && Number.isFinite(version) && version >= 0) {
-      this._boardVersion.set(version);
+      this._state.update((state) => ({ ...state, boardVersion: version }));
     }
   }
 
   reconcileConflict(detail: WhiteboardConflictDetail): void {
-    const serverStrokeIds = new Set(detail.freehand_strokes.map((s) => s.id));
-    const unsavedLocal = this._freehandStrokes().filter((s) => !serverStrokeIds.has(s.id));
-    this._boardVersion.set(detail.board_version);
-    this._elements.set(detail.elements);
-    this._freehandStrokes.set(capFreehandStrokes([...detail.freehand_strokes, ...unsavedLocal]));
-    this._conflictNotice.set(
-      'Board updated from server. Your unsent marks were kept—please submit again.',
-    );
+    this._state.update((state) => {
+      const serverStrokeIds = new Set(detail.freehand_strokes.map((s) => s.id));
+      const unsavedLocal = state.present.freehandStrokes.filter((s) => !serverStrokeIds.has(s.id));
+      return {
+        ...state,
+        boardVersion: detail.board_version,
+        conflictNotice:
+          'Board updated from server. Your unsent marks were kept—please submit again.',
+        present: {
+          ...state.present,
+          elements: detail.elements,
+          freehandStrokes: capFreehandStrokes([...detail.freehand_strokes, ...unsavedLocal]),
+        },
+      };
+    });
   }
 
   addFreehandStroke(stroke: FreehandStroke): void {
-    this.pushUndoSnapshot();
     const simplified: FreehandStroke = {
       ...stroke,
       points: simplifyPolylineRdp(stroke.points ?? []),
     };
-    this._freehandStrokes.update((strokes) => capFreehandStrokes([...strokes, simplified]));
-    this._freehandChanged.set(true);
+    this.mutatePresent((present) => ({
+      ...present,
+      freehandStrokes: capFreehandStrokes([...present.freehandStrokes, simplified]),
+      freehandChanged: true,
+    }));
   }
 
   eraseStroke(strokeId: string): void {
-    this.pushUndoSnapshot();
-    this._freehandStrokes.update((strokes) => strokes.filter((s) => s.id !== strokeId));
-    this._freehandChanged.set(true);
+    this.mutatePresent((present) => ({
+      ...present,
+      freehandStrokes: present.freehandStrokes.filter((s) => s.id !== strokeId),
+      freehandChanged: true,
+    }));
   }
 
   eraseElement(elementId: string): void {
-    this.pushUndoSnapshot();
-    this._elements.update((els) => els.filter((el) => el.id !== elementId));
-    this._pendingTeacherOps.update((ops) => [...ops, { action: 'erase', element_id: elementId }]);
-    if (this._focusedElementId() === elementId) {
-      this._focusedElementId.set(null);
-    }
+    this.mutatePresent((present) => ({
+      ...present,
+      elements: present.elements.filter((el) => el.id !== elementId),
+      pendingTeacherOps: [...present.pendingTeacherOps, { action: 'erase', element_id: elementId }],
+      focusedElementId: present.focusedElementId === elementId ? null : present.focusedElementId,
+    }));
   }
 
   stampEqualGroup(itemCount: number, label: string): void {
-    this.pushUndoSnapshot();
     const id = generateLocalElementId('group');
-    const groupNumber = this._elements().filter((el) => el.kind === 'equal_groups').length + 1;
-    const trimmed = label.trim() || `Group ${groupNumber}`;
     const count = Math.max(1, Math.min(50, Math.round(itemCount)));
-    const nextTurn = this._boardVersion() + 1;
-    const element: WhiteboardElement = {
-      id,
-      kind: 'equal_groups',
-      created_by: 'teacher',
-      created_at_turn: nextTurn,
-      last_modified_by: 'teacher',
-      last_modified_at_turn: nextTurn,
-      params: { item_count: count, label: trimmed },
-    };
-    this._elements.update((els) => [...els, element]);
-    this._pendingTeacherOps.update((ops) => [
-      ...ops,
-      { action: 'add_group', element_id: id, item_count: count, label: trimmed },
-    ]);
+    this.mutatePresent((present, state) => {
+      const groupNumber = present.elements.filter((el) => el.kind === 'equal_groups').length + 1;
+      const trimmed = label.trim() || `Group ${groupNumber}`;
+      const nextTurn = state.boardVersion + 1;
+      const element: WhiteboardElement = {
+        id,
+        kind: 'equal_groups',
+        created_by: 'teacher',
+        created_at_turn: nextTurn,
+        last_modified_by: 'teacher',
+        last_modified_at_turn: nextTurn,
+        params: { item_count: count, label: trimmed },
+      };
+      return {
+        ...present,
+        elements: [...present.elements, element],
+        pendingTeacherOps: [
+          ...present.pendingTeacherOps,
+          { action: 'add_group', element_id: id, item_count: count, label: trimmed },
+        ],
+      };
+    });
   }
 
   stampLinearEquation(slope: number, yIntercept: number, label: string): void {
-    this.pushUndoSnapshot();
     const id = generateLocalElementId('line');
     const trimmed = label.trim() || `y = ${slope}x + ${yIntercept}`;
-    const nextTurn = this._boardVersion() + 1;
-    const element: WhiteboardElement = {
-      id,
-      kind: 'coordinate_plane',
-      created_by: 'teacher',
-      created_at_turn: nextTurn,
-      last_modified_by: 'teacher',
-      last_modified_at_turn: nextTurn,
-      params: { slope, y_intercept: yIntercept, label: trimmed },
-    };
-    this._elements.update((els) => [...els, element]);
-    this._pendingTeacherOps.update((ops) => [
-      ...ops,
-      {
-        action: 'plot_linear_equation',
-        element_id: id,
-        slope,
-        y_intercept: yIntercept,
-        label: trimmed,
-      },
-    ]);
+    this.mutatePresent((present, state) => {
+      const nextTurn = state.boardVersion + 1;
+      const element: WhiteboardElement = {
+        id,
+        kind: 'coordinate_plane',
+        created_by: 'teacher',
+        created_at_turn: nextTurn,
+        last_modified_by: 'teacher',
+        last_modified_at_turn: nextTurn,
+        params: { slope, y_intercept: yIntercept, label: trimmed },
+      };
+      return {
+        ...present,
+        elements: [...present.elements, element],
+        pendingTeacherOps: [
+          ...present.pendingTeacherOps,
+          {
+            action: 'plot_linear_equation',
+            element_id: id,
+            slope,
+            y_intercept: yIntercept,
+            label: trimmed,
+          },
+        ],
+      };
+    });
   }
 
   labelElement(elementId: string, label: string): void {
     const trimmed = label.trim();
     if (!trimmed) return;
-    this.pushUndoSnapshot();
-    this._elements.update((els) =>
-      els.map((el) =>
+    this.mutatePresent((present) => ({
+      ...present,
+      elements: present.elements.map((el) =>
         el.id === elementId ? { ...el, params: { ...(el.params ?? {}), label: trimmed } } : el,
       ),
-    );
-    this._pendingTeacherOps.update((ops) => [
-      ...ops,
-      { action: 'label_element', element_id: elementId, label: trimmed },
-    ]);
+      pendingTeacherOps: [
+        ...present.pendingTeacherOps,
+        { action: 'label_element', element_id: elementId, label: trimmed },
+      ],
+    }));
   }
 
   pinElement(elementId: string | null): void {
-    this._focusedElementId.update((current) => (current === elementId ? null : elementId));
+    this._state.update((state) => ({
+      ...state,
+      present: {
+        ...state.present,
+        focusedElementId: state.present.focusedElementId === elementId ? null : elementId,
+      },
+    }));
   }
 
   clearBoard(): void {
-    this.pushUndoSnapshot();
-    this._elements.set([]);
-    this._freehandStrokes.set([]);
-    this._focusedElementId.set(null);
-    this._pendingTeacherOps.set([{ action: 'clear_board' }]);
-    this._freehandChanged.set(true);
+    this.mutatePresent(() => ({
+      elements: [],
+      freehandStrokes: [],
+      focusedElementId: null,
+      pendingTeacherOps: [{ action: 'clear_board' }],
+      freehandChanged: true,
+    }));
   }
 
   undo(): void {
-    const stack = this._undoStack();
-    if (stack.length === 0) return;
-    const previous = stack[stack.length - 1];
-    this._redoStack.update((redo) => [...redo, this.captureBoardSnapshot()]);
-    this._undoStack.set(stack.slice(0, -1));
-    this.restoreBoardSnapshot(previous);
+    this._state.update((state) => {
+      if (state.past.length === 0) return state;
+      const previous = state.past[state.past.length - 1];
+      return {
+        ...state,
+        present: previous,
+        past: state.past.slice(0, -1),
+        future: [...state.future, state.present],
+      };
+    });
   }
 
   redo(): void {
-    const stack = this._redoStack();
-    if (stack.length === 0) return;
-    const next = stack[stack.length - 1];
-    this._undoStack.update((undo) => [...undo, this.captureBoardSnapshot()]);
-    this._redoStack.set(stack.slice(0, -1));
-    this.restoreBoardSnapshot(next);
+    this._state.update((state) => {
+      if (state.future.length === 0) return state;
+      const next = state.future[state.future.length - 1];
+      return {
+        ...state,
+        present: next,
+        past: [...state.past, state.present],
+        future: state.future.slice(0, -1),
+      };
+    });
   }
 
   buildTurnPayload(captureSnapshot?: () => CapturedSnapshot | null): WhiteboardTurnPayload {
-    const ops = this._pendingTeacherOps();
-    const freehandChanged = this._freehandChanged();
-    const focused = this._focusedElementId();
+    const { present, boardVersion } = this._state();
+    const ops = present.pendingTeacherOps;
+    const freehandChanged = present.freehandChanged;
+    const focused = present.focusedElementId;
     const payload: WhiteboardTurnPayload = {
-      base_version: this._boardVersion(),
+      base_version: boardVersion,
       board_diff: ops,
       freehand_changed: freehandChanged,
-      ...(freehandChanged ? { freehand_strokes: this._freehandStrokes() } : {}),
+      ...(freehandChanged ? { freehand_strokes: present.freehandStrokes } : {}),
       ...(focused ? { focused_element_id: focused } : {}),
     };
     if ((freehandChanged || ops.length > 0) && captureSnapshot) {
@@ -261,42 +368,17 @@ export class WhiteboardService {
   }
 
   reset(): void {
-    this._boardVersion.set(0);
-    this._elements.set([]);
-    this._freehandStrokes.set([]);
-    this._pendingTeacherOps.set([]);
-    this._focusedElementId.set(null);
-    this._narratedBoard.set('');
-    this._freehandChanged.set(false);
-    this._conflictNotice.set('');
-    this._undoStack.set([]);
-    this._redoStack.set([]);
+    this._state.set(INITIAL_STATE);
   }
 
-  private captureBoardSnapshot(): BoardSnapshot {
-    return {
-      elements: this._elements().map((el) => ({ ...el, params: { ...(el.params ?? {}) } })),
-      freehandStrokes: this._freehandStrokes().map((s) => ({
-        ...s,
-        points: [...(s.points ?? [])],
-      })),
-      pendingTeacherOps: this._pendingTeacherOps().map((o) => ({ ...o })),
-      focusedElementId: this._focusedElementId(),
-      freehandChanged: this._freehandChanged(),
-    };
-  }
-
-  private restoreBoardSnapshot(snapshot: BoardSnapshot): void {
-    this._elements.set(snapshot.elements);
-    this._freehandStrokes.set(snapshot.freehandStrokes);
-    this._pendingTeacherOps.set(snapshot.pendingTeacherOps);
-    this._focusedElementId.set(snapshot.focusedElementId);
-    this._freehandChanged.set(snapshot.freehandChanged);
-  }
-
-  private pushUndoSnapshot(): void {
-    const snapshot = this.captureBoardSnapshot();
-    this._undoStack.update((stack) => [...stack.slice(-(MAX_UNDO_HISTORY - 1)), snapshot]);
-    this._redoStack.set([]);
+  private mutatePresent(
+    updater: (present: BoardSnapshot, state: WhiteboardState) => BoardSnapshot,
+  ): void {
+    this._state.update((state) => ({
+      ...state,
+      present: updater(state.present, state),
+      past: [...state.past.slice(-(MAX_UNDO_HISTORY - 1)), state.present],
+      future: [],
+    }));
   }
 }

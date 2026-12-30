@@ -1,5 +1,9 @@
 import { TestBed } from '@angular/core/testing';
-import { FreehandStroke, WhiteboardElement } from '@core/models/whiteboard.model';
+import {
+  WhiteboardCommand,
+  WhiteboardElement,
+  WhiteboardViewState,
+} from '@core/models/whiteboard.model';
 import Konva from 'konva';
 import { WhiteboardComponent } from './whiteboard.component';
 
@@ -26,6 +30,17 @@ function sampleElements(): WhiteboardElement[] {
   ];
 }
 
+function makeViewState(overrides: Partial<WhiteboardViewState> = {}): WhiteboardViewState {
+  return {
+    boardVersion: 0,
+    narratedBoard: '',
+    canUndo: false,
+    canRedo: false,
+    conflictNotice: '',
+    ...overrides,
+  };
+}
+
 function getStage(component: WhiteboardComponent): Konva.Stage {
   return (component as unknown as { stage: Konva.Stage }).stage;
 }
@@ -39,8 +54,10 @@ describe('WhiteboardComponent', () => {
 
   it('renders Konva stage, narrator region, student Rough group at origin, and captures snapshot', () => {
     const fixture = TestBed.createComponent(WhiteboardComponent);
-    fixture.componentRef.setInput('narratedBoard', 'Tank 1 has 3 fish.');
-    fixture.componentRef.setInput('boardVersion', 4);
+    fixture.componentRef.setInput(
+      'viewState',
+      makeViewState({ narratedBoard: 'Tank 1 has 3 fish.', boardVersion: 4 }),
+    );
     fixture.componentRef.setInput('elements', sampleElements());
     fixture.detectChanges();
 
@@ -89,17 +106,17 @@ describe('WhiteboardComponent', () => {
     interceptInput.dispatchEvent(new Event('input'));
     fixture.detectChanges();
 
-    const groups: Array<{ itemCount: number; label: string }> = [];
-    const lines: Array<{ slope: number; yIntercept: number; label: string }> = [];
-    fixture.componentInstance.stampGroup.subscribe((evt) => groups.push(evt));
-    fixture.componentInstance.stampLine.subscribe((evt) => lines.push(evt));
+    const actions: WhiteboardCommand[] = [];
+    fixture.componentInstance.action.subscribe((cmd) => actions.push(cmd));
 
     const buttons = Array.from(host.querySelectorAll('button'));
     buttons.find((b) => b.textContent?.includes('+ Group'))?.click();
     buttons.find((b) => b.textContent?.includes('+ Line'))?.click();
 
-    expect(groups).toEqual([{ itemCount: 50, label: 'Tank A' }]);
-    expect(lines).toEqual([{ slope: -2.5, yIntercept: 4, label: 'Tank A' }]);
+    expect(actions).toEqual([
+      { type: 'stampGroup', itemCount: 50, label: 'Tank A' },
+      { type: 'stampLine', slope: -2.5, yIntercept: 4, label: 'Tank A' },
+    ]);
     fixture.destroy();
   });
 
@@ -108,8 +125,8 @@ describe('WhiteboardComponent', () => {
     fixture.detectChanges();
     const component = fixture.componentInstance;
     const stage = getStage(component);
-    const strokes: FreehandStroke[] = [];
-    component.strokeAdded.subscribe((s) => strokes.push(s));
+    const actions: WhiteboardCommand[] = [];
+    component.action.subscribe((cmd) => actions.push(cmd));
 
     // Switch color swatch -> selects pen tool and updates color
     const host = fixture.nativeElement as HTMLElement;
@@ -136,15 +153,19 @@ describe('WhiteboardComponent', () => {
     stage.fire('pointermove');
     stage.fire('pointerup');
 
-    expect(strokes.length).toBe(1);
-    expect(strokes[0].color).toBe('#0d9488');
-    expect(strokes[0].points?.length).toBeGreaterThanOrEqual(4);
+    expect(actions.length).toBe(1);
+    const first = actions[0];
+    expect(first.type).toBe('addStroke');
+    if (first.type === 'addStroke') {
+      expect(first.stroke.color).toBe('#0d9488');
+      expect(first.stroke.points?.length).toBeGreaterThanOrEqual(4);
+    }
 
     // Single click without drag (< 4 coordinates) is ignored
     ptIndex = 0;
     stage.fire('pointerdown');
     stage.fire('pointerup');
-    expect(strokes.length).toBe(1);
+    expect(actions.length).toBe(1);
 
     // Disabled board blocks drawing
     fixture.componentRef.setInput('disabled', true);
@@ -153,7 +174,7 @@ describe('WhiteboardComponent', () => {
     ptIndex = 2;
     stage.fire('pointermove');
     stage.fire('pointerup');
-    expect(strokes.length).toBe(1);
+    expect(actions.length).toBe(1);
 
     fixture.destroy();
   });
@@ -171,19 +192,13 @@ describe('WhiteboardComponent', () => {
     const host = fixture.nativeElement as HTMLElement;
     const buttons = Array.from(host.querySelectorAll('button'));
 
-    const pinned: Array<string | null> = [];
-    const labeled: Array<{ elementId: string; label: string }> = [];
-    const erasedElements: string[] = [];
-    const erasedStrokes: string[] = [];
-    component.elementPinned.subscribe((id) => pinned.push(id));
-    component.elementLabeled.subscribe((evt) => labeled.push(evt));
-    component.elementErased.subscribe((id) => erasedElements.push(id));
-    component.strokeErased.subscribe((id) => erasedStrokes.push(id));
+    const actions: WhiteboardCommand[] = [];
+    component.action.subscribe((cmd) => actions.push(cmd));
 
     // Keyboard chip with default 'pen' tool pins the element
     const chip = host.querySelector('[data-testid="board-element-el_s1"]') as HTMLButtonElement;
     chip.click();
-    expect(pinned).toEqual(['el_s1']);
+    expect(actions).toEqual([{ type: 'pinElement', elementId: 'el_s1' }]);
 
     // Pin tool via canvas click
     const pinBtn = buttons.find((b) => b.textContent?.includes('Pin'))!;
@@ -191,12 +206,15 @@ describe('WhiteboardComponent', () => {
     fixture.detectChanges();
     expect(pinBtn.getAttribute('aria-pressed')).toBe('true');
     stage.findOne('#el_t1')?.fire('pointerclick');
-    expect(pinned).toEqual(['el_s1', 'el_t1']);
+    expect(actions).toEqual([
+      { type: 'pinElement', elementId: 'el_s1' },
+      { type: 'pinElement', elementId: 'el_t1' },
+    ]);
 
     // Label tool ignores blank draft, emits when non-empty
     buttons.find((b) => b.textContent?.includes('Label'))!.click();
     stage.findOne('#el_s1')?.fire('pointerclick');
-    expect(labeled).toEqual([]);
+    expect(actions.length).toBe(2);
 
     const labelInput = host.querySelector(
       'input[aria-label="Stamp or element label"]',
@@ -204,23 +222,34 @@ describe('WhiteboardComponent', () => {
     labelInput.value = 'Tank Renamed';
     labelInput.dispatchEvent(new Event('input'));
     stage.findOne('#el_s1')?.fire('pointerclick');
-    expect(labeled).toEqual([{ elementId: 'el_s1', label: 'Tank Renamed' }]);
+    expect(actions[2]).toEqual({
+      type: 'labelElement',
+      elementId: 'el_s1',
+      label: 'Tank Renamed',
+    });
 
     // Eraser tool erases element and stroke
     buttons.find((b) => b.textContent?.includes('Erase'))!.click();
     stage.findOne('#el_s1')?.fire('pointerclick');
     stage.findOne('#stroke-1')?.fire('pointerclick');
-    expect(erasedElements).toEqual(['el_s1']);
-    expect(erasedStrokes).toEqual(['stroke-1']);
+    expect(actions.slice(3)).toEqual([
+      { type: 'eraseElement', elementId: 'el_s1' },
+      { type: 'eraseStroke', strokeId: 'stroke-1' },
+    ]);
 
     fixture.destroy();
   });
 
   it('renders conflict banner, imperfections, and emits undo/redo/clear actions', () => {
     const fixture = TestBed.createComponent(WhiteboardComponent);
-    fixture.componentRef.setInput('conflictNotice', 'Board updated from server.');
-    fixture.componentRef.setInput('canUndo', true);
-    fixture.componentRef.setInput('canRedo', true);
+    fixture.componentRef.setInput(
+      'viewState',
+      makeViewState({
+        conflictNotice: 'Board updated from server.',
+        canUndo: true,
+        canRedo: true,
+      }),
+    );
     fixture.componentRef.setInput('focusedElementId', 'el_imp');
     fixture.componentRef.setInput('elements', [
       {
@@ -241,12 +270,8 @@ describe('WhiteboardComponent', () => {
       'Board updated from server.',
     );
 
-    const undoSpy = jasmine.createSpy('undo');
-    const redoSpy = jasmine.createSpy('redo');
-    const clearSpy = jasmine.createSpy('clear');
-    fixture.componentInstance.undoRequested.subscribe(undoSpy);
-    fixture.componentInstance.redoRequested.subscribe(redoSpy);
-    fixture.componentInstance.boardCleared.subscribe(clearSpy);
+    const actions: WhiteboardCommand[] = [];
+    fixture.componentInstance.action.subscribe((cmd) => actions.push(cmd));
 
     (
       host.querySelector('button[aria-label="Undo whiteboard action"]') as HTMLButtonElement
@@ -256,9 +281,7 @@ describe('WhiteboardComponent', () => {
     ).click();
     (host.querySelector('button[aria-label="Clear whiteboard"]') as HTMLButtonElement).click();
 
-    expect(undoSpy).toHaveBeenCalledTimes(1);
-    expect(redoSpy).toHaveBeenCalledTimes(1);
-    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(actions).toEqual([{ type: 'undo' }, { type: 'redo' }, { type: 'clearBoard' }]);
 
     fixture.destroy();
   });

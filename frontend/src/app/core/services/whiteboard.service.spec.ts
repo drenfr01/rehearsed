@@ -168,4 +168,41 @@ describe('WhiteboardService', () => {
     const blob = await promise;
     expect(blob.size).toBe(7);
   });
+
+  it('dispatches discriminated WhiteboardCommand actions and exposes combined viewState', () => {
+    service.dispatch({ type: 'stampGroup', itemCount: 4, label: 'Dispatched Group' });
+    const id = service.elements()[0].id;
+    service.dispatch({ type: 'labelElement', elementId: id, label: 'Renamed' });
+    service.dispatch({ type: 'pinElement', elementId: id });
+    service.dispatch({
+      type: 'addStroke',
+      stroke: { id: 'st-d1', color: '#111', width: 3, points: [0, 0, 10, 10] },
+    });
+
+    expect(service.viewState()).toEqual({
+      boardVersion: 0,
+      narratedBoard: '',
+      canUndo: true,
+      canRedo: false,
+      conflictNotice: '',
+    });
+    expect(service.elements()[0].params?.label).toBe('Renamed');
+    expect(service.focusedElementId()).toBe(id);
+
+    service.dispatch({ type: 'eraseStroke', strokeId: 'st-d1' });
+    expect(service.freehandStrokes()).toEqual([]);
+
+    service.dispatch({ type: 'undo' });
+    expect(service.viewState().canRedo).toBeTrue();
+    service.dispatch({ type: 'redo' });
+
+    service.dispatch({ type: 'eraseElement', elementId: id });
+    expect(service.elements()).toEqual([]);
+
+    service.dispatch({ type: 'stampLine', slope: 2, yIntercept: 1, label: 'L1' });
+    expect(service.elements().length).toBe(1);
+
+    service.dispatch({ type: 'clearBoard' });
+    expect(service.elements()).toEqual([]);
+  });
 });

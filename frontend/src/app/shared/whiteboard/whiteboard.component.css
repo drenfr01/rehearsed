@@ -8,66 +8,6 @@
   padding: 10px;
 }
 
-.whiteboard-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.tool-group,
-.color-swatches,
-.stamp-group,
-.history-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.active-tool {
-  border-color: #0d9488;
-  background: #ccfbf1;
-  color: #0f766e;
-}
-
-.swatch-btn {
-  width: 22px;
-  height: 22px;
-  border-radius: 999px;
-  border: 2px solid transparent;
-  cursor: pointer;
-}
-
-.active-swatch {
-  border-color: #0f172a;
-  box-shadow: 0 0 0 2px #e2e8f0;
-}
-
-.toolbar-input {
-  width: 96px;
-  padding: 4px 8px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  font-size: 13px;
-}
-
-.toolbar-num {
-  width: 52px;
-  padding: 4px 6px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  font-size: 13px;
-}
-
-.version-badge {
-  font-size: 12px;
-  font-weight: 600;
-  color: #475569;
-  padding: 2px 6px;
-  background: #e2e8f0;
-  border-radius: 6px;
-}
-
 .conflict-banner {
   display: flex;
   align-items: center;

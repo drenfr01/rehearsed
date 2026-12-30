@@ -12,14 +12,14 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { MatTooltipModule } from '@angular/material/tooltip';
 import {
   CapturedSnapshot,
   FreehandStroke,
+  WhiteboardCommand,
   WhiteboardElement,
   WhiteboardTool,
+  WhiteboardViewState,
 } from '@core/models/whiteboard.model';
 import {
   WHITEBOARD_LOGICAL_HEIGHT,
@@ -31,63 +31,47 @@ import {
   renderWhiteboardBackground,
   renderWhiteboardScene,
 } from '@shared/whiteboard/whiteboard-renderer.util';
+import {
+  PEN_COLORS,
+  WhiteboardToolbarComponent,
+} from '@shared/whiteboard/whiteboard-toolbar/whiteboard-toolbar.component';
 import Konva from 'konva';
 
-interface PenColorSwatch {
-  readonly hex: string;
-  readonly label: string;
-}
-
-const PEN_COLORS: readonly PenColorSwatch[] = [
-  { hex: '#1e293b', label: 'Slate' },
-  { hex: '#0d9488', label: 'Teal' },
-  { hex: '#e11d48', label: 'Coral' },
-];
+const DEFAULT_VIEW_STATE: WhiteboardViewState = {
+  boardVersion: 0,
+  narratedBoard: '',
+  canUndo: false,
+  canRedo: false,
+  conflictNotice: '',
+};
 
 @Component({
   selector: 'app-whiteboard',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatButtonModule, MatIconModule, MatTooltipModule],
+  imports: [MatIconModule, WhiteboardToolbarComponent],
   templateUrl: './whiteboard.component.html',
   styleUrl: './whiteboard.component.css',
 })
 export class WhiteboardComponent {
   private readonly destroyRef = inject(DestroyRef);
   private readonly stageHost = viewChild.required<ElementRef<HTMLDivElement>>('stageHost');
+  private readonly toolbarRef = viewChild(WhiteboardToolbarComponent);
 
+  readonly viewState = input<WhiteboardViewState>(DEFAULT_VIEW_STATE);
   readonly elements = input<WhiteboardElement[]>([]);
   readonly freehandStrokes = input<FreehandStroke[]>([]);
   readonly focusedElementId = input<string | null>(null);
-  readonly narratedBoard = input<string>('');
-  readonly boardVersion = input<number>(0);
-  readonly canUndo = input<boolean>(false);
-  readonly canRedo = input<boolean>(false);
   readonly disabled = input<boolean>(false);
-  readonly conflictNotice = input<string>('');
   readonly studentColors = input<ReadonlyMap<string, string>>(new Map());
   readonly backgroundImageUrl = input<string | null>(null);
 
-  readonly strokeAdded = output<FreehandStroke>();
-  readonly stampGroup = output<{ itemCount: number; label: string }>();
-  readonly stampLine = output<{ slope: number; yIntercept: number; label: string }>();
-  readonly elementPinned = output<string | null>();
-  readonly elementLabeled = output<{ elementId: string; label: string }>();
-  readonly elementErased = output<string>();
-  readonly strokeErased = output<string>();
-  readonly boardCleared = output<void>();
-  readonly undoRequested = output<void>();
-  readonly redoRequested = output<void>();
+  readonly action = output<WhiteboardCommand>();
 
-  protected readonly penColors = PEN_COLORS;
   protected readonly activeTool = signal<WhiteboardTool>('pen');
   protected readonly activePenColor = signal<string>(PEN_COLORS[0].hex);
-  protected readonly labelDraft = signal<string>('');
-  protected readonly groupCountDraft = signal<number>(3);
-  protected readonly slopeDraft = signal<number>(1);
-  protected readonly interceptDraft = signal<number>(0);
 
   protected readonly statusSummary = computed(
-    () => this.narratedBoard() || 'Whiteboard is ready for drawings and math stamps.',
+    () => this.viewState().narratedBoard || 'Whiteboard is ready for drawings and math stamps.',
   );
 
   private stage: Konva.Stage | null = null;
@@ -137,53 +121,14 @@ export class WhiteboardComponent {
     });
   }
 
-  protected selectTool(tool: WhiteboardTool): void {
-    this.activeTool.set(tool);
-  }
-
-  protected selectPenColor(color: string): void {
-    this.activePenColor.set(color);
-    this.activeTool.set('pen');
-  }
-
-  protected onLabelInput(event: Event): void {
-    this.labelDraft.set((event.target as HTMLInputElement).value);
-  }
-
-  protected onGroupCountInput(event: Event): void {
-    const val = Number((event.target as HTMLInputElement).value);
-    this.groupCountDraft.set(Number.isFinite(val) ? Math.max(1, Math.min(50, Math.round(val))) : 3);
-  }
-
-  protected onSlopeInput(event: Event): void {
-    const val = Number((event.target as HTMLInputElement).value);
-    this.slopeDraft.set(Number.isFinite(val) ? val : 0);
-  }
-
-  protected onInterceptInput(event: Event): void {
-    const val = Number((event.target as HTMLInputElement).value);
-    this.interceptDraft.set(Number.isFinite(val) ? val : 0);
-  }
-
-  protected onStampGroup(): void {
-    this.stampGroup.emit({
-      itemCount: this.groupCountDraft(),
-      label: this.labelDraft().trim(),
-    });
-  }
-
-  protected onStampLine(): void {
-    this.stampLine.emit({
-      slope: this.slopeDraft(),
-      yIntercept: this.interceptDraft(),
-      label: this.labelDraft().trim(),
-    });
+  protected onToolbarAction(command: WhiteboardCommand): void {
+    this.action.emit(command);
   }
 
   protected onKeyboardElementAction(elementId: string): void {
     if (this.disabled()) return;
     if (this.activeTool() === 'pen') {
-      this.elementPinned.emit(elementId);
+      this.action.emit({ type: 'pinElement', elementId });
       return;
     }
     this.handleElementClick(elementId);
@@ -249,7 +194,7 @@ export class WhiteboardComponent {
       onElementClick: (elementId) => this.handleElementClick(elementId),
       onStrokeClick: (strokeId) => {
         if (!this.disabled() && this.activeTool() === 'eraser') {
-          this.strokeErased.emit(strokeId);
+          this.action.emit({ type: 'eraseStroke', strokeId });
         }
       },
     });
@@ -259,13 +204,13 @@ export class WhiteboardComponent {
     if (this.disabled()) return;
     const tool = this.activeTool();
     if (tool === 'pin') {
-      this.elementPinned.emit(elementId);
+      this.action.emit({ type: 'pinElement', elementId });
     } else if (tool === 'eraser') {
-      this.elementErased.emit(elementId);
+      this.action.emit({ type: 'eraseElement', elementId });
     } else if (tool === 'label') {
-      const text = this.labelDraft().trim();
+      const text = this.toolbarRef()?.labelText() ?? '';
       if (text) {
-        this.elementLabeled.emit({ elementId, label: text });
+        this.action.emit({ type: 'labelElement', elementId, label: text });
       }
     }
   }
@@ -312,11 +257,14 @@ export class WhiteboardComponent {
     this.activeStrokeLine = null;
     this.activeStrokePoints = [];
     if (rawPoints.length < 4) return;
-    this.strokeAdded.emit({
-      id: `stroke_${Date.now()}_${++this.strokeSeq}`,
-      color: this.activePenColor(),
-      width: 3.5,
-      points: simplifyPolylineRdp(rawPoints),
+    this.action.emit({
+      type: 'addStroke',
+      stroke: {
+        id: `stroke_${Date.now()}_${++this.strokeSeq}`,
+        color: this.activePenColor(),
+        width: 3.5,
+        points: simplifyPolylineRdp(rawPoints),
+      },
     });
   }
 }

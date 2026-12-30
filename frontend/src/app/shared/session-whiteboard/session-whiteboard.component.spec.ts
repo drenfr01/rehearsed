@@ -68,4 +68,32 @@ describe('SessionWhiteboardComponent', () => {
     expect(failedSpy).toHaveBeenCalledOnceWith('Server offline');
     fixture.destroy();
   });
+
+  it('cancels an in-flight GET /whiteboard request when runId changes', () => {
+    const fixture = TestBed.createComponent(SessionWhiteboardComponent);
+    fixture.componentRef.setInput('runId', 'run-first');
+    fixture.detectChanges();
+
+    const firstReq = httpMock.expectOne((r) =>
+      r.url.includes('/api/v1/sessions/run-first/whiteboard'),
+    );
+
+    fixture.componentRef.setInput('runId', 'run-second');
+    fixture.detectChanges();
+
+    expect(firstReq.cancelled).toBeTrue();
+    const secondReq = httpMock.expectOne((r) =>
+      r.url.includes('/api/v1/sessions/run-second/whiteboard'),
+    );
+    secondReq.flush({
+      run_id: 'run-second',
+      board_version: 5,
+      elements: [],
+      freehand_strokes: [],
+      narrated_board: 'Second run.',
+    });
+
+    expect(whiteboardService.boardVersion()).toBe(5);
+    fixture.destroy();
+  });
 });

@@ -1,0 +1,137 @@
+<div class="whiteboard-toolbar" role="toolbar" aria-label="Whiteboard tools">
+  <div class="tool-group">
+    <button
+      mat-stroked-button
+      type="button"
+      [class.active-tool]="activeTool() === 'pen'"
+      [attr.aria-pressed]="activeTool() === 'pen'"
+      [disabled]="disabled()"
+      (click)="selectTool('pen')"
+      matTooltip="Freehand pen"
+    >
+      <mat-icon>edit</mat-icon>
+      Pen
+    </button>
+    <button
+      mat-stroked-button
+      type="button"
+      [class.active-tool]="activeTool() === 'pin'"
+      [attr.aria-pressed]="activeTool() === 'pin'"
+      [disabled]="disabled()"
+      (click)="selectTool('pin')"
+      matTooltip="Pin or highlight an element for the next turn"
+    >
+      <mat-icon>push_pin</mat-icon>
+      Pin
+    </button>
+    <button
+      mat-stroked-button
+      type="button"
+      [class.active-tool]="activeTool() === 'label'"
+      [attr.aria-pressed]="activeTool() === 'label'"
+      [disabled]="disabled()"
+      (click)="selectTool('label')"
+      matTooltip="Click an element to apply the label text"
+    >
+      <mat-icon>label</mat-icon>
+      Label
+    </button>
+    <button
+      mat-stroked-button
+      type="button"
+      [class.active-tool]="activeTool() === 'eraser'"
+      [attr.aria-pressed]="activeTool() === 'eraser'"
+      [disabled]="disabled()"
+      (click)="selectTool('eraser')"
+      matTooltip="Erase an element or ink stroke"
+    >
+      <mat-icon>auto_fix_normal</mat-icon>
+      Erase
+    </button>
+  </div>
+
+  <div class="color-swatches" role="group" aria-label="Pen colors">
+    @for (swatch of penColors; track swatch.hex) {
+      <button
+        type="button"
+        class="swatch-btn"
+        [style.background-color]="swatch.hex"
+        [class.active-swatch]="activePenColor() === swatch.hex"
+        [attr.aria-pressed]="activePenColor() === swatch.hex"
+        [disabled]="disabled()"
+        [attr.aria-label]="'Select ' + swatch.label + ' pen color'"
+        (click)="selectPenColor(swatch.hex)"
+      ></button>
+    }
+  </div>
+
+  <div class="stamp-group">
+    <input
+      type="text"
+      class="toolbar-input"
+      placeholder="Label"
+      [formField]="stampForm.label"
+      aria-label="Stamp or element label"
+    />
+    <input
+      type="number"
+      class="toolbar-num"
+      [formField]="stampForm.groupCount"
+      aria-label="Equal group item count"
+    />
+    <button mat-stroked-button type="button" [disabled]="disabled()" (click)="onStampGroup()">
+      + Group
+    </button>
+    <input
+      type="number"
+      step="0.5"
+      class="toolbar-num"
+      [formField]="stampForm.slope"
+      aria-label="Line slope"
+    />
+    <input
+      type="number"
+      step="1"
+      class="toolbar-num"
+      [formField]="stampForm.intercept"
+      aria-label="Line y-intercept"
+    />
+    <button mat-stroked-button type="button" [disabled]="disabled()" (click)="onStampLine()">
+      + Line
+    </button>
+  </div>
+
+  <div class="history-group">
+    <button
+      mat-icon-button
+      type="button"
+      [disabled]="disabled() || !canUndo()"
+      (click)="onUndo()"
+      matTooltip="Undo"
+      aria-label="Undo whiteboard action"
+    >
+      <mat-icon>undo</mat-icon>
+    </button>
+    <button
+      mat-icon-button
+      type="button"
+      [disabled]="disabled() || !canRedo()"
+      (click)="onRedo()"
+      matTooltip="Redo"
+      aria-label="Redo whiteboard action"
+    >
+      <mat-icon>redo</mat-icon>
+    </button>
+    <button
+      mat-icon-button
+      type="button"
+      [disabled]="disabled()"
+      (click)="onClear()"
+      matTooltip="Clear board"
+      aria-label="Clear whiteboard"
+    >
+      <mat-icon>delete_outline</mat-icon>
+    </button>
+    <span class="version-badge" data-testid="whiteboard-version">v{{ boardVersion() }}</span>
+  </div>
+</div>

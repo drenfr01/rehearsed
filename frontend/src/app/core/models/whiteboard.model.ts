@@ -9,6 +9,31 @@ export type { FreehandStroke, WhiteboardAction, WhiteboardElement, WhiteboardSta
 
 export type WhiteboardTool = 'pen' | 'pin' | 'eraser' | 'label';
 
+export interface WhiteboardViewState {
+  readonly boardVersion: number;
+  readonly narratedBoard: string;
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  readonly conflictNotice: string;
+}
+
+export type WhiteboardCommand =
+  | { readonly type: 'addStroke'; readonly stroke: FreehandStroke }
+  | { readonly type: 'stampGroup'; readonly itemCount: number; readonly label: string }
+  | {
+      readonly type: 'stampLine';
+      readonly slope: number;
+      readonly yIntercept: number;
+      readonly label: string;
+    }
+  | { readonly type: 'pinElement'; readonly elementId: string | null }
+  | { readonly type: 'labelElement'; readonly elementId: string; readonly label: string }
+  | { readonly type: 'eraseElement'; readonly elementId: string }
+  | { readonly type: 'eraseStroke'; readonly strokeId: string }
+  | { readonly type: 'clearBoard' }
+  | { readonly type: 'undo' }
+  | { readonly type: 'redo' };
+
 export interface WhiteboardTurnPayload {
   base_version: number;
   board_diff: WhiteboardAction[];

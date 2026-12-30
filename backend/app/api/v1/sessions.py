@@ -18,6 +18,7 @@ from app.api.v1.deps import (
     get_summary_feedback_deps,
     get_turn_execution_deps,
 )
+from app.core.adk.live_orchestrator import safe_agent_name
 from app.core.adk.summary_feedback import SessionSummaryRequest
 from app.core.config import settings
 from app.core.limiter import limiter
@@ -62,15 +63,18 @@ def _snapshot_scenario_id(run: SimulationSession) -> int:
 
 
 def _snapshot_student_names(run: SimulationSession) -> dict[str, str]:
-    """Build ``agent_id -> display_name`` mapping from a run's frozen snapshot."""
+    """Build ``agent_id / live_agent_name -> display_name`` mapping from a run's frozen snapshot."""
     agents = (run.scenario_snapshot or {}).get("agents")
     if not isinstance(agents, list):
         return {}
-    return {
-        str(agent["id"]): str(agent["name"])
-        for agent in agents
-        if isinstance(agent, dict) and agent.get("id") and agent.get("name")
-    }
+    names: dict[str, str] = {}
+    for agent in agents:
+        if not isinstance(agent, dict) or not agent.get("id") or not agent.get("name"):
+            continue
+        display_name = str(agent["name"])
+        names[str(agent["id"])] = display_name
+        names.setdefault(safe_agent_name(display_name), display_name)
+    return names
 
 
 async def _get_owned_run_with_access(uow: UnitOfWork, run_id: str, user_id: int) -> SimulationSession:

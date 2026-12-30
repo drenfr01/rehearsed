@@ -7,15 +7,16 @@ short-lived auth resolution across API routes.
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, WebSocket
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google import genai
 from google.adk.artifacts import BaseArtifactService, GcsArtifactService, InMemoryArtifactService
 from google.adk.sessions import BaseSessionService, InMemorySessionService
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.adk.live_orchestrator import ADKLiveOrchestrator
 from app.core.adk.orchestrator import ADKClassroomOrchestrator, ADKOrchestratorDeps
 from app.core.adk.summary_feedback import generate_adk_summary_feedback
 from app.core.config import Environment, settings
@@ -150,25 +151,37 @@ def get_artifact_service(request: Request) -> BaseArtifactService:
     return service
 
 
+def _get_adk_session_service(app_state: Any) -> BaseSessionService:
+    """Return the lifespan-managed ADK session service across HTTP and WebSocket routes."""
+    session_service: BaseSessionService | None = getattr(app_state, "adk_session_service", None)
+    if session_service is None:
+        if settings.ENVIRONMENT == Environment.TEST:
+            session_service = InMemorySessionService()
+            app_state.adk_session_service = session_service
+        else:
+            raise HTTPException(status_code=503, detail="ADK session service is not initialized")
+    return session_service
+
+
 def get_classroom_orchestrator(
     request: Request,
     db: DatabaseService = Depends(get_database_service),
 ) -> ClassroomOrchestrator:
     """Provide an ADK classroom orchestrator wired strictly from lifespan ``app.state`` singletons."""
-    session_service: BaseSessionService | None = getattr(request.app.state, "adk_session_service", None)
-    if session_service is None:
-        if settings.ENVIRONMENT == Environment.TEST:
-            session_service = InMemorySessionService()
-            request.app.state.adk_session_service = session_service
-        else:
-            raise HTTPException(status_code=503, detail="ADK session service is not initialized")
-
+    session_service = _get_adk_session_service(request.app.state)
     deps = ADKOrchestratorDeps(
         database_service=db,
         session_service=session_service,
         genai_client=getattr(request.app.state, "genai_client", None),
     )
     return ADKClassroomOrchestrator(deps)
+
+
+def get_live_orchestrator(websocket: WebSocket) -> ADKLiveOrchestrator:
+    """Provide an ADK Live orchestrator sharing lifespan-managed session and GenAI singletons."""
+    session_service = _get_adk_session_service(websocket.app.state)
+    live_client = getattr(websocket.app.state, "live_genai_client", None)
+    return ADKLiveOrchestrator(session_service=session_service, live_client=live_client)
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,7 +253,7 @@ async def _lookup_auth_context_for_claim(db: DatabaseService, subject: str, toke
     return None
 
 
-async def _resolve_auth_context_from_token(db: DatabaseService, raw_token: str) -> AuthContext | None:
+async def resolve_auth_context_from_token(db: DatabaseService, raw_token: str) -> AuthContext | None:
     """Verify any supported JWT and resolve its AuthContext, returning None for invalid tokens."""
     try:
         token = sanitize_string(raw_token)
@@ -308,7 +321,7 @@ async def get_current_auth_context(
     db: DatabaseService = Depends(get_database_service),
 ) -> AuthContext:
     """Resolve an AuthContext from either a user token or a session token in a short-lived session."""
-    auth_context = await _resolve_auth_context_from_token(db, credentials.credentials)
+    auth_context = await resolve_auth_context_from_token(db, credentials.credentials)
     if auth_context is None:
         raise unauthorized_exception()
     return auth_context

@@ -34,6 +34,7 @@ function createFixture(queryParams: Record<string, string>) {
     'disconnected',
   );
   const errorSig = signal('');
+  const runIdSig = signal<string | null>('live-run-1');
 
   const geminiSpy = jasmine.createSpyObj<GeminiLiveService>(
     'GeminiLiveService',
@@ -50,6 +51,7 @@ function createFixture(queryParams: Record<string, string>) {
       isRecording: isRecordingSig,
       connectionState: connectionStateSig,
       error: errorSig,
+      runId: runIdSig,
     },
   );
   geminiSpy.connect.and.resolveTo();
@@ -196,7 +198,7 @@ describe('OneOnOneConversation', () => {
     transcriptSig.set([{ role: 'user', text: 'Hello', timestamp: new Date() }]);
 
     await component.endConversation();
-    expect(geminiSpy.generateSummaryFeedback).toHaveBeenCalledWith(1);
+    expect(geminiSpy.generateSummaryFeedback).toHaveBeenCalledWith();
     expect(dialogSpy.open).toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(['/app/one-on-one-setup']);
     httpTesting.verify();

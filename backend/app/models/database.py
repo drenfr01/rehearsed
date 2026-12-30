@@ -8,6 +8,7 @@ from app.models.llm_model import LlmModel
 from app.models.scenario import Scenario
 from app.models.session import Session
 from app.models.simulation import (
+    ActiveLiveConnection,
     InlineFeedbackRecord,
     SimulationSession,
     TurnIdempotency,
@@ -18,6 +19,7 @@ from app.models.thread import Thread
 from app.models.user import User
 
 __all__ = [
+    "ActiveLiveConnection",
     "Agent",
     "AgentLlmConfig",
     "AgentPersonality",

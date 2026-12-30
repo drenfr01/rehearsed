@@ -66,6 +66,7 @@ test.describe('Full-Stack Admin LLM Config & Global Scenario Visibility', () => 
         'Voice Ingress',
         'Inline Feedback',
         'Summary Feedback',
+        '1-on-1 Live Voice',
       ]) {
         await expect(configCard(page, label)).toBeVisible({ timeout: 10000 });
       }

@@ -91,8 +91,10 @@ class TestMainLifespanHelpers:
             patch.object(settings, "ENVIRONMENT", Environment.DEVELOPMENT),
             patch.object(settings, "ALLOW_ADK_ORCHESTRATOR", True),
             patch.object(settings, "GOOGLE_CLOUD_PROJECT", "demo-project"),
+            patch.object(settings, "GEMINI_LIVE_API_KEY", "live-test-key"),
             patch("app.main.create_adk_session_service", return_value=(fake_session_service, fake_engine)),
             patch("app.main.build_vertex_client", return_value=fake_genai),
+            patch("app.main.build_live_client", return_value=fake_genai),
         ):
             engine = await _init_lifespan_clients(test_app)
 
@@ -100,6 +102,7 @@ class TestMainLifespanHelpers:
         assert test_app.state.adk_session_service is fake_session_service
         assert test_app.state.adk_engine is fake_engine
         assert test_app.state.genai_client is fake_genai
+        assert test_app.state.live_genai_client is fake_genai
 
     async def test_lifespan_runs_startup_and_clean_shutdown(self):
         test_app = FastAPI()

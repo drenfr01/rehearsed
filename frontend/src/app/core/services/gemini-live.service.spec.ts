@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { GeminiLiveService } from './gemini-live.service';
 
@@ -7,8 +9,9 @@ class MockWebSocket {
   static instances: MockWebSocket[] = [];
 
   url: string;
+  binaryType = 'blob';
   readyState = 0;
-  sent: string[] = [];
+  sent: Array<string | ArrayBuffer> = [];
   onopen: ((ev: Event) => void) | null = null;
   onmessage: ((ev: MessageEvent) => void) | null = null;
   onerror: ((ev: Event) => void) | null = null;
@@ -20,34 +23,41 @@ class MockWebSocket {
     MockWebSocket.instances.push(this);
   }
 
-  send(data: string) {
+  send(data: string | ArrayBuffer): void {
     this.sent.push(data);
   }
 
-  close() {
+  close(): void {
     this.closed = true;
     this.readyState = MockWebSocket.CLOSED;
     this.onclose?.(new CloseEvent('close'));
   }
 
-  emitOpen() {
+  emitOpen(): void {
     this.readyState = MockWebSocket.OPEN;
     this.onopen?.(new Event('open'));
   }
 
-  emitMessage(payload: unknown) {
+  emitMessage(payload: unknown): void {
     this.onmessage?.(new MessageEvent('message', { data: JSON.stringify(payload) }));
   }
 
-  emitError() {
+  emitBinary(buffer: ArrayBuffer): void {
+    this.onmessage?.(new MessageEvent('message', { data: buffer }));
+  }
+
+  emitError(): void {
     this.onerror?.(new Event('error'));
   }
 }
 
 class MockAudioBufferSourceNode {
   buffer: AudioBuffer | null = null;
+  onended: (() => void) | null = null;
   connect = jasmine.createSpy('connect');
+  disconnect = jasmine.createSpy('disconnect');
   start = jasmine.createSpy('start');
+  stop = jasmine.createSpy('stop');
 }
 
 class MockAudioContext {
@@ -57,6 +67,7 @@ class MockAudioContext {
   sampleRate = 48000;
   destination = {};
   createdSources: MockAudioBufferSourceNode[] = [];
+  resume = jasmine.createSpy('resume').and.resolveTo();
   mediaStreamSource = {
     connect: jasmine.createSpy('connect'),
     disconnect: jasmine.createSpy('disconnect'),
@@ -112,12 +123,16 @@ function stubAudioWorkletNode(
     disconnect: jasmine.Spy;
     port: { onmessage: ((ev: MessageEvent) => void) | null };
   },
-  onConstruct?: (name: string) => void,
+  onConstruct?: (name: string, options?: AudioWorkletNodeOptions) => void,
 ): () => void {
   const win = window as unknown as { AudioWorkletNode?: unknown };
   const original = win.AudioWorkletNode;
-  win.AudioWorkletNode = function (_ctx: AudioContext, name: string) {
-    onConstruct?.(name);
+  win.AudioWorkletNode = function (
+    _ctx: AudioContext,
+    name: string,
+    options?: AudioWorkletNodeOptions,
+  ) {
+    onConstruct?.(name, options);
     return node;
   };
   return () => {
@@ -127,6 +142,7 @@ function stubAudioWorkletNode(
 
 describe('GeminiLiveService', () => {
   let service: GeminiLiveService;
+  let httpMock: HttpTestingController;
   let originalWebSocket: typeof WebSocket;
   let originalAudioContext: typeof AudioContext;
   let cleanups: Array<() => void>;
@@ -141,11 +157,15 @@ describe('GeminiLiveService', () => {
     (window as unknown as { WebSocket: unknown }).WebSocket = MockWebSocket;
     (window as unknown as { AudioContext: unknown }).AudioContext = MockAudioContext;
 
-    TestBed.configureTestingModule({});
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
     service = TestBed.inject(GeminiLiveService);
+    httpMock = TestBed.inject(HttpTestingController);
   });
 
   afterEach(() => {
+    httpMock.verify();
     service.disconnect();
     cleanups.forEach((fn) => fn());
     (window as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
@@ -159,80 +179,77 @@ describe('GeminiLiveService', () => {
     expect(service.transcript()).toEqual([]);
     expect(service.isRecording()).toBeFalse();
     expect(service.error()).toBe('');
+    expect(service.runId()).toBeNull();
   });
 
   describe('connect', () => {
-    it('sets error when no token exists in localStorage', async () => {
-      await service.connect(1, 'agent-1');
+    it('rejects and sets error when no token exists in localStorage', async () => {
+      await expectAsync(service.connect(1, 'agent-1')).toBeRejectedWithError('Not authenticated');
       expect(service.error()).toBe('Not authenticated');
       expect(service.connectionState()).toBe('error');
       expect(MockWebSocket.instances.length).toBe(0);
     });
 
-    it('opens WS with token, sends setup frame, and handles setup_complete', async () => {
-      localStorage.setItem('token', 'tok 123');
+    it('opens WS without query token, sends setup JWT frame, and tracks run_id', async () => {
+      localStorage.setItem('token', 'tok-secret');
       const connectPromise = service.connect(7, 'student-a');
 
-      expect(MockWebSocket.instances.length).toBe(1);
       const ws = MockWebSocket.instances[0];
-      expect(ws.url).toContain('/api/v1/gemini-live/ws?token=tok%20123');
-      expect(service.connectionState()).toBe('connecting');
+      expect(ws.url).toContain('/api/v1/gemini-live/ws');
+      expect(ws.url).not.toContain('token=');
+      expect(ws.binaryType).toBe('arraybuffer');
 
       ws.emitOpen();
-      expect(JSON.parse(ws.sent[0])).toEqual({
+      expect(JSON.parse(String(ws.sent[0]))).toEqual({
         type: 'setup',
+        token: 'tok-secret',
         scenario_id: 7,
         agent_id: 'student-a',
       });
 
-      ws.emitMessage({ type: 'setup_complete', initial_prompt: 'Welcome class!' });
+      ws.emitMessage({
+        type: 'setup_complete',
+        run_id: 'live-run-42',
+        initial_prompt: 'Welcome class!',
+      });
       await connectPromise;
 
       expect(service.connectionState()).toBe('connected');
-      expect(service.transcript().length).toBe(1);
-      expect(service.transcript()[0].role).toBe('user');
+      expect(service.runId()).toBe('live-run-42');
       expect(service.transcript()[0].text).toBe('Welcome class!');
     });
 
-    it('accumulates transcript chunks and splits turns on turn_complete', async () => {
+    it('plays binary PCM downlink frames and stops immediately on interrupted', async () => {
       localStorage.setItem('token', 'tok');
       const p = service.connect(1, 'agent-1');
       const ws = MockWebSocket.instances[0];
       ws.emitOpen();
-      ws.emitMessage({ type: 'setup_complete' });
-      await p;
-
-      ws.emitMessage({ type: 'transcript_user', text: 'Hello ' });
-      ws.emitMessage({ type: 'transcript_user', text: 'Maya' });
-      ws.emitMessage({ type: 'transcript_agent', text: 'Hi ' });
-      ws.emitMessage({ type: 'transcript_agent', text: 'teacher!' });
-      ws.emitMessage({ type: 'turn_complete' });
-      ws.emitMessage({ type: 'transcript_user', text: 'Next question' });
-
-      const entries = service.transcript();
-      expect(entries.length).toBe(3);
-      expect(entries[0].text).toBe('Hello Maya');
-      expect(entries[1].text).toBe('Hi teacher!');
-      expect(entries[2].text).toBe('Next question');
-    });
-
-    it('schedules base64 PCM audio playback on audio frame', async () => {
-      localStorage.setItem('token', 'tok');
-      const p = service.connect(1, 'agent-1');
-      const ws = MockWebSocket.instances[0];
-      ws.emitOpen();
-      ws.emitMessage({ type: 'setup_complete' });
+      ws.emitMessage({ type: 'setup_complete', run_id: 'r1' });
       await p;
 
       const pcm = new Int16Array([0, 16384, -16384, 0]);
-      const bytes = new Uint8Array(pcm.buffer);
-      let binary = '';
-      bytes.forEach((b) => (binary += String.fromCharCode(b)));
-      ws.emitMessage({ type: 'audio', data: btoa(binary) });
+      ws.emitBinary(pcm.buffer);
+      ws.emitMessage({ type: 'transcript_agent', text: 'Talking...' });
 
       expect(MockAudioContext.instances.length).toBe(1);
-      expect(MockAudioContext.instances[0].createdSources.length).toBe(1);
-      expect(MockAudioContext.instances[0].createdSources[0].start).toHaveBeenCalled();
+      const source = MockAudioContext.instances[0].createdSources[0];
+      expect(source.start).toHaveBeenCalled();
+
+      ws.emitMessage({ type: 'interrupted' });
+      expect(source.stop).toHaveBeenCalled();
+    });
+
+    it('handles session_ended reason cleanly', async () => {
+      localStorage.setItem('token', 'tok');
+      const p = service.connect(1, 'agent-1');
+      const ws = MockWebSocket.instances[0];
+      ws.emitOpen();
+      ws.emitMessage({ type: 'setup_complete', run_id: 'r1' });
+      await p;
+
+      ws.emitMessage({ type: 'session_ended', reason: 'idle_timeout' });
+      expect(service.connectionState()).toBe('disconnected');
+      expect(service.error()).toContain('inactivity');
     });
 
     it('surfaces server error frames and rejects on socket error', async () => {
@@ -247,91 +264,106 @@ describe('GeminiLiveService', () => {
       expect(service.connectionState()).toBe('error');
     });
 
-    it('transitions to disconnected and stops recording on socket close', async () => {
+    it('rejects connect promise if socket closes before setup completes', async () => {
       localStorage.setItem('token', 'tok');
       const p = service.connect(1, 'agent-1');
       const ws = MockWebSocket.instances[0];
       ws.emitOpen();
-      ws.emitMessage({ type: 'setup_complete' });
-      await p;
-
+      ws.emitMessage({ type: 'error', message: 'Maximum concurrent live sessions reached' });
       ws.close();
-      expect(service.connectionState()).toBe('disconnected');
-      expect(service.isRecording()).toBeFalse();
-    });
-  });
 
-  describe('sendText and disconnect', () => {
-    it('ignores sendText when socket is null or not open', () => {
-      expect(() => service.sendText('hello')).not.toThrow();
-      expect(service.transcript()).toEqual([]);
+      await expectAsync(p).toBeRejectedWithError('Maximum concurrent live sessions reached');
+      expect(service.connectionState()).toBe('error');
     });
 
-    it('sends text frame and appends transcript entry when open', async () => {
+    it('replaces streaming transcript deltas when is_final=true arrives instead of doubling text', async () => {
       localStorage.setItem('token', 'tok');
       const p = service.connect(1, 'agent-1');
       const ws = MockWebSocket.instances[0];
       ws.emitOpen();
-      ws.emitMessage({ type: 'setup_complete' });
+      ws.emitMessage({ type: 'setup_complete', run_id: 'r1' });
       await p;
 
-      service.sendText('How did you get 4?');
-      expect(JSON.parse(ws.sent[1])).toEqual({ type: 'text', content: 'How did you get 4?' });
-      expect(service.transcript()[0].text).toBe('How did you get 4?');
+      ws.emitMessage({ type: 'transcript_agent', text: 'Hi ', is_final: false });
+      ws.emitMessage({ type: 'transcript_agent', text: 'teacher!', is_final: false });
+      ws.emitMessage({ type: 'transcript_agent', text: 'Hi teacher!', is_final: true });
+      ws.emitMessage({ type: 'turn_complete' });
 
-      service.disconnect();
-      expect(JSON.parse(ws.sent[2])).toEqual({ type: 'end' });
-      expect(ws.closed).toBeTrue();
-      expect(service.connectionState()).toBe('disconnected');
+      expect(service.transcript().map((e) => `${e.role}:${e.text}`)).toEqual(['agent:Hi teacher!']);
+
+      ws.emitMessage({ type: 'transcript_user', text: 'What is ', is_final: false });
+      ws.emitMessage({ type: 'transcript_user', text: '12 / 3?', is_final: false });
+      ws.emitMessage({ type: 'transcript_user', text: 'What is 12 / 3?', is_final: true });
+      ws.emitMessage({ type: 'turn_complete' });
+
+      expect(service.transcript().map((e) => `${e.role}:${e.text}`)).toEqual([
+        'agent:Hi teacher!',
+        'user:What is 12 / 3?',
+      ]);
+    });
+
+    it('ignores delayed onclose from a previous socket after reconnecting', async () => {
+      localStorage.setItem('token', 'tok');
+      const p1 = service.connect(1, 'agent-1');
+      const ws1 = MockWebSocket.instances[0];
+      // Simulate real browser behavior where close() fires onclose asynchronously.
+      ws1.close = () => {
+        ws1.closed = true;
+        ws1.readyState = MockWebSocket.CLOSED;
+      };
+      ws1.emitOpen();
+      ws1.emitMessage({ type: 'setup_complete', run_id: 'r1', initial_prompt: 'Hello' });
+      await p1;
+
+      const p2 = service.connect(1, 'agent-1', 'r1');
+      const ws2 = MockWebSocket.instances[1];
+      ws2.emitOpen();
+      ws2.emitMessage({ type: 'setup_complete', run_id: 'r1' });
+      await p2;
+
+      // Delayed close from stale ws1 must NOT clobber ws2 state or transcript.
+      ws1.onclose?.(new CloseEvent('close'));
+
+      expect(service.connectionState()).toBe('connected');
+      expect(service.runId()).toBe('r1');
+      expect(service.transcript().map((e) => e.text)).toEqual(['Hello']);
     });
   });
 
   describe('generateSummaryFeedback', () => {
-    it('POSTs filtered transcript with Bearer token and returns feedback', async () => {
-      localStorage.setItem('token', 'fb-tok');
-      service.transcript.set([
-        { role: 'user', text: 'Hello class', timestamp: new Date() },
-        { role: 'agent', text: '   ', timestamp: new Date() },
-        { role: 'agent', text: 'Hi teacher', timestamp: new Date() },
-      ]);
-
-      const fetchSpy = spyOn(window, 'fetch').and.resolveTo(
-        new Response(JSON.stringify({ summary_feedback: 'Great lesson!' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
-
-      const result = await service.generateSummaryFeedback(3);
-      expect(result).toBe('Great lesson!');
-
-      const [url, init] = fetchSpy.calls.mostRecent().args;
-      expect(String(url)).toContain('/api/v1/gemini-live/summary-feedback');
-      expect((init?.headers as Record<string, string>)['Authorization']).toBe('Bearer fb-tok');
-      expect(JSON.parse(String(init?.body))).toEqual({
-        scenario_id: 3,
-        transcript: [
-          { role: 'user', text: 'Hello class' },
-          { role: 'agent', text: 'Hi teacher' },
-        ],
-      });
-    });
-
-    it('throws when summary feedback response is not ok', async () => {
-      spyOn(window, 'fetch').and.resolveTo(new Response('error', { status: 500 }));
-      await expectAsync(service.generateSummaryFeedback(3)).toBeRejectedWithError(
-        'Feedback request failed: 500',
+    it('throws when no active runId exists', async () => {
+      await expectAsync(service.generateSummaryFeedback()).toBeRejectedWithError(
+        'No active live simulation run',
       );
     });
-  });
 
-  describe('startRecording', () => {
-    it('captures microphone stream, wires AudioWorkletNode, and streams PCM16 frames', async () => {
+    it('POSTs empty body to unified sessions summary-feedback endpoint', async () => {
       localStorage.setItem('token', 'tok');
       const p = service.connect(1, 'agent-1');
       const ws = MockWebSocket.instances[0];
       ws.emitOpen();
-      ws.emitMessage({ type: 'setup_complete' });
+      ws.emitMessage({ type: 'setup_complete', run_id: 'run-live-99' });
+      await p;
+
+      const feedbackPromise = service.generateSummaryFeedback();
+      const req = httpMock.expectOne((r) =>
+        r.url.includes('/api/v1/sessions/run-live-99/summary-feedback'),
+      );
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body).toEqual({});
+      req.flush({ run_id: 'run-live-99', summary_feedback: 'Great 1-on-1!' });
+
+      expect(await feedbackPromise).toBe('Great 1-on-1!');
+    });
+  });
+
+  describe('startRecording', () => {
+    it('captures microphone stream and sends binary PCM16 frames', async () => {
+      localStorage.setItem('token', 'tok');
+      const p = service.connect(1, 'agent-1');
+      const ws = MockWebSocket.instances[0];
+      ws.emitOpen();
+      ws.emitMessage({ type: 'setup_complete', run_id: 'r1' });
       await p;
 
       const mockTrack = { stop: jasmine.createSpy('stop') };
@@ -342,12 +374,14 @@ describe('GeminiLiveService', () => {
       };
 
       let capturedProcessorName = '';
+      let capturedOptions: AudioWorkletNodeOptions | undefined;
       cleanups.push(
         stubMediaDevices(
           jasmine.createSpy('getUserMedia').and.resolveTo({ getTracks: () => [mockTrack] }),
         ),
-        stubAudioWorkletNode(mockWorkletNode, (name) => {
+        stubAudioWorkletNode(mockWorkletNode, (name, options) => {
           capturedProcessorName = name;
+          capturedOptions = options;
         }),
       );
 
@@ -358,13 +392,16 @@ describe('GeminiLiveService', () => {
         new URL('worklets/pcm-processor.js', document.baseURI).href,
       );
       expect(capturedProcessorName).toBe('pcm-processor');
+      expect((capturedOptions?.processorOptions as { chunkMs?: number } | undefined)?.chunkMs).toBe(
+        30,
+      );
 
       mockWorkletNode.port.onmessage!({
         data: new Float32Array([0, 0.5, -0.5, 1, -1]),
       } as MessageEvent);
-      const audioFrame = JSON.parse(ws.sent[ws.sent.length - 1]);
-      expect(audioFrame.type).toBe('audio');
-      expect(typeof audioFrame.data).toBe('string');
+      const lastFrame = ws.sent[ws.sent.length - 1];
+      expect(lastFrame instanceof ArrayBuffer).toBeTrue();
+      expect((lastFrame as ArrayBuffer).byteLength).toBe(10);
 
       service.stopRecording();
       expect(mockTrack.stop).toHaveBeenCalled();
@@ -378,6 +415,36 @@ describe('GeminiLiveService', () => {
 
       await expectAsync(service.startRecording()).toBeRejectedWithError('denied');
       expect(service.error()).toBe('Microphone access denied');
+    });
+
+    it('stops media tracks and closes AudioContext when AudioWorklet loading fails', async () => {
+      const mockTrack = { stop: jasmine.createSpy('stop') };
+      cleanups.push(
+        stubMediaDevices(
+          jasmine.createSpy('getUserMedia').and.resolveTo({ getTracks: () => [mockTrack] }),
+        ),
+      );
+
+      const originalAddModule = MockAudioContext.prototype;
+      void originalAddModule;
+      const OrigCtx = window.AudioContext;
+      class FailingWorkletAudioContext extends MockAudioContext {
+        override audioWorklet = {
+          addModule: jasmine.createSpy('addModule').and.rejectWith(new Error('worklet failed')),
+        };
+      }
+      (window as unknown as { AudioContext: unknown }).AudioContext = FailingWorkletAudioContext;
+      try {
+        await expectAsync(service.startRecording()).toBeRejectedWithError('worklet failed');
+      } finally {
+        (window as unknown as { AudioContext: unknown }).AudioContext = OrigCtx;
+      }
+
+      expect(mockTrack.stop).toHaveBeenCalled();
+      expect(service.isRecording()).toBeFalse();
+      expect(
+        MockAudioContext.instances[MockAudioContext.instances.length - 1].close,
+      ).toHaveBeenCalled();
     });
   });
 });

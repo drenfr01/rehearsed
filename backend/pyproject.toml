@@ -84,8 +84,6 @@ convention = "google"
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["E402", "F401"]
 "tests/**/*.py" = ["D", "S101", "S105", "S106", "S107", "PLR0913"]
-# Legacy files exceeding max-args; remove as refactored into parameter dataclasses.
-"app/services/gemini_live.py" = ["PLR0913"]
 
 [tool.ty.src]
 # Grandfathered existing files with pre-existing type diagnostics.
@@ -96,16 +94,12 @@ exclude = [
     "app/seed_data/agent_seed_data.py",
     "app/seed_data/feedback_seed_data.py",
     "app/seed_data/scenario_seed_data.py",
-    "app/services/gemini_live.py",
 ]
 
 [tool.complexipy]
 max-complexity-allowed = 15
-# Grandfathered legacy files exceeding cognitive complexity 15; remove as refactored.
-exclude = [
-    "app/api/v1/gemini_live.py",
-    "app/services/gemini_live.py",
-]
+# Zero grandfathered exclusions remain.
+exclude = []
 
 [tool.importlinter]
 root_package = "app"

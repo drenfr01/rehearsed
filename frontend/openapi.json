@@ -359,7 +359,8 @@
           "student_choice_agent",
           "voice_ingress",
           "inline_feedback",
-          "summary_feedback"
+          "summary_feedback",
+          "gemini_live"
         ],
         "title": "AgentType",
         "type": "string"
@@ -947,6 +948,13 @@
       "LlmModelResponse": {
         "description": "Response model for LLM models.",
         "properties": {
+          "allowed_agent_types": {
+            "items": {
+              "$ref": "#/components/schemas/AgentType"
+            },
+            "title": "Allowed Agent Types",
+            "type": "array"
+          },
           "allowed_thinking_levels": {
             "items": {
               "$ref": "#/components/schemas/ThinkingLevel"
@@ -966,7 +974,8 @@
         "required": [
           "id",
           "name",
-          "allowed_thinking_levels"
+          "allowed_thinking_levels",
+          "allowed_agent_types"
         ],
         "title": "LlmModelResponse",
         "type": "object"
@@ -1860,49 +1869,6 @@
         "title": "SimulationSessionSummaryResponse",
         "type": "object"
       },
-      "SummaryFeedbackApiResponse": {
-        "description": "Response model for summary feedback endpoint.",
-        "properties": {
-          "summary_feedback": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SummaryFeedbackResponse"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Summary Feedback"
-          }
-        },
-        "required": [
-          "summary_feedback"
-        ],
-        "title": "SummaryFeedbackApiResponse",
-        "type": "object"
-      },
-      "SummaryFeedbackRequest": {
-        "description": "Request model for summary feedback endpoint.",
-        "properties": {
-          "scenario_id": {
-            "title": "Scenario Id",
-            "type": "integer"
-          },
-          "transcript": {
-            "items": {
-              "$ref": "#/components/schemas/TranscriptMessage"
-            },
-            "title": "Transcript",
-            "type": "array"
-          }
-        },
-        "required": [
-          "scenario_id",
-          "transcript"
-        ],
-        "title": "SummaryFeedbackRequest",
-        "type": "object"
-      },
       "SummaryFeedbackResponse": {
         "description": "Structured coaching summary returned at the end of a practice session.",
         "properties": {
@@ -2026,26 +1992,6 @@
           "expires_at"
         ],
         "title": "TokenResponse",
-        "type": "object"
-      },
-      "TranscriptMessage": {
-        "description": "Message model for Gemini Live conversation transcript.",
-        "properties": {
-          "role": {
-            "description": "'user' or 'agent'",
-            "title": "Role",
-            "type": "string"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "role",
-          "text"
-        ],
-        "title": "TranscriptMessage",
         "type": "object"
       },
       "UserCreate": {
@@ -3748,53 +3694,6 @@
         ]
       }
     },
-    "/api/v1/gemini-live/summary-feedback": {
-      "post": {
-        "description": "Generate summary feedback for a Gemini Live conversation transcript.",
-        "operationId": "gemini_live_get_summary_feedback",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SummaryFeedbackRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SummaryFeedbackApiResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Get Summary Feedback",
-        "tags": [
-          "gemini-live"
-        ]
-      }
-    },
     "/api/v1/health": {
       "get": {
         "description": "Health check endpoint.\n\nReturns:\n    dict: Health status information.",
@@ -3893,7 +3792,7 @@
     },
     "/api/v1/llm-models": {
       "get": {
-        "description": "Get all available LLM models with their supported thinking levels.",
+        "description": "Get all available LLM models with their supported thinking levels and agent roles.",
         "operationId": "llm_models_get_llm_models",
         "responses": {
           "200": {

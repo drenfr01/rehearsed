@@ -34,6 +34,13 @@ class Environment(StrEnum):
     TEST = "test"
 
 
+class GeminiLiveBackend(StrEnum):
+    """API backend selector for 1-on-1 Gemini Live voice sessions."""
+
+    AI_STUDIO = "ai_studio"
+    VERTEXAI = "vertexai"
+
+
 # Determine environment
 def get_environment() -> Environment:
     """Get the current environment.
@@ -159,7 +166,28 @@ class Settings:
         self.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK = int(os.getenv("MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK", "16384"))
         self.LLM_HTTP_TIMEOUT_MS = int(os.getenv("LLM_HTTP_TIMEOUT_MS", "30000"))
         self.LLM_HTTP_RETRY_ATTEMPTS = int(os.getenv("LLM_HTTP_RETRY_ATTEMPTS", "2"))
-        self.GEMINI_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live")
+        self.GEMINI_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "gemini-live-1")
+        self.GEMINI_LIVE_BACKEND = GeminiLiveBackend(
+            os.getenv("GEMINI_LIVE_BACKEND", GeminiLiveBackend.AI_STUDIO.value).strip().lower()
+        )
+        self.GEMINI_LIVE_API_KEY = os.getenv("GEMINI_LIVE_API_KEY", self.LLM_API_KEY)
+        self.GEMINI_LIVE_LOCATION = os.getenv("GEMINI_LIVE_LOCATION", "us-central1")
+        self.GEMINI_LIVE_API_VERSION = os.getenv("GEMINI_LIVE_API_VERSION", "")
+        self.GEMINI_LIVE_LANGUAGE_CODE = os.getenv("GEMINI_LIVE_LANGUAGE_CODE", "en-US")
+        self.GEMINI_LIVE_VAD_SILENCE_MS = int(os.getenv("GEMINI_LIVE_VAD_SILENCE_MS", "450"))
+        self.GEMINI_LIVE_PRE_AUTH_TIMEOUT_SECONDS = float(os.getenv("GEMINI_LIVE_PRE_AUTH_TIMEOUT_SECONDS", "5.0"))
+        self.GEMINI_LIVE_MAX_WS_FRAME_BYTES = int(os.getenv("GEMINI_LIVE_MAX_WS_FRAME_BYTES", str(64 * 1024)))
+        self.GEMINI_LIVE_IDLE_TIMEOUT_SECONDS = float(os.getenv("GEMINI_LIVE_IDLE_TIMEOUT_SECONDS", "300.0"))
+        self.GEMINI_LIVE_MAX_DURATION_SECONDS = float(os.getenv("GEMINI_LIVE_MAX_DURATION_SECONDS", "1800.0"))
+        self.GEMINI_LIVE_HEARTBEAT_INTERVAL_SECONDS = float(
+            os.getenv("GEMINI_LIVE_HEARTBEAT_INTERVAL_SECONDS", "20.0")
+        )
+        self.GEMINI_LIVE_LEASE_TTL_SECONDS = int(os.getenv("GEMINI_LIVE_LEASE_TTL_SECONDS", "60"))
+        self.GEMINI_LIVE_MAX_CONCURRENT_PER_USER = int(os.getenv("GEMINI_LIVE_MAX_CONCURRENT_PER_USER", "2"))
+        self.GEMINI_LIVE_CONNECT_RATE_LIMIT_MAX = int(os.getenv("GEMINI_LIVE_CONNECT_RATE_LIMIT_MAX", "10"))
+        self.GEMINI_LIVE_CONNECT_RATE_LIMIT_WINDOW_SECONDS = int(
+            os.getenv("GEMINI_LIVE_CONNECT_RATE_LIMIT_WINDOW_SECONDS", "60")
+        )
         self.TTS_MODEL = os.getenv("TTS_MODEL", "gemini-3.1-flash-tts-preview")
 
         # ADK Orchestrator Configuration

@@ -92,6 +92,27 @@ def _event_text(event: Event) -> str:
     return extract_non_thought_text(event.content.parts)
 
 
+def _extract_event_messages(event: Event) -> list[dict[str, Any]]:
+    """Extract finalized text or Live voice transcription entries from an ADK event."""
+    if event.partial is True:
+        return []
+    metadata = dict(event.custom_metadata or {})
+    entries: list[dict[str, Any]] = []
+
+    input_tx = getattr(event, "input_transcription", None)
+    if input_tx and input_tx.text and getattr(input_tx, "finished", True) is not False:
+        entries.append({"author": "user", "text": input_tx.text, "metadata": metadata})
+
+    output_tx = getattr(event, "output_transcription", None)
+    if output_tx and output_tx.text and getattr(output_tx, "finished", True) is not False:
+        entries.append({"author": event.author, "text": output_tx.text, "metadata": metadata})
+    elif not entries:
+        text = _event_text(event)
+        if text:
+            entries.append({"author": event.author, "text": text, "metadata": metadata})
+    return entries
+
+
 def _build_user_content(request: TurnRequest) -> types.Content:
     """Construct text-only ``Content`` persisted to ``adk.events`` (raw images stay transient)."""
     parts: list[types.Part] = []
@@ -544,13 +565,12 @@ class ADKClassroomOrchestrator:
         messages: list[SessionMessageEntry] = []
         if session is not None:
             for event in session.events:
-                text = _event_text(event)
-                if text:
+                for entry in _extract_event_messages(event):
                     messages.append(
                         SessionMessageEntry(
-                            author=event.author,
-                            text=text,
-                            metadata=dict(event.custom_metadata or {}),
+                            author=str(entry["author"]),
+                            text=str(entry["text"]),
+                            metadata=dict(entry.get("metadata") or {}),
                         )
                     )
         async with self._db.session() as db_session:

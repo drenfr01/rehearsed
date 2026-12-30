@@ -1,0 +1,298 @@
+"""Google ADK Live orchestration for 1-on-1 bidirectional voice conversations."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from google import genai
+from google.adk.agents import LiveRequestQueue, LlmAgent
+from google.adk.agents.run_config import RunConfig, StreamingMode
+from google.adk.apps.app import App
+from google.adk.events import Event
+from google.adk.models.base_llm import BaseLlm
+from google.adk.runners import Runner
+from google.adk.sessions import BaseSessionService
+from google.genai import types
+
+from app.core.adk.models import ConfiguredGemini, build_thinking_config
+from app.core.adk.orchestrator import ADK_APP_NAME
+from app.core.adk.telemetry import adk_trace_context
+from app.core.config import GeminiLiveBackend, settings
+from app.core.logging import logger
+from app.models.agent_llm_config import ThinkingLevel
+
+_NON_IDENT_RE = re.compile(r"[^a-zA-Z0-9_]+")
+LiveModelFactory = Callable[..., BaseLlm]
+
+
+@dataclass(frozen=True, slots=True)
+class LiveSessionSpec:
+    """Immutable metadata and prompt bundle for a single 1-on-1 Live session."""
+
+    run_id: str
+    user_id: int
+    research_subject_id: str
+    scenario_id: int
+    scenario_name: str
+    agent_id: str
+    agent_name: str
+    system_prompt: str
+    voice_name: str
+    initial_prompt: str
+    resumption_handle: str | None = None
+    model_name: str | None = None
+    thinking_level: ThinkingLevel = ThinkingLevel.MINIMAL
+
+
+@dataclass(frozen=True, slots=True)
+class LiveOutboundFrame:
+    """Single WebSocket frame translated from an ADK Live ``Event``."""
+
+    audio_bytes: bytes | None = None
+    json_payload: dict[str, Any] | None = None
+    resumption_handle: str | None = None
+    is_conversation_activity: bool = False
+
+
+def safe_agent_name(raw_name: str) -> str:
+    """Sanitize a student display name into a valid ADK agent identifier."""
+    cleaned = _NON_IDENT_RE.sub("_", raw_name.strip()).strip("_").lower()
+    if not cleaned:
+        return "student_live_agent"
+    if cleaned[0].isdigit():
+        return f"student_{cleaned}"
+    return cleaned
+
+
+def _build_default_model_factory(live_client: genai.Client | None) -> LiveModelFactory:
+    """Return a model factory reusing a lifespan-shared ``genai.Client`` when available."""
+
+    def _factory(model_name: str | None = None) -> BaseLlm:
+        return ConfiguredGemini.for_live(model=model_name, client=live_client)
+
+    return _factory
+
+
+def build_live_run_config(
+    voice_name: str,
+    *,
+    is_vertexai: bool,
+    resumption_handle: str | None = None,
+) -> RunConfig:
+    """Build an ADK ``RunConfig`` tuned for low-latency BIDI voice with VAD and resumption."""
+    return RunConfig(
+        streaming_mode=StreamingMode.BIDI,
+        response_modalities=[types.Modality.AUDIO],
+        speech_config=types.SpeechConfig(
+            language_code=settings.GEMINI_LIVE_LANGUAGE_CODE,
+            voice_config=types.VoiceConfig(
+                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name),
+            ),
+        ),
+        input_audio_transcription=types.AudioTranscriptionConfig(),
+        output_audio_transcription=types.AudioTranscriptionConfig(),
+        realtime_input_config=types.RealtimeInputConfig(
+            automatic_activity_detection=types.AutomaticActivityDetection(
+                disabled=False,
+                start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH,
+                end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH,
+                silence_duration_ms=settings.GEMINI_LIVE_VAD_SILENCE_MS,
+            )
+        ),
+        context_window_compression=types.ContextWindowCompressionConfig(
+            sliding_window=types.SlidingWindow(),
+        ),
+        # Transparent resumption is supported on Vertex AI only; ADK raises on AI Studio.
+        session_resumption=types.SessionResumptionConfig(
+            handle=resumption_handle,
+            transparent=True if is_vertexai else None,
+        ),
+    )
+
+
+def _extract_content_frames(event: Event, *, has_output_tx: bool) -> list[LiveOutboundFrame]:
+    """Translate inline PCM audio and fallback text parts from an ADK event."""
+    if event.content is None or not event.content.parts:
+        return []
+    frames: list[LiveOutboundFrame] = []
+    is_final = not bool(event.partial)
+    for part in event.content.parts:
+        inline_data = part.inline_data
+        if inline_data is not None and inline_data.data:
+            frames.append(LiveOutboundFrame(audio_bytes=inline_data.data, is_conversation_activity=True))
+        if not has_output_tx and part.text and not getattr(part, "thought", False):
+            frames.append(
+                LiveOutboundFrame(
+                    json_payload={"type": "transcript_agent", "text": part.text, "is_final": is_final},
+                    is_conversation_activity=True,
+                )
+            )
+    return frames
+
+
+def _extract_transcription_frames(event: Event) -> list[LiveOutboundFrame]:
+    """Translate input and output audio transcription events preserving ``is_final``."""
+    frames: list[LiveOutboundFrame] = []
+    input_tx = event.input_transcription
+    if input_tx and input_tx.text:
+        frames.append(
+            LiveOutboundFrame(
+                json_payload={
+                    "type": "transcript_user",
+                    "text": input_tx.text,
+                    "is_final": bool(input_tx.finished),
+                },
+                is_conversation_activity=True,
+            )
+        )
+    output_tx = event.output_transcription
+    if output_tx and output_tx.text:
+        frames.append(
+            LiveOutboundFrame(
+                json_payload={
+                    "type": "transcript_agent",
+                    "text": output_tx.text,
+                    "is_final": bool(output_tx.finished),
+                },
+                is_conversation_activity=True,
+            )
+        )
+    return frames
+
+
+def _extract_control_frames(event: Event) -> list[LiveOutboundFrame]:
+    """Translate transcription, barge-in, turn-complete, resumption, VAD, and error metadata."""
+    frames = _extract_transcription_frames(event)
+    if event.interrupted:
+        frames.append(LiveOutboundFrame(json_payload={"type": "interrupted"}, is_conversation_activity=True))
+    if event.turn_complete:
+        frames.append(LiveOutboundFrame(json_payload={"type": "turn_complete"}, is_conversation_activity=True))
+    if event.voice_activity is not None:
+        frames.append(LiveOutboundFrame(is_conversation_activity=True))
+    update = event.live_session_resumption_update
+    if update is not None and update.new_handle:
+        frames.append(
+            LiveOutboundFrame(
+                json_payload={"type": "resumption_update", "resumable": bool(update.resumable)},
+                resumption_handle=update.new_handle,
+            )
+        )
+    if event.error_message:
+        frames.append(LiveOutboundFrame(json_payload={"type": "error", "message": event.error_message}))
+    return frames
+
+
+def translate_live_event(event: Event) -> list[LiveOutboundFrame]:
+    """Convert one ADK ``Event`` from ``Runner.run_live`` into zero or more WS frames."""
+    has_output_tx = bool(event.output_transcription and event.output_transcription.text)
+    return [
+        *_extract_content_frames(event, has_output_tx=has_output_tx),
+        *_extract_control_frames(event),
+    ]
+
+
+class ADKLiveOrchestrator:
+    """Runs 1-on-1 Gemini Live voice sessions via ADK ``Runner.run_live()``."""
+
+    def __init__(
+        self,
+        *,
+        session_service: BaseSessionService,
+        live_client: genai.Client | None = None,
+        model_factory: LiveModelFactory | None = None,
+    ) -> None:
+        """Initialize the Live orchestrator with shared ADK session storage and GenAI client."""
+        self._session_service = session_service
+        self._model_factory = model_factory or _build_default_model_factory(live_client)
+
+    async def _ensure_session(self, run_id: str, user_id: int) -> None:
+        """Ensure an ADK session exists under ``ADK_APP_NAME`` so summary feedback reads it."""
+        existing = await self._session_service.get_session(
+            app_name=ADK_APP_NAME,
+            user_id=str(user_id),
+            session_id=run_id,
+        )
+        if existing is None:
+            await self._session_service.create_session(
+                app_name=ADK_APP_NAME,
+                user_id=str(user_id),
+                session_id=run_id,
+            )
+
+    def _create_live_model(self, model_name: str) -> BaseLlm:
+        """Invoke the configured model factory with ``model_name`` when accepted."""
+        try:
+            return self._model_factory(model_name)
+        except TypeError:
+            return self._model_factory()
+
+    def _build_app(self, spec: LiveSessionSpec) -> tuple[App, bool]:
+        """Build an ADK ``App`` wrapping the Live student agent."""
+        resolved_model = spec.model_name or settings.GEMINI_LIVE_MODEL
+        live_model = self._create_live_model(resolved_model)
+        model_client = getattr(live_model, "client", None)
+        is_vertexai = (
+            bool(getattr(model_client, "vertexai", False))
+            if model_client is not None
+            else settings.GEMINI_LIVE_BACKEND == GeminiLiveBackend.VERTEXAI
+        )
+        agent = LlmAgent(
+            name=safe_agent_name(spec.agent_name),
+            model=live_model,
+            static_instruction=spec.system_prompt,
+            generate_content_config=types.GenerateContentConfig(
+                thinking_config=build_thinking_config(spec.thinking_level),
+            ),
+        )
+        return App(name=ADK_APP_NAME, root_agent=agent), is_vertexai
+
+    async def open_live_stream(
+        self,
+        spec: LiveSessionSpec,
+        queue: LiveRequestQueue,
+    ) -> AsyncIterator[LiveOutboundFrame]:
+        """Yield outbound WebSocket frames from an active ADK ``Runner.run_live`` stream."""
+        await self._ensure_session(spec.run_id, spec.user_id)
+        app, is_vertexai = self._build_app(spec)
+        run_config = build_live_run_config(
+            spec.voice_name,
+            is_vertexai=is_vertexai,
+            resumption_handle=spec.resumption_handle,
+        )
+        resolved_model = spec.model_name or settings.GEMINI_LIVE_MODEL
+        trace_meta = {
+            "scenario_id": spec.scenario_id,
+            "scenario_name": spec.scenario_name,
+            "agent_id": spec.agent_id,
+            "agent_name": spec.agent_name,
+            "model": resolved_model,
+            "thinking_level": spec.thinking_level.value,
+            "live_backend": settings.GEMINI_LIVE_BACKEND.value,
+        }
+        logger.info(
+            "adk_live_session_started",
+            run_id=spec.run_id,
+            scenario_id=spec.scenario_id,
+            agent_id=spec.agent_id,
+            model=resolved_model,
+            thinking_level=spec.thinking_level.value,
+            resumed=bool(spec.resumption_handle),
+        )
+        with adk_trace_context(
+            run_id=spec.run_id,
+            research_subject_id=spec.research_subject_id,
+            metadata=trace_meta,
+            trace_name="one_on_one_live",
+        ):
+            async with Runner(app=app, session_service=self._session_service) as runner:
+                async for event in runner.run_live(
+                    user_id=str(spec.user_id),
+                    session_id=spec.run_id,
+                    live_request_queue=queue,
+                    run_config=run_config,
+                ):
+                    for frame in translate_live_event(event):
+                        yield frame

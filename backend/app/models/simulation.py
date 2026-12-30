@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlmodel import Field
 
 from app.models.base import BaseModel, enum_check_constraint, json_column
@@ -188,4 +188,31 @@ class WhiteboardHistory(BaseModel, table=True):
     artifact_key: str | None = Field(
         default=None,
         sa_column=Column(String(512), nullable=True),
+    )
+
+
+class ActiveLiveConnection(BaseModel, table=True):
+    """Multi-instance Postgres lease and rate-limit record for 1-on-1 Live WebSockets."""
+
+    __tablename__ = "active_live_connection"
+    __table_args__ = (Index("ix_active_live_connection_user_created", "user_id", "created_at"),)
+
+    id: str = Field(primary_key=True)
+    user_id: int = Field(
+        sa_column=Column(Integer, ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True)
+    )
+    run_id: str | None = Field(
+        default=None,
+        sa_column=Column(String, ForeignKey("simulation_session.id", ondelete="SET NULL"), nullable=True, index=True),
+    )
+    resumption_handle: str | None = Field(
+        default=None,
+        sa_column=Column(String(512), nullable=True),
+    )
+    expires_at: datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False, index=True),
+    )
+    disconnected_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
     )

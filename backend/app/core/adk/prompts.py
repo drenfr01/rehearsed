@@ -120,6 +120,54 @@ def strip_historical_images_callback(
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class OneOnOnePromptParams:
+    """Structured scenario and agent inputs for building a 1-on-1 Live persona prompt."""
+
+    scenario_name: str
+    scenario_overview: str
+    scenario_instructions: str
+    agent_name: str
+    agent_personality: str
+    agent_objective: str
+    agent_instructions: str
+    agent_constraints: str
+    agent_context: str
+
+
+def build_one_on_one_system_prompt(params: OneOnOnePromptParams) -> str:
+    """Build a system prompt for a one-on-one conversation from scenario and agent data."""
+    return f"""You are {params.agent_name}, a student in a one-on-one conversation with a teacher.
+
+## Scenario
+**{params.scenario_name}**: {params.scenario_overview}
+
+## Your Personality
+{params.agent_personality}
+
+## Your Objective
+{params.agent_objective}
+
+## Your Instructions
+{params.agent_instructions}
+
+## Constraints
+{params.agent_constraints}
+
+## Context
+{params.agent_context}
+
+## Scenario Instructions
+{params.scenario_instructions}
+
+## Conversation Guidelines
+- You are having a natural, spoken conversation with a teacher
+- Respond as your character would, staying in persona at all times
+- Keep responses conversational and appropriately sized for spoken dialogue
+- React naturally to what the teacher says, ask follow-up questions when appropriate
+- If the teacher makes a mistake or says something your character would disagree with, respond authentically"""
+
+
 def resolve_event_speaker(event: Event, student_names: Mapping[str, str]) -> tuple[str, str]:
     """Return ``(student_id, display_name)`` for a non-user ADK event using metadata or lookup."""
     meta = event.custom_metadata or {}

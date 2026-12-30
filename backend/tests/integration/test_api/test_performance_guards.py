@@ -14,7 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 from sqlalchemy.pool import AsyncAdaptedQueuePool
 from sqlmodel import Session
 
-from app.api.v1.deps import get_classroom_orchestrator
+from app.api.v1.deps import get_classroom_orchestrator, get_summary_feedback_generator
+from app.core.config import settings
+from app.core.limiter import limiter
 from app.main import app
 from app.models.agent import Agent, AgentPersonality, AgentVoice
 from app.models.agent_llm_config import AgentLlmConfig, AgentType
@@ -305,7 +307,7 @@ class TestPoolReleaseAndConcurrency:
         async_test_engine: AsyncEngine,
     ):
         """6 concurrent /summary-feedback calls (with nested UoW) succeed on a 2-connection pool."""
-        scenario, _run, headers = _seed_pool_test_context(sync_db_session)
+        scenario, run, headers = _seed_pool_test_context(sync_db_session)
         small_engine = _make_small_pool_engine(test_database_url)
         database_service.set_async_engine(small_engine)
 
@@ -319,30 +321,33 @@ class TestPoolReleaseAndConcurrency:
             celebration="Celebration",
         )
 
+        class _FastSnapshotOrchestrator:
+            async def get_session_snapshot(self, _run_id: str, _user_id: int) -> dict:
+                return {"messages": [{"author": "user", "text": "Hi", "metadata": {}}], "inline_feedback": []}
+
         async def _fake_summary_feedback(*args, **kwargs) -> SummaryFeedbackResponse:
             await asyncio.sleep(0.12)
             async with database_service.unit_of_work() as uow:
                 await uow.scenarios.get_scenario(scenario.id)
             return summary
 
+        app.dependency_overrides[get_classroom_orchestrator] = lambda: _FastSnapshotOrchestrator()
+        app.dependency_overrides[get_summary_feedback_generator] = lambda: AsyncMock(
+            side_effect=_fake_summary_feedback
+        )
+        limiter.reset()
         try:
-            with patch(
-                "app.api.v1.gemini_live.generate_summary_feedback",
-                new=AsyncMock(side_effect=_fake_summary_feedback),
-            ):
+            with patch.dict(settings.RATE_LIMIT_ENDPOINTS, {"create_session_summary_feedback": ["20 per minute"]}):
                 async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                     start = time.perf_counter()
                     tasks = [
-                        client.post(
-                            "/api/v1/gemini-live/summary-feedback",
-                            headers=headers,
-                            json={"scenario_id": scenario.id, "transcript": [{"role": "user", "text": "Hi"}]},
-                        )
-                        for _ in range(6)
+                        client.post(f"/api/v1/sessions/{run.id}/summary-feedback", headers=headers) for _ in range(6)
                     ]
                     responses = await asyncio.gather(*tasks)
                     elapsed = time.perf_counter() - start
         finally:
+            app.dependency_overrides.clear()
+            limiter.reset()
             database_service.set_async_engine(async_test_engine)
             await small_engine.dispose()
 

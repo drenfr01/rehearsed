@@ -2,18 +2,18 @@ import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { expect, test } from '@playwright/test';
 import type {
-  ScenarioAdminResponse,
+  AgentResponse,
   ScenarioWithOwnerResponse,
-  SummaryFeedbackApiResponse,
+  SessionSummaryFeedbackResponse,
 } from '../src/app/core/api';
 import {
   API_BASE_URL,
   E2E_ACCOUNTS,
   apiLoginAndCreateSession,
   bearerHeaders,
+  deleteSimulationRunIfPresent,
   loginAndExpectLanding,
   selectMatOption,
-  uniqueSuffix,
 } from './fixtures/e2e-helpers';
 
 function probeWebsocketUpgradeStatus(path: string, origin: string): Promise<number> {
@@ -45,7 +45,7 @@ function probeWebsocketUpgradeStatus(path: string, origin: string): Promise<numb
   });
 }
 
-test.describe('Full-Stack 1-on-1 Setup, Summary Feedback & WebSocket Auth Guards', () => {
+test.describe('Full-Stack 1-on-1 Setup, Live WS Summary Feedback & Auth Guards', () => {
   test('loads real scenarios and students in /app/one-on-one-setup and enables Begin Conversation', async ({
     page,
   }) => {
@@ -70,10 +70,10 @@ test.describe('Full-Stack 1-on-1 Setup, Summary Feedback & WebSocket Auth Guards
     await expect(page.getByRole('button', { name: /begin conversation/i })).toBeEnabled();
   });
 
-  test('generates live 1-on-1 summary feedback via stubbed genai_client and enforces cross-tenant 403', async ({
+  test('runs 1-on-1 ADK Live WS exchange, generates unified summary feedback, and enforces cross-tenant 403', async ({
+    page,
     request,
   }) => {
-    const suffix = uniqueSuffix();
     const alphaAuth = await apiLoginAndCreateSession(
       request,
       E2E_ACCOUNTS.teacherAlpha.email,
@@ -87,7 +87,7 @@ test.describe('Full-Stack 1-on-1 Setup, Summary Feedback & WebSocket Auth Guards
     const alphaHeaders = bearerHeaders(alphaAuth.sessionToken);
     const betaHeaders = bearerHeaders(betaAuth.sessionToken);
 
-    let privateScenarioId: number | null = null;
+    let liveRunId: string | null = null;
 
     try {
       const scenarios = (await (
@@ -96,87 +96,140 @@ test.describe('Full-Stack 1-on-1 Setup, Summary Feedback & WebSocket Auth Guards
       const linearSystems = scenarios.find((s) => s.name === 'Systems of Linear Equations');
       expect(linearSystems).toBeTruthy();
 
-      const summaryRes = await request.post(`${API_BASE_URL}/api/v1/gemini-live/summary-feedback`, {
-        headers: alphaHeaders,
-        data: {
-          scenario_id: linearSystems!.id,
-          transcript: [
-            { role: 'user', text: 'Why do lines with different slopes intersect once?' },
-            { role: 'agent', text: 'Because their rates of change are not equal.' },
-          ],
+      const agents = (await (
+        await request.get(`${API_BASE_URL}/api/v1/scenario/${linearSystems!.id}/agents`, {
+          headers: alphaHeaders,
+        })
+      ).json()) as AgentResponse[];
+      expect(agents.length).toBeGreaterThan(0);
+
+      // Run a real setup-frame authenticated 1-on-1 WebSocket turn from the allowed frontend origin
+      await page.goto('/');
+      const wsBase = API_BASE_URL.replace(/^http/, 'ws');
+      const liveExchange = await page.evaluate(
+        async ({ baseUrl, token, scenarioId, agentId }) => {
+          return new Promise<{ runId: string; receivedAudio: boolean; agentText: string }>(
+            (resolve, reject) => {
+              const ws = new WebSocket(`${baseUrl}/api/v1/gemini-live/ws`);
+              ws.binaryType = 'arraybuffer';
+              let runId = '';
+              let receivedAudio = false;
+              let agentText = '';
+              const timer = setTimeout(() => {
+                ws.close();
+                reject(new Error('Timed out waiting for live WS turn'));
+              }, 8000);
+
+              ws.onopen = () => {
+                ws.send(
+                  JSON.stringify({
+                    type: 'setup',
+                    token,
+                    scenario_id: scenarioId,
+                    agent_id: agentId,
+                  }),
+                );
+              };
+
+              ws.onmessage = (event) => {
+                if (event.data instanceof ArrayBuffer && event.data.byteLength > 0) {
+                  receivedAudio = true;
+                  return;
+                }
+                if (typeof event.data !== 'string') return;
+                const msg = JSON.parse(event.data) as {
+                  type: string;
+                  run_id?: string;
+                  text?: string;
+                };
+                if (msg.type === 'setup_complete' && msg.run_id) {
+                  runId = msg.run_id;
+                } else if (msg.type === 'transcript_agent' && msg.text) {
+                  agentText = msg.text;
+                } else if (msg.type === 'turn_complete' && runId) {
+                  clearTimeout(timer);
+                  ws.send(JSON.stringify({ type: 'end' }));
+                  ws.close();
+                  resolve({ runId, receivedAudio, agentText });
+                }
+              };
+
+              ws.onerror = () => {
+                clearTimeout(timer);
+                reject(new Error('WebSocket error during live exchange'));
+              };
+            },
+          );
         },
-      });
+        {
+          baseUrl: wsBase,
+          token: alphaAuth.sessionToken,
+          scenarioId: linearSystems!.id,
+          agentId: agents[0].id,
+        },
+      );
+
+      liveRunId = liveExchange.runId;
+      expect(liveExchange.runId).toBeTruthy();
+      expect(liveExchange.receivedAudio).toBe(true);
+      expect(liveExchange.agentText).toContain('1-on-1 live mode');
+
+      // Generate unified summary feedback from persisted ADK Live session events
+      const summaryRes = await request.post(
+        `${API_BASE_URL}/api/v1/sessions/${liveRunId}/summary-feedback`,
+        { headers: alphaHeaders, data: {} },
+      );
       expect(summaryRes.status()).toBe(200);
-      const summaryBody = (await summaryRes.json()) as SummaryFeedbackApiResponse;
+      const summaryBody = (await summaryRes.json()) as SessionSummaryFeedbackResponse;
       expect(typeof summaryBody.summary_feedback).toBe('object');
       if (typeof summaryBody.summary_feedback === 'object') {
         expect(summaryBody.summary_feedback.lesson_summary).toBeTruthy();
         expect(summaryBody.summary_feedback.celebration).toBeTruthy();
       }
 
-      // Create private scenario for Alpha; Beta must receive 403 on 1-on-1 summary-feedback
-      const privateRes = await request.post(`${API_BASE_URL}/api/v1/user-content/scenarios`, {
-        headers: alphaHeaders,
-        data: {
-          name: `Live Private ${suffix}`,
-          description: 'Private live scenario.',
-          overview: 'Private overview.',
-          system_instructions: 'Simulate 1-on-1 student.',
-          initial_prompt: 'Hello!',
-          teaching_objectives: 'Check access control.',
-        },
-      });
-      expect(privateRes.status()).toBe(200);
-      privateScenarioId = ((await privateRes.json()) as ScenarioAdminResponse).id;
-
+      // Teacher Beta must receive 403 when requesting summary feedback for Alpha's 1-on-1 run
       const forbiddenRes = await request.post(
-        `${API_BASE_URL}/api/v1/gemini-live/summary-feedback`,
-        {
-          headers: betaHeaders,
-          data: {
-            scenario_id: privateScenarioId,
-            transcript: [{ role: 'user', text: 'Trying to access private scenario' }],
-          },
-        },
+        `${API_BASE_URL}/api/v1/sessions/${liveRunId}/summary-feedback`,
+        { headers: betaHeaders, data: {} },
       );
       expect(forbiddenRes.status()).toBe(403);
     } finally {
-      if (privateScenarioId !== null) {
-        await request.delete(`${API_BASE_URL}/api/v1/user-content/scenarios/${privateScenarioId}`, {
-          headers: alphaHeaders,
-        });
-      }
+      await deleteSimulationRunIfPresent(request, alphaAuth.sessionToken, liveRunId);
     }
   });
 
-  test('rejects disallowed WebSocket origins (403) and missing/invalid tokens (4001)', async ({
+  test('rejects disallowed WebSocket origins (403) and non-setup/invalid setup tokens (4001)', async ({
     page,
   }) => {
     const disallowedStatus = await probeWebsocketUpgradeStatus(
-      '/api/v1/gemini-live/ws?token=invalid',
+      '/api/v1/gemini-live/ws',
       'https://evil.example.com',
     );
     expect(disallowedStatus).toBe(403);
 
-    // From the allowed frontend origin, missing and invalid tokens close with 4001
+    // From the allowed frontend origin, non-setup first frames and invalid setup JWTs close with 4001
     await page.goto('/');
     const wsBase = API_BASE_URL.replace(/^http/, 'ws');
     const closeCodes = await page.evaluate(async (baseUrl: string) => {
-      const connectAndGetCode = (url: string) =>
+      const sendAndGetCloseCode = (firstFrame: Record<string, unknown>) =>
         new Promise<number>((resolve, reject) => {
-          const ws = new WebSocket(url);
+          const ws = new WebSocket(`${baseUrl}/api/v1/gemini-live/ws`);
+          ws.onopen = () => ws.send(JSON.stringify(firstFrame));
           ws.onclose = (event) => resolve(event.code);
           ws.onerror = () => undefined;
-          setTimeout(() => reject(new Error(`Timed out waiting for close on ${url}`)), 5000);
+          setTimeout(() => reject(new Error('Timed out waiting for WS close')), 5000);
         });
-      const missingCode = await connectAndGetCode(`${baseUrl}/api/v1/gemini-live/ws`);
-      const invalidCode = await connectAndGetCode(
-        `${baseUrl}/api/v1/gemini-live/ws?token=not-a-valid-jwt`,
-      );
-      return { missingCode, invalidCode };
+      const nonSetupCode = await sendAndGetCloseCode({ type: 'text', content: 'hi' });
+      const invalidTokenCode = await sendAndGetCloseCode({
+        type: 'setup',
+        token: 'not-a-valid-jwt',
+        scenario_id: 1,
+        agent_id: 'a',
+      });
+      return { nonSetupCode, invalidTokenCode };
     }, wsBase);
 
-    expect(closeCodes.missingCode).toBe(4001);
-    expect(closeCodes.invalidCode).toBe(4001);
+    expect(closeCodes.nonSetupCode).toBe(4001);
+    expect(closeCodes.invalidTokenCode).toBe(4001);
   });
 });

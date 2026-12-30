@@ -10,6 +10,8 @@ Alembic migrations, reference seeding, and ADK's ``DatabaseSessionService`` in t
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextlib
 import json
 import os
 import re
@@ -22,9 +24,10 @@ from typing import TYPE_CHECKING, Any, cast
 
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from google import genai
 from google.adk.models.base_llm import BaseLlm
+from google.adk.models.base_llm_connection import BaseLlmConnection
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.adk.sessions import BaseSessionService
@@ -337,14 +340,88 @@ def seed_e2e_users(session: Session) -> None:
     session.commit()
 
 
+class _E2EStubLiveConnection(BaseLlmConnection):
+    """Deterministic ADK ``BaseLlmConnection`` replying to live text turns with PCM + transcript."""
+
+    def __init__(self) -> None:
+        self._responses: asyncio.Queue[LlmResponse | None] = asyncio.Queue()
+
+    async def send_history(self, history: list[types.Content]) -> None:
+        del history
+
+    async def send_content(self, content: types.Content) -> None:
+        user_text = " ".join(part.text.strip() for part in (content.parts or []) if part.text).strip()
+        reply = f'In 1-on-1 live mode about "{user_text[:64]}", different slopes intersect once.'
+        await self._responses.put(
+            LlmResponse(
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(inline_data=types.Blob(data=_PCM_SILENCE_CHUNK, mime_type="audio/pcm"))],
+                )
+            )
+        )
+        await self._responses.put(
+            LlmResponse(
+                output_transcription=types.Transcription(text=reply, finished=True),
+                partial=False,
+            )
+        )
+        await self._responses.put(LlmResponse(turn_complete=True))
+
+    async def send_realtime(self, blob: types.Blob) -> None:
+        del blob
+
+    async def send_context_update(
+        self,
+        *,
+        system_instruction: str | None = None,
+        tools: types.ToolListUnion | None = None,
+    ) -> None:
+        del system_instruction, tools
+
+    async def receive(self) -> AsyncGenerator[LlmResponse]:
+        while True:
+            item = await self._responses.get()
+            if item is None:
+                return
+            yield item
+
+    async def close(self) -> None:
+        await self._responses.put(None)
+
+
+class E2EStubLiveLlm(BaseLlm):
+    """Deterministic ADK ``BaseLlm`` supporting ``Runner.run_live()`` in full-stack E2E runs."""
+
+    client: object = SimpleNamespace(vertexai=False)
+
+    async def generate_content_async(
+        self,
+        llm_request: LlmRequest,
+        stream: bool = False,
+    ) -> AsyncGenerator[LlmResponse]:
+        """Unused unary interface required by ``BaseLlm``."""
+        del llm_request, stream
+        if False:
+            yield LlmResponse()
+
+    @contextlib.asynccontextmanager
+    async def connect(self, llm_request: LlmRequest) -> AsyncGenerator[BaseLlmConnection]:
+        """Open a deterministic in-memory ``BaseLlmConnection`` for 1-on-1 Live E2E turns."""
+        del llm_request
+        yield _E2EStubLiveConnection()
+
+
 def apply_e2e_dependency_overrides(target_app: FastAPI) -> None:
     """Override ONLY external LLM/TTS FastAPI DI boundaries and disable rate limiting."""
     from app.api.v1.deps import (
         get_classroom_orchestrator,
         get_genai_client,
+        get_live_orchestrator,
         get_summary_feedback_generator,
         get_text_to_speech_service,
     )
+    from app.core.adk.live_orchestrator import ADKLiveOrchestrator
     from app.core.adk.orchestrator import ADKClassroomOrchestrator, ADKOrchestratorDeps
     from app.core.adk.summary_feedback import generate_adk_summary_feedback
     from app.core.limiter import limiter
@@ -366,6 +443,15 @@ def apply_e2e_dependency_overrides(target_app: FastAPI) -> None:
         )
         return ADKClassroomOrchestrator(deps)
 
+    def _live_orchestrator_override(websocket: WebSocket) -> ADKLiveOrchestrator:
+        session_service: BaseSessionService | None = getattr(websocket.app.state, "adk_session_service", None)
+        if session_service is None:
+            raise HTTPException(status_code=503, detail="ADK session service is not initialized")
+        return ADKLiveOrchestrator(
+            session_service=session_service,
+            model_factory=lambda model_name=None: E2EStubLiveLlm(model=model_name or "gemini-live-1"),
+        )
+
     async def _summary_override(
         summary_request: SessionSummaryRequest,
         *,
@@ -380,6 +466,7 @@ def apply_e2e_dependency_overrides(target_app: FastAPI) -> None:
         )
 
     target_app.dependency_overrides[get_classroom_orchestrator] = _orchestrator_override
+    target_app.dependency_overrides[get_live_orchestrator] = _live_orchestrator_override
     target_app.dependency_overrides[get_text_to_speech_service] = lambda: stub_tts
     target_app.dependency_overrides[get_summary_feedback_generator] = lambda: _summary_override
     target_app.dependency_overrides[get_genai_client] = lambda: stub_client

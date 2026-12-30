@@ -30,6 +30,7 @@ from app.core.metrics import setup_metrics
 from app.core.middleware import MetricsMiddleware
 from app.core.tasks import background_task_registry
 from app.services.database import database_service
+from app.services.gemini_text_to_speech import GeminiTextToSpeech
 
 # Load environment variables
 load_dotenv()
@@ -43,12 +44,27 @@ langfuse = Langfuse(
 )
 
 
+def _init_tts_service(app: FastAPI) -> None:
+    """Bind a shared or dedicated global Vertex ``genai.Client`` onto ``app.state.tts_service``."""
+    app.state.tts_genai_client = None
+    if settings.ENVIRONMENT == Environment.TEST or not settings.GOOGLE_CLOUD_PROJECT:
+        app.state.tts_service = text_to_speech_service
+        return
+    if settings.TTS_LOCATION == settings.GOOGLE_CLOUD_LOCATION and app.state.genai_client is not None:
+        tts_client = app.state.genai_client
+    else:
+        tts_client = build_vertex_client(location=settings.TTS_LOCATION)
+        app.state.tts_genai_client = tts_client
+    app.state.tts_service = GeminiTextToSpeech(genai_client=tts_client)
+
+
 async def _init_lifespan_clients(app: FastAPI):
-    """Initialize ADK session service and shared GenAI client once."""
+    """Initialize ADK session service, shared GenAI client, and TTS service once."""
     app.state.adk_session_service = None
     app.state.adk_engine = None
     app.state.genai_client = None
     if settings.ENVIRONMENT == Environment.TEST:
+        _init_tts_service(app)
         return None
     adk_engine = None
     if settings.ALLOW_ADK_ORCHESTRATOR:
@@ -61,6 +77,7 @@ async def _init_lifespan_clients(app: FastAPI):
         app.state.adk_engine = adk_engine
     if settings.GOOGLE_CLOUD_PROJECT:
         app.state.genai_client = build_vertex_client()
+    _init_tts_service(app)
     return adk_engine
 
 
@@ -79,9 +96,6 @@ async def _close_genai_client(client) -> None:
 async def lifespan(app: FastAPI):
     """Handle application startup and shutdown events."""
     app.state.artifact_service = create_artifact_service()
-    app.state.tts_service = text_to_speech_service
-    if settings.ENVIRONMENT != Environment.TEST and settings.GOOGLE_CLOUD_PROJECT:
-        text_to_speech_service.warmup()
     logger.info(
         "application_startup",
         project_name=settings.PROJECT_NAME,
@@ -93,6 +107,7 @@ async def lifespan(app: FastAPI):
     adk_engine = await _init_lifespan_clients(app)
     yield
     await background_task_registry.drain()
+    await _close_genai_client(app.state.tts_genai_client)
     await _close_genai_client(app.state.genai_client)
     if adk_engine is not None:
         await adk_engine.dispose()

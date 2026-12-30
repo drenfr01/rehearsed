@@ -188,7 +188,9 @@ class Settings:
         self.GEMINI_LIVE_CONNECT_RATE_LIMIT_WINDOW_SECONDS = int(
             os.getenv("GEMINI_LIVE_CONNECT_RATE_LIMIT_WINDOW_SECONDS", "60")
         )
-        self.TTS_MODEL = os.getenv("TTS_MODEL", "gemini-3.1-flash-tts-preview")
+        self.TTS_MODEL = os.getenv("TTS_MODEL", "gemini-3.8-flash-lite-tts")
+        self.TTS_LOCATION = os.getenv("TTS_LOCATION", "global")
+        self.TTS_LANGUAGE_CODE = os.getenv("TTS_LANGUAGE_CODE", "en-US")
 
         # ADK Orchestrator Configuration
         self.ORCHESTRATOR_BACKEND: OrchestratorBackend = OrchestratorBackend(

@@ -129,9 +129,10 @@ def get_database_service() -> DatabaseService:
     return database_service
 
 
-def get_text_to_speech_service() -> GeminiTextToSpeech:
-    """Get the singleton text-to-speech service instance."""
-    return text_to_speech_service
+def get_text_to_speech_service(request: Request) -> TextToSpeech:
+    """Return the lifespan-managed text-to-speech service or module fallback."""
+    service: TextToSpeech | None = getattr(request.app.state, "tts_service", None)
+    return service if service is not None else text_to_speech_service
 
 
 def create_artifact_service() -> BaseArtifactService:

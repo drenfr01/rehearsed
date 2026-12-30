@@ -70,25 +70,22 @@ def test_compute_research_subject_id_fails_closed_without_salt_in_deployed_envs(
 @pytest.mark.asyncio
 async def test_gemini_tts_satisfies_text_to_speech_protocol():
     """GeminiTextToSpeech implements TextToSpeech synthesize and synthesize_stream contracts."""
-    tts = GeminiTextToSpeech()
-    assert isinstance(tts, TextToSpeech)
 
-    tts.synthesize_async = AsyncMock(return_value=b"mp3-bytes")  # type: ignore[method-assign]
-    audio = await tts.synthesize(prompt="cheerful", text="Hello class", voice_name="Aoede")
-    assert audio == b"mp3-bytes"
-
-    async def _fake_streaming(requests):
-        async for _req in requests:
-            pass
-
+    async def _fake_stream(**_kwargs):
         async def _responses():
-            yield MagicMock(audio_content=b"pcm-chunk")
+            part = SimpleNamespace(inline_data=SimpleNamespace(data=b"pcm-chunk"))
+            yield SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]))])
 
         return _responses()
 
-    fake_async_client = MagicMock()
-    fake_async_client.streaming_synthesize = AsyncMock(side_effect=_fake_streaming)
-    tts._async_client = fake_async_client
+    fake_models = MagicMock()
+    fake_models.generate_content_stream = AsyncMock(side_effect=_fake_stream)
+    tts = GeminiTextToSpeech(genai_client=MagicMock(aio=MagicMock(models=fake_models)))
+    assert isinstance(tts, TextToSpeech)
+
+    tts.synthesize_async = AsyncMock(return_value=b"pcm-bytes")  # type: ignore[method-assign]
+    audio = await tts.synthesize(prompt="cheerful", text="Hello class", voice_name="Aoede")
+    assert audio == b"pcm-bytes"
 
     async def _text_chunks() -> AsyncIterator[str]:
         yield "Hello "
@@ -99,7 +96,7 @@ async def test_gemini_tts_satisfies_text_to_speech_protocol():
         async for chunk in tts.synthesize_stream(prompt="cheerful", text_stream=_text_chunks(), voice_name="Aoede")
     ]
     assert streamed == [b"pcm-chunk"]
-    fake_async_client.streaming_synthesize.assert_awaited_once()
+    fake_models.generate_content_stream.assert_awaited_once()
 
     async def _empty_chunks() -> AsyncIterator[str]:
         yield "   "
@@ -109,7 +106,7 @@ async def test_gemini_tts_satisfies_text_to_speech_protocol():
         async for chunk in tts.synthesize_stream(prompt="cheerful", text_stream=_empty_chunks(), voice_name="Aoede")
     ]
     assert empty == []
-    assert fake_async_client.streaming_synthesize.await_count == 1
+    assert fake_models.generate_content_stream.await_count == 1
 
 
 @pytest.mark.unit

@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from google import genai
 from google.adk.agents import LlmAgent
@@ -28,6 +29,8 @@ from app.core.adk.types import (
 )
 from app.core.config import settings
 from app.core.logging import logger
+from app.core.whiteboard.engine import unwrap_whiteboard_dialogue
+from app.core.whiteboard.schemas import build_turn_response_schema
 from app.models.agent_llm_config import AgentType
 from app.models.simulation import TurnStatus
 
@@ -70,6 +73,7 @@ def extract_recent_history(
             speaker = "Teacher"
         else:
             _, speaker = resolve_event_speaker(event, names)
+            text = unwrap_whiteboard_dialogue(text)
         summaries.append(HistorySummary(speaker=speaker, text=text))
     return summaries
 
@@ -82,7 +86,9 @@ class StudentAgentBuildRequest:
     snapshot: ScenarioTurnSnapshot
     genai_client: genai.Client
     model_factory: GeminiModelFactory = _default_model_factory
+    active_element_ids: tuple[str, ...] = ()
     current_turn_image_bytes: bytes | None = None
+    current_turn_image_mime_type: str = "image/png"
     prior_history_sink: list[HistorySummary] | None = None
 
 
@@ -136,10 +142,18 @@ def build_student_agent(spec: StudentAgentBuildRequest) -> LlmAgent:
         selected_student_id=spec.student.id,
         student_names=build_student_display_name_map(spec.snapshot.students),
         current_turn_image_bytes=spec.current_turn_image_bytes,
+        current_turn_image_mime_type=spec.current_turn_image_mime_type,
         prior_history_sink=spec.prior_history_sink,
         agent_name=CLASSROOM_STUDENT_AGENT_NAME,
     )
     planner = BuiltInPlanner(thinking_config=build_thinking_config(student_cfg.thinking_level, include_thoughts=False))
+    gen_config_kwargs: dict[str, Any] = {
+        "temperature": settings.DEFAULT_LLM_TEMPERATURE,
+        "max_output_tokens": max_output_tokens,
+    }
+    if spec.snapshot.whiteboard_enabled:
+        gen_config_kwargs["response_mime_type"] = "application/json"
+        gen_config_kwargs["response_json_schema"] = build_turn_response_schema(spec.active_element_ids)
     return LlmAgent(
         name=CLASSROOM_STUDENT_AGENT_NAME,
         model=spec.model_factory(student_cfg.model_name, spec.genai_client),
@@ -150,8 +164,5 @@ def build_student_agent(spec: StudentAgentBuildRequest) -> LlmAgent:
         disallow_transfer_to_peers=True,
         before_model_callback=build_classroom_contents_callback(callback_cfg),
         after_model_callback=build_student_after_model_callback(spec.student),
-        generate_content_config=types.GenerateContentConfig(
-            temperature=settings.DEFAULT_LLM_TEMPERATURE,
-            max_output_tokens=max_output_tokens,
-        ),
+        generate_content_config=types.GenerateContentConfig(**gen_config_kwargs),
     )

@@ -1015,6 +1015,16 @@
         "title": "DeleteUserResponse",
         "type": "object"
       },
+      "ExportFormat": {
+        "description": "Supported paired research export formats.",
+        "enum": [
+          "json",
+          "csv",
+          "zip"
+        ],
+        "title": "ExportFormat",
+        "type": "string"
+      },
       "FeedbackCreate": {
         "description": "Request model for creating a feedback.\n\nAttributes:\n    feedback_type: Type of feedback (\"inline\" or \"summary\")\n    scenario_id: The scenario this feedback belongs to\n    objective: The objective of the feedback\n    instructions: The instructions for the feedback\n    constraints: The constraints for the feedback\n    context: The context for the feedback\n    output_format: The output format for the feedback (optional)",
         "properties": {
@@ -1249,6 +1259,42 @@
         "title": "FeedbackUpdate",
         "type": "object"
       },
+      "FreehandStroke": {
+        "description": "Simplified teacher freehand ink stroke stored in normalized virtual coords.",
+        "properties": {
+          "color": {
+            "default": "#1e293b",
+            "maxLength": 32,
+            "title": "Color",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "width": {
+            "default": 3.0,
+            "maximum": 24.0,
+            "minimum": 1.0,
+            "title": "Width",
+            "type": "number"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "FreehandStroke",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1359,6 +1405,149 @@
           "email"
         ],
         "title": "RegistrationResponse",
+        "type": "object"
+      },
+      "ResearchExportResponse": {
+        "description": "Pseudonymized research export payload (never contains raw user_id or email).",
+        "properties": {
+          "app_version": {
+            "title": "App Version",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "in_the_moment_feedback_enabled": {
+            "title": "In The Moment Feedback Enabled",
+            "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/SimulationMode"
+          },
+          "prompt_template_version": {
+            "title": "Prompt Template Version",
+            "type": "string"
+          },
+          "research_subject_id": {
+            "title": "Research Subject Id",
+            "type": "string"
+          },
+          "resolved_llm_config": {
+            "additionalProperties": true,
+            "title": "Resolved Llm Config",
+            "type": "object"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "scenario_snapshot": {
+            "additionalProperties": true,
+            "title": "Scenario Snapshot",
+            "type": "object"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchExportTurnRecord"
+            },
+            "title": "Turns",
+            "type": "array"
+          },
+          "whiteboard_enabled": {
+            "title": "Whiteboard Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_id",
+          "research_subject_id",
+          "mode",
+          "app_version",
+          "prompt_template_version",
+          "whiteboard_enabled",
+          "in_the_moment_feedback_enabled",
+          "scenario_snapshot",
+          "resolved_llm_config",
+          "created_at"
+        ],
+        "title": "ResearchExportResponse",
+        "type": "object"
+      },
+      "ResearchExportTurnRecord": {
+        "description": "Single paired turn record combining ADK dialogue, board diff, artifact, and feedback.",
+        "properties": {
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "board_diff": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Board Diff",
+            "type": "array"
+          },
+          "board_version": {
+            "default": 0,
+            "title": "Board Version",
+            "type": "integer"
+          },
+          "fallback_triggered": {
+            "default": false,
+            "title": "Fallback Triggered",
+            "type": "boolean"
+          },
+          "feedback_text": {
+            "default": "",
+            "title": "Feedback Text",
+            "type": "string"
+          },
+          "focused_element_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focused Element Id"
+          },
+          "snapshot_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot File"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "turn_index": {
+            "minimum": 0.0,
+            "title": "Turn Index",
+            "type": "integer"
+          },
+          "utterance_text": {
+            "title": "Utterance Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_index",
+          "turn_id",
+          "actor",
+          "utterance_text"
+        ],
+        "title": "ResearchExportTurnRecord",
         "type": "object"
       },
       "ScenarioAdminResponse": {
@@ -1985,11 +2174,85 @@
             "title": "Audio Mime Type",
             "type": "string"
           },
+          "base_version": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optimistic concurrency whiteboard version",
+            "title": "Base Version"
+          },
+          "board_diff": {
+            "description": "Teacher semantic whiteboard mutations for this turn",
+            "items": {
+              "$ref": "#/components/schemas/WhiteboardAction"
+            },
+            "title": "Board Diff",
+            "type": "array"
+          },
+          "focused_element_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pinned or highlighted element ID for this turn",
+            "title": "Focused Element Id"
+          },
+          "freehand_changed": {
+            "default": false,
+            "description": "True only when freehand ink changed since last turn",
+            "title": "Freehand Changed",
+            "type": "boolean"
+          },
+          "freehand_strokes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FreehandStroke"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional updated teacher freehand stroke vectors",
+            "title": "Freehand Strokes"
+          },
           "include_audio": {
             "default": true,
             "description": "Whether to synthesize student TTS audio",
             "title": "Include Audio",
             "type": "boolean"
+          },
+          "snapshot_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional downscaled base64 JPEG/WebP/PNG snapshot (<= 2 MB)",
+            "title": "Snapshot Base64"
+          },
+          "snapshot_mime_type": {
+            "default": "image/webp",
+            "description": "MIME type of snapshot_base64",
+            "maxLength": 32,
+            "title": "Snapshot Mime Type",
+            "type": "string"
           },
           "target_agent_id": {
             "anyOf": [
@@ -2523,6 +2786,354 @@
         ],
         "title": "VoiceType",
         "type": "string"
+      },
+      "WhiteboardAction": {
+        "description": "Single semantic mutation targeting the shared whiteboard.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/WhiteboardActionType"
+          },
+          "color": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "element_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Element Id"
+          },
+          "imperfections": {
+            "items": {
+              "$ref": "#/components/schemas/WhiteboardImperfectionFlag"
+            },
+            "title": "Imperfections",
+            "type": "array"
+          },
+          "item_count": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Count"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "linked_concept": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Concept"
+          },
+          "slope": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": -100.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slope"
+          },
+          "y_intercept": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": -100.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y Intercept"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "WhiteboardAction",
+        "type": "object"
+      },
+      "WhiteboardActionType": {
+        "description": "Finite set of semantic whiteboard mutations emitted by teachers or students.",
+        "enum": [
+          "add_group",
+          "plot_linear_equation",
+          "update_element",
+          "label_element",
+          "highlight",
+          "link_color",
+          "erase",
+          "clear_board",
+          "no_change"
+        ],
+        "title": "WhiteboardActionType",
+        "type": "string"
+      },
+      "WhiteboardElement": {
+        "description": "Server-authoritative structured whiteboard element with authorship metadata.",
+        "properties": {
+          "created_at_turn": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Created At Turn",
+            "type": "integer"
+          },
+          "created_by": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Created By",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "imperfections": {
+            "items": {
+              "$ref": "#/components/schemas/WhiteboardImperfectionFlag"
+            },
+            "title": "Imperfections",
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WhiteboardPrimitiveKind"
+          },
+          "last_modified_at_turn": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Last Modified At Turn",
+            "type": "integer"
+          },
+          "last_modified_by": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Last Modified By",
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/components/schemas/WhiteboardElementParams"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "created_by",
+          "last_modified_by"
+        ],
+        "title": "WhiteboardElement",
+        "type": "object"
+      },
+      "WhiteboardElementParams": {
+        "additionalProperties": true,
+        "description": "Typed parameters stored on structured whiteboard primitives.",
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "highlight_color": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Highlight Color"
+          },
+          "highlighted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Highlighted"
+          },
+          "item_count": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Count"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "linked_concept": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Concept"
+          },
+          "slope": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": -100.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slope"
+          },
+          "y_intercept": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": -100.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y Intercept"
+          }
+        },
+        "title": "WhiteboardElementParams",
+        "type": "object"
+      },
+      "WhiteboardImperfectionFlag": {
+        "description": "Optional authentic hand-drawn student imperfection markers.",
+        "enum": [
+          "missing_labels",
+          "unequal_spacing",
+          "crossed_out"
+        ],
+        "title": "WhiteboardImperfectionFlag",
+        "type": "string"
+      },
+      "WhiteboardPrimitiveKind": {
+        "description": "V1 deterministic structured whiteboard primitive types.",
+        "enum": [
+          "equal_groups",
+          "coordinate_plane"
+        ],
+        "title": "WhiteboardPrimitiveKind",
+        "type": "string"
+      },
+      "WhiteboardStateResponse": {
+        "description": "Authoritative whiteboard state restored on page load or 409 conflict sync.",
+        "properties": {
+          "board_version": {
+            "description": "Authoritative board version",
+            "minimum": 0.0,
+            "title": "Board Version",
+            "type": "integer"
+          },
+          "elements": {
+            "description": "Structured primitives",
+            "items": {
+              "$ref": "#/components/schemas/WhiteboardElement"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "freehand_strokes": {
+            "description": "Simplified freehand strokes",
+            "items": {
+              "$ref": "#/components/schemas/FreehandStroke"
+            },
+            "title": "Freehand Strokes",
+            "type": "array"
+          },
+          "narrated_board": {
+            "default": "",
+            "description": "Deterministic BoardNarrator accessibility summary",
+            "title": "Narrated Board",
+            "type": "string"
+          },
+          "run_id": {
+            "description": "Simulation run UUID",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "board_version"
+        ],
+        "title": "WhiteboardStateResponse",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -4756,6 +5367,129 @@
         ]
       }
     },
+    "/api/v1/sessions/{run_id}/artifacts/{turn_id}": {
+      "get": {
+        "description": "Stream a private whiteboard snapshot through an ownership-checked FastAPI proxy.",
+        "operationId": "sessions_get_session_artifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Session Artifact",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{run_id}/export": {
+      "get": {
+        "description": "Export paired turn-by-turn IRB-safe research data as JSON, CSV, or offline ZIP.",
+        "operationId": "sessions_export_simulation_session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ExportFormat",
+              "default": "json"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchExportResponse"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Simulation Session",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
     "/api/v1/sessions/{run_id}/messages": {
       "get": {
         "description": "Return ADK conversation messages, inline coaching notes, and board version.",
@@ -4908,6 +5642,54 @@
           }
         ],
         "summary": "Stream Session Turn",
+        "tags": [
+          "sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{run_id}/whiteboard": {
+      "get": {
+        "description": "Return authoritative whiteboard state and deterministic narrator summary.",
+        "operationId": "sessions_get_session_whiteboard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhiteboardStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Session Whiteboard",
         "tags": [
           "sessions"
         ]

@@ -1,4 +1,4 @@
-"""add active_live_connection table and gemini_live agent_type check constraint
+"""Add active_live_connection table and gemini_live agent_type check constraint.
 
 Revision ID: e9a4c7d21f03
 Revises: f1a2b3c4d5e6

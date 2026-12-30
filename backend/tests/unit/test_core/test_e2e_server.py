@@ -16,10 +16,12 @@ from sqlmodel import Session, select
 from app.api.v1.deps import (
     get_classroom_orchestrator,
     get_genai_client,
+    get_live_orchestrator,
     get_summary_feedback_generator,
     get_text_to_speech_service,
 )
 from app.core.adk.inline_feedback import InlineFeedbackPayload
+from app.core.adk.live_orchestrator import ADKLiveOrchestrator
 from app.core.limiter import limiter
 from app.core.protocols import ClassroomOrchestrator, TextToSpeech
 from app.main import app
@@ -257,6 +259,7 @@ class TestApplyE2EDependencyOverrides:
         try:
             assert limiter.enabled is False
             assert get_classroom_orchestrator in app.dependency_overrides
+            assert get_live_orchestrator in app.dependency_overrides
             assert get_text_to_speech_service in app.dependency_overrides
             assert get_summary_feedback_generator in app.dependency_overrides
             assert get_genai_client in app.dependency_overrides
@@ -264,6 +267,8 @@ class TestApplyE2EDependencyOverrides:
             fake_request = SimpleNamespace(app=app)
             orch = app.dependency_overrides[get_classroom_orchestrator](fake_request)
             assert isinstance(orch, ClassroomOrchestrator)
+            live_orch = app.dependency_overrides[get_live_orchestrator](fake_request)
+            assert isinstance(live_orch, ADKLiveOrchestrator)
 
             async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                 turn_resp = await client.post(
@@ -287,21 +292,12 @@ class TestApplyE2EDependencyOverrides:
                 assert payload["lesson_summary"]
                 assert payload["key_moments"]
 
-                live_summary_resp = await client.post(
+                retired_resp = await client.post(
                     "/api/v1/gemini-live/summary-feedback",
                     headers=authenticated_headers,
-                    json={
-                        "scenario_id": scenario.id,
-                        "transcript": [
-                            {"role": "user", "text": "Why do different slopes cross?"},
-                            {"role": "agent", "text": "Because their rates of change differ."},
-                        ],
-                    },
+                    json={"scenario_id": scenario.id, "transcript": []},
                 )
-                assert live_summary_resp.status_code == 200
-                live_payload = live_summary_resp.json()["summary_feedback"]
-                assert live_payload["lesson_summary"]
-                assert live_payload["celebration"]
+                assert retired_resp.status_code == 404
         finally:
             limiter.enabled = previous_limiter_enabled
             app.dependency_overrides.clear()

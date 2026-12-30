@@ -368,8 +368,16 @@ class _E2EStubLiveConnection(BaseLlmConnection):
         )
         await self._responses.put(LlmResponse(turn_complete=True))
 
-    async def send_realtime(self, input: Any) -> None:
-        del input
+    async def send_realtime(self, blob: types.Blob) -> None:
+        del blob
+
+    async def send_context_update(
+        self,
+        *,
+        system_instruction: str | None = None,
+        tools: types.ToolListUnion | None = None,
+    ) -> None:
+        del system_instruction, tools
 
     async def receive(self) -> AsyncGenerator[LlmResponse]:
         while True:
@@ -392,12 +400,14 @@ class E2EStubLiveLlm(BaseLlm):
         llm_request: LlmRequest,
         stream: bool = False,
     ) -> AsyncGenerator[LlmResponse]:
+        """Unused unary interface required by ``BaseLlm``."""
         del llm_request, stream
         if False:
             yield LlmResponse()
 
     @contextlib.asynccontextmanager
-    async def connect(self, llm_request: LlmRequest) -> AsyncIterator[BaseLlmConnection]:
+    async def connect(self, llm_request: LlmRequest) -> AsyncGenerator[BaseLlmConnection]:
+        """Open a deterministic in-memory ``BaseLlmConnection`` for 1-on-1 Live E2E turns."""
         del llm_request
         yield _E2EStubLiveConnection()
 

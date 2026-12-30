@@ -24,6 +24,7 @@ from sqlalchemy.pool import NullPool
 from sqlmodel import Session, SQLModel, create_engine
 
 from app.core.database_url import normalize_database_url
+from app.core.limiter import limiter
 from app.main import app
 from app.models import database as _models_registry  # noqa: F401
 from app.models.agent import Agent, AgentPersonality
@@ -37,6 +38,12 @@ from app.services.database import build_database_url, database_service
 def disable_langfuse_tracing(monkeypatch):
     """Disable Langfuse tracing across tests."""
     monkeypatch.setenv("LANGFUSE_TRACING_ENABLED", "false")
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    """Clear in-memory slowapi rate-limit counters between tests."""
+    limiter.reset()
 
 
 def unique_email(prefix: str = "test") -> str:

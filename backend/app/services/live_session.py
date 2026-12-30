@@ -19,7 +19,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from websockets.exceptions import ConnectionClosed
 
-from app.core.adk.live_orchestrator import ADKLiveOrchestrator, LiveSessionSpec
+from app.core.adk.live_orchestrator import ADKLiveOrchestrator, LiveOutboundFrame, LiveSessionSpec
 from app.core.adk.prompts import OneOnOnePromptParams, build_one_on_one_system_prompt
 from app.core.adk.snapshot import _map_agent_configs
 from app.core.adk.types import AgentRuntimeConfig, resolve_agent_config
@@ -67,13 +67,15 @@ class LiveSessionDeps:
 
 @dataclass(slots=True)
 class _LiveSessionState:
-    """Mutable per-connection activity timestamps, resumption handle, and close state."""
+    """Mutable per-connection activity timestamps, usage counters, resumption handle, and close state."""
 
     started_at: float = field(default_factory=time.monotonic)
     last_activity_at: float = field(default_factory=time.monotonic)
     resumption_handle: str | None = None
     ended_reason: str | None = None
     logged_first_uplink_audio: bool = False
+    turn_count: int = 0
+    total_tokens: int = 0
 
     def touch(self) -> None:
         """Record meaningful conversational activity (never raw silent PCM packets)."""
@@ -254,6 +256,17 @@ async def acquire_live_lease(
     return None
 
 
+async def _check_and_enforce_live_caps(websocket: WebSocket, state: _LiveSessionState) -> bool:
+    """Emit ``session_ended`` and close when turn or token session budgets are exceeded."""
+    if state.turn_count < settings.MAX_TURNS_PER_SESSION and state.total_tokens < settings.MAX_SESSION_TOTAL_TOKENS:
+        return False
+    state.ended_reason = "session_cap_reached"
+    with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+        await websocket.send_json({"type": "session_ended", "reason": "session_cap_reached"})
+    await safe_close_ws(websocket, WS_CLOSE_TIMEOUT, "session_cap_reached")
+    return True
+
+
 def _check_duration_limit(state: _LiveSessionState) -> str | None:
     """Return ``idle_timeout`` or ``max_duration`` when a cost guardrail fires."""
     now = time.monotonic()
@@ -408,18 +421,27 @@ class LiveSessionBridge:
             }
         )
 
+    async def _forward_downlink_frame(self, frame: LiveOutboundFrame) -> bool:
+        """Forward one outbound ADK Live frame and return ``False`` if session caps terminate the run."""
+        if frame.is_conversation_activity:
+            self._state.touch()
+        self._state.total_tokens += frame.token_count
+        if frame.resumption_handle:
+            self._state.resumption_handle = frame.resumption_handle
+        if frame.audio_bytes is not None:
+            await self._websocket.send_bytes(frame.audio_bytes)
+        if frame.json_payload is not None:
+            await self._websocket.send_json(frame.json_payload)
+            if frame.json_payload.get("type") == "turn_complete":
+                self._state.turn_count += 1
+        return not await _check_and_enforce_live_caps(self._websocket, self._state)
+
     async def _pump_downlink(self) -> None:
         """Forward binary PCM audio and JSON control frames from ADK Live to the WebSocket."""
         try:
             async for frame in self._orchestrator.open_live_stream(self._spec, self._queue):
-                if frame.is_conversation_activity:
-                    self._state.touch()
-                if frame.resumption_handle:
-                    self._state.resumption_handle = frame.resumption_handle
-                if frame.audio_bytes is not None:
-                    await self._websocket.send_bytes(frame.audio_bytes)
-                if frame.json_payload is not None:
-                    await self._websocket.send_json(frame.json_payload)
+                if not await self._forward_downlink_frame(frame):
+                    return
         except asyncio.CancelledError:
             raise
         except (WebSocketDisconnect, RuntimeError):

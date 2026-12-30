@@ -38,6 +38,39 @@ def setup_adk_telemetry() -> bool:
     return True
 
 
+_FORBIDDEN_METADATA_KEYS = (
+    "email",
+    "password",
+    "token",
+    "secret",
+    "authorization",
+    "raw_user_id",
+    "ssn",
+)
+
+
+def _validate_research_subject_id(subject_id: str) -> str:
+    """Reject empty or email-like identifiers so Langfuse only receives opaque pseudonyms."""
+    cleaned = subject_id.strip()
+    if not cleaned or "@" in cleaned:
+        raise ValueError("research_subject_id must be an opaque pseudonym without PII")
+    return cleaned
+
+
+def _sanitize_trace_metadata(metadata: dict[str, Any] | None) -> dict[str, str]:
+    """Drop forbidden PII/secret keys and stringify values before emitting telemetry."""
+    if not metadata:
+        return {}
+    sanitized: dict[str, str] = {}
+    for key, value in metadata.items():
+        key_str = str(key)
+        lowered = key_str.lower()
+        if any(forbidden in lowered for forbidden in _FORBIDDEN_METADATA_KEYS):
+            continue
+        sanitized[key_str] = str(value)
+    return sanitized
+
+
 @contextmanager
 def adk_trace_context(
     *,
@@ -47,10 +80,11 @@ def adk_trace_context(
     trace_name: str = "classroom_turn",
 ) -> Generator[None]:
     """Attach IRB-safe opaque subject and run metadata to the active Langfuse/OTel span."""
-    sanitized_meta = {str(k): str(v) for k, v in (metadata or {}).items()}
+    safe_subject_id = _validate_research_subject_id(research_subject_id)
+    sanitized_meta = _sanitize_trace_metadata(metadata)
     with propagate_attributes(
         session_id=run_id,
-        user_id=research_subject_id,
+        user_id=safe_subject_id,
         metadata=sanitized_meta,
         trace_name=trace_name,
         environment=settings.ENVIRONMENT.value,

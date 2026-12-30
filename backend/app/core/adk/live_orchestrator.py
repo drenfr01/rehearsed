@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import re
 from collections.abc import AsyncIterator, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from google import genai
@@ -64,6 +64,7 @@ class LiveOutboundFrame:
     json_payload: dict[str, Any] | None = None
     resumption_handle: str | None = None
     is_conversation_activity: bool = False
+    token_count: int = 0
 
 
 def safe_agent_name(raw_name: str) -> str:
@@ -208,13 +209,33 @@ def _extract_control_frames(event: Event) -> list[LiveOutboundFrame]:
     return frames
 
 
+def _extract_event_token_count(event: Event) -> int:
+    """Read total token consumption from an ADK Live event's usage metadata."""
+    usage = getattr(event, "usage_metadata", None)
+    if usage is None:
+        return 0
+    total = getattr(usage, "total_token_count", None)
+    if total is not None:
+        return int(total)
+    prompt = int(getattr(usage, "prompt_token_count", 0) or 0)
+    candidates = int(getattr(usage, "candidates_token_count", 0) or 0)
+    return prompt + candidates
+
+
 def translate_live_event(event: Event) -> list[LiveOutboundFrame]:
     """Convert one ADK ``Event`` from ``Runner.run_live`` into zero or more WS frames."""
     has_output_tx = bool(event.output_transcription and event.output_transcription.text)
-    return [
+    frames = [
         *_extract_content_frames(event, has_output_tx=has_output_tx),
         *_extract_control_frames(event),
     ]
+    tokens = _extract_event_token_count(event)
+    if tokens > 0:
+        if frames:
+            frames[-1] = replace(frames[-1], token_count=tokens)
+        else:
+            frames.append(LiveOutboundFrame(token_count=tokens))
+    return frames
 
 
 class ADKLiveOrchestrator:

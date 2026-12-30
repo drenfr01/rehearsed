@@ -956,6 +956,31 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "InitialWhiteboardState": {
+        "description": "Validated Turn-0 whiteboard seed state.",
+        "properties": {
+          "elements": {
+            "description": "Initial whiteboard elements",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Elements",
+            "type": "array"
+          },
+          "freehand_strokes": {
+            "description": "Initial freehand drawing strokes",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Freehand Strokes",
+            "type": "array"
+          }
+        },
+        "title": "InitialWhiteboardState",
+        "type": "object"
+      },
       "InlineFeedbackStatus": {
         "description": "Persistence status for turn-level inline coaching feedback.",
         "enum": [
@@ -1165,86 +1190,8 @@
         "title": "ResearchExportTurnRecord",
         "type": "object"
       },
-      "Scenario": {
-        "description": "Database model for scenario configurations.",
-        "properties": {
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "in_the_moment_feedback_enabled": {
-            "default": true,
-            "title": "In The Moment Feedback Enabled",
-            "type": "boolean"
-          },
-          "initial_prompt": {
-            "title": "Initial Prompt",
-            "type": "string"
-          },
-          "initial_whiteboard_state": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Initial Whiteboard State"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "overview": {
-            "title": "Overview",
-            "type": "string"
-          },
-          "owner_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Owner Id"
-          },
-          "representation_rules": {
-            "default": "",
-            "title": "Representation Rules",
-            "type": "string"
-          },
-          "system_instructions": {
-            "title": "System Instructions",
-            "type": "string"
-          },
-          "teaching_objectives": {
-            "title": "Teaching Objectives",
-            "type": "string"
-          },
-          "whiteboard_enabled": {
-            "default": false,
-            "title": "Whiteboard Enabled",
-            "type": "boolean"
-          }
-        },
-        "title": "Scenario",
-        "type": "object"
-      },
       "ScenarioAdminResponse": {
-        "description": "Response model for scenario operations.\n\nAttributes:\n    id: Scenario ID\n    name: Name of the scenario\n    description: Description of the scenario\n    overview: Overview of the scenario\n    system_instructions: System instructions for the scenario\n    initial_prompt: Initial prompt for the scenario\n    teaching_objectives: Teaching objectives for the scenario\n    created_at: When the scenario was created\n    owner_id: Owner user ID (None means global)\n    is_global: Whether this is a global scenario",
+        "description": "Response model for admin and user-content scenario operations.",
         "properties": {
           "created_at": {
             "description": "When the scenario was created",
@@ -1264,7 +1211,7 @@
           },
           "in_the_moment_feedback_enabled": {
             "default": true,
-            "description": "Whether inline coaching feedback is enabled",
+            "description": "Enable inline coaching feedback during turns",
             "title": "In The Moment Feedback Enabled",
             "type": "boolean"
           },
@@ -1332,7 +1279,7 @@
           },
           "whiteboard_enabled": {
             "default": false,
-            "description": "Whether shared whiteboard is enabled",
+            "description": "Enable shared whiteboard for this scenario",
             "title": "Whiteboard Enabled",
             "type": "boolean"
           }
@@ -1351,7 +1298,7 @@
         "type": "object"
       },
       "ScenarioCreateRequest": {
-        "description": "Request model for creating a scenario.\n\nAttributes:\n    name: Name of the scenario\n    description: Description of the scenario\n    overview: Overview of the scenario\n    system_instructions: System instructions for the scenario\n    initial_prompt: Initial prompt for the scenario\n    teaching_objectives: Teaching objectives for the scenario",
+        "description": "Request model for creating a scenario.",
         "properties": {
           "description": {
             "description": "Description of the scenario",
@@ -1374,15 +1321,13 @@
           "initial_whiteboard_state": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/InitialWhiteboardState"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Optional Turn-0 whiteboard seed state",
-            "title": "Initial Whiteboard State"
+            "description": "Optional Turn-0 whiteboard seed state"
           },
           "name": {
             "description": "Name of the scenario",
@@ -1433,7 +1378,7 @@
         "type": "object"
       },
       "ScenarioUpdateRequest": {
-        "description": "Request model for updating a scenario.\n\nAttributes:\n    name: Optional new name\n    description: Optional new description\n    overview: Optional new overview\n    system_instructions: Optional new system instructions\n    initial_prompt: Optional new initial prompt\n    teaching_objectives: Optional new teaching objectives",
+        "description": "Request model for updating a scenario.",
         "properties": {
           "description": {
             "anyOf": [
@@ -1476,15 +1421,13 @@
           "initial_whiteboard_state": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/InitialWhiteboardState"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Optional Turn-0 whiteboard seed state",
-            "title": "Initial Whiteboard State"
+            "description": "Optional Turn-0 whiteboard seed state"
           },
           "name": {
             "anyOf": [
@@ -1567,7 +1510,7 @@
         "type": "object"
       },
       "ScenarioWithOwnerResponse": {
-        "description": "Response model for scenario with ownership info (for scenario selection).\n\nAttributes:\n    id: Scenario ID\n    name: Name of the scenario\n    description: Description of the scenario\n    overview: Overview of the scenario\n    system_instructions: System instructions for the scenario\n    initial_prompt: Initial prompt for the scenario\n    teaching_objectives: Teaching objectives for the scenario\n    created_at: When the scenario was created\n    owner_id: Owner user ID (None means global)\n    is_global: Whether this is a global scenario",
+        "description": "Response model for scenario selection endpoints.",
         "properties": {
           "created_at": {
             "anyOf": [
@@ -1594,7 +1537,7 @@
           },
           "in_the_moment_feedback_enabled": {
             "default": true,
-            "description": "Whether inline coaching feedback is enabled",
+            "description": "Enable inline coaching feedback during turns",
             "title": "In The Moment Feedback Enabled",
             "type": "boolean"
           },
@@ -1662,7 +1605,7 @@
           },
           "whiteboard_enabled": {
             "default": false,
-            "description": "Whether shared whiteboard is enabled",
+            "description": "Enable shared whiteboard for this scenario",
             "title": "Whiteboard Enabled",
             "type": "boolean"
           }
@@ -1854,13 +1797,14 @@
           "audio_base64": {
             "anyOf": [
               {
+                "maxLength": 14000000,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Optional base64-encoded teacher audio clip",
+            "description": "Optional base64-encoded teacher audio clip (<= 10 MB decoded)",
             "title": "Audio Base64"
           },
           "audio_mime_type": {
@@ -2030,7 +1974,7 @@
         "type": "object"
       },
       "SimulationSessionResponse": {
-        "description": "Response DTO describing a simulation practice run.",
+        "description": "Full response DTO describing a simulation practice run including frozen snapshots.",
         "properties": {
           "app_version": {
             "description": "Application version at run creation",
@@ -2073,9 +2017,16 @@
             "type": "object"
           },
           "scenario_id": {
-            "description": "Source scenario ID",
-            "title": "Scenario Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Source scenario ID (None if deleted)",
+            "title": "Scenario Id"
           },
           "scenario_snapshot": {
             "additionalProperties": true,
@@ -2092,17 +2043,84 @@
         "required": [
           "id",
           "user_id",
-          "scenario_id",
           "mode",
           "orchestrator_backend",
           "research_subject_id",
           "app_version",
           "prompt_template_version",
+          "created_at",
           "scenario_snapshot",
-          "resolved_llm_config",
-          "created_at"
+          "resolved_llm_config"
         ],
         "title": "SimulationSessionResponse",
+        "type": "object"
+      },
+      "SimulationSessionSummaryResponse": {
+        "description": "Lightweight summary DTO returned by list endpoints without heavy JSONB snapshots.",
+        "properties": {
+          "app_version": {
+            "description": "Application version at run creation",
+            "title": "App Version",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "Creation timestamp",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "description": "Run UUID (shared as ADK session_id)",
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/SimulationMode",
+            "description": "Interaction mode"
+          },
+          "orchestrator_backend": {
+            "$ref": "#/components/schemas/OrchestratorBackend",
+            "description": "Pinned orchestrator backend"
+          },
+          "prompt_template_version": {
+            "description": "Prompt template version at run creation",
+            "title": "Prompt Template Version",
+            "type": "string"
+          },
+          "research_subject_id": {
+            "description": "Opaque pseudonymized subject ID",
+            "title": "Research Subject Id",
+            "type": "string"
+          },
+          "scenario_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Source scenario ID (None if deleted)",
+            "title": "Scenario Id"
+          },
+          "user_id": {
+            "description": "Owning user ID",
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "mode",
+          "orchestrator_backend",
+          "research_subject_id",
+          "app_version",
+          "prompt_template_version",
+          "created_at"
+        ],
+        "title": "SimulationSessionSummaryResponse",
         "type": "object"
       },
       "SummaryFeedbackResponse": {
@@ -2535,7 +2553,7 @@
     }
   },
   "info": {
-    "description": "A production-ready FastAPI template with LangGraph and Langfuse integration",
+    "description": "Teacher simulation platform powered by FastAPI and Google ADK",
     "title": "Rehearsed",
     "version": "1.0.0"
   },
@@ -4238,7 +4256,7 @@
     },
     "/api/v1/scenario/get-all": {
       "get": {
-        "description": "Return a list of all scenarios available to the user.\n\nIf user is authenticated, returns global scenarios + user's local scenarios.\nIf user is not authenticated, returns only global scenarios.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    user: The optional authenticated user.\n    uow: The request-scoped Unit of Work.\n\nReturns:\n    List[ScenarioWithOwnerResponse]: A list of scenarios with ownership info.\n\nRaises:\n    HTTPException: If there's an error processing the request.",
+        "description": "Return all scenarios available to the caller (global + local when authenticated).",
         "operationId": "scenario_get_all_scenarios",
         "responses": {
           "200": {
@@ -4269,7 +4287,7 @@
     },
     "/api/v1/scenario/get-by-id/{scenario_id}": {
       "get": {
-        "description": "Return a scenario by its ID.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    scenario_id: The ID of the scenario to get.\n    user: The optional authenticated user.\n    uow: The request-scoped Unit of Work.\n\nReturns:\n    Scenario: The scenario with the given ID.\n\nRaises:\n    HTTPException: If the scenario is not found, access is denied, or an error occurs.",
+        "description": "Return a single scenario by ID after verifying access.",
         "operationId": "scenario_get_scenario_by_id",
         "parameters": [
           {
@@ -4287,7 +4305,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Scenario"
+                  "$ref": "#/components/schemas/ScenarioWithOwnerResponse"
                 }
               }
             },
@@ -4317,7 +4335,7 @@
     },
     "/api/v1/scenario/{scenario_id}/agents": {
       "get": {
-        "description": "Get all agents for a specific scenario.\n\nArgs:\n    request: The FastAPI request object for rate limiting.\n    scenario_id: The ID of the scenario to get agents for.\n    user: The optional authenticated user.\n    uow: The request-scoped Unit of Work.\n\nReturns:\n    List[AgentResponse]: A list of agents belonging to the scenario.\n\nRaises:\n    HTTPException: If the scenario is not found or user doesn't have access.",
+        "description": "Get all agents for a specific scenario after verifying scenario access.",
         "operationId": "scenario_get_scenario_agents",
         "parameters": [
           {
@@ -4369,15 +4387,44 @@
     },
     "/api/v1/sessions": {
       "get": {
-        "description": "List simulation runs owned by the authenticated user.",
+        "description": "List paginated summaries of simulation runs owned by the authenticated user.",
         "operationId": "sessions_list_simulation_sessions",
+        "parameters": [
+          {
+            "description": "Maximum number of runs to return",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of runs to return",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of runs to skip",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of runs to skip",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/SimulationSessionResponse"
+                    "$ref": "#/components/schemas/SimulationSessionSummaryResponse"
                   },
                   "title": "Response Sessions List Simulation Sessions",
                   "type": "array"
@@ -4385,6 +4432,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [

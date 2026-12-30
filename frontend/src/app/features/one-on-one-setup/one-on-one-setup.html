@@ -40,10 +40,15 @@
           <h3>Select a Student</h3>
         </div>
 
-        @if (agents().length === 0) {
+        @if (isLoadingAgents()) {
           <div class="empty-state">
             <mat-icon>person_search</mat-icon>
             <p>Loading students...</p>
+          </div>
+        } @else if (agents().length === 0) {
+          <div class="empty-state">
+            <mat-icon>person_off</mat-icon>
+            <p>No students found for this scenario</p>
           </div>
         } @else {
           <div class="agent-grid">
@@ -57,8 +62,8 @@
                 (keydown.enter)="onAgentSelect(agent)"
                 (keydown.space)="onAgentSelect(agent); $event.preventDefault()"
               >
-                @if (getAvatarUrl(agent)) {
-                  <img [src]="getAvatarUrl(agent)" [alt]="agent.name" class="agent-avatar" />
+                @if (agent.avatar_gcs_uri | avatarUrl; as avatarUrl) {
+                  <img [src]="avatarUrl" [alt]="agent.name" class="agent-avatar" />
                 } @else {
                   <div class="agent-avatar-placeholder">
                     <mat-icon>person</mat-icon>

@@ -1,4 +1,4 @@
-import { gcsUriToHttpUrl } from './gcs-uri.util';
+import { gcsUriToHttpUrl, resolveAvatarUrl } from './gcs-uri.util';
 
 describe('gcsUriToHttpUrl', () => {
   it('should convert a standard GCS URI to an HTTP URL', () => {
@@ -29,5 +29,24 @@ describe('gcsUriToHttpUrl', () => {
   it('should handle bucket-only URI', () => {
     const result = gcsUriToHttpUrl('gs://mybucket/');
     expect(result).toBe('https://storage.cloud.google.com/mybucket/');
+  });
+});
+
+describe('resolveAvatarUrl', () => {
+  it('returns empty string for null, undefined, or empty string', () => {
+    expect(resolveAvatarUrl(null)).toBe('');
+    expect(resolveAvatarUrl(undefined)).toBe('');
+    expect(resolveAvatarUrl('')).toBe('');
+  });
+
+  it('converts gs:// URIs to HTTP URLs', () => {
+    expect(resolveAvatarUrl('gs://rehearsed_avatars/maya.png')).toBe(
+      'https://storage.cloud.google.com/rehearsed_avatars/maya.png',
+    );
+  });
+
+  it('prepends / for relative public paths', () => {
+    expect(resolveAvatarUrl('Maya.jpg')).toBe('/Maya.jpg');
+    expect(resolveAvatarUrl('avatars/alice.png')).toBe('/avatars/alice.png');
   });
 });

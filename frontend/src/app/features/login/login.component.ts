@@ -1,6 +1,8 @@
 import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { email, form, FormField, minLength, required } from '@angular/forms/signals';
 import { AuthService } from '../../core/services/auth.service';
+import { extractHttpErrorMessage } from '../../core/utils/http-error.util';
 import { Router, RouterLink } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -35,38 +37,38 @@ export class Login {
   protected readonly isLoading = signal(false);
   protected readonly error = signal<string>('');
 
-  readonly model = signal<LoginFormModel>({ email: '', password: '' });
+  private readonly model = signal<LoginFormModel>({ email: '', password: '' });
 
-  readonly form = form(this.model, (s) => {
+  protected readonly form = form(this.model, (s) => {
     required(s.email, { message: 'Email is required' });
     email(s.email, { message: 'Please enter a valid email' });
     required(s.password, { message: 'Password is required' });
     minLength(s.password, 6, { message: 'Password must be at least 6 characters' });
   });
 
-  onSubmit(event?: Event): void {
+  protected onSubmit(event?: Event): void {
     event?.preventDefault();
-    if (this.form().invalid()) {
+    if (this.isLoading() || this.form().invalid()) {
       return;
     }
 
+    this.error.set('');
     this.isLoading.set(true);
     const { email: userEmail, password } = this.model();
-    const subscription = this.authService.login(userEmail, password).subscribe({
-      next: () => {
-        this.router.navigate(['/app/scenario-selection'], { replaceUrl: true });
-      },
-      error: (err: Error) => {
-        this.error.set(err.message);
-        this.isLoading.set(false);
-      },
-      complete: () => {
-        this.isLoading.set(false);
-      },
-    });
-
-    this.destroyRef.onDestroy(() => {
-      subscription.unsubscribe();
-    });
+    this.authService
+      .login(userEmail, password)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.router.navigate(['/app/scenario-selection'], { replaceUrl: true });
+        },
+        error: (err: unknown) => {
+          this.error.set(extractHttpErrorMessage(err, 'Login failed. Please try again.'));
+          this.isLoading.set(false);
+        },
+        complete: () => {
+          this.isLoading.set(false);
+        },
+      });
   }
 }

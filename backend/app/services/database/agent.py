@@ -3,7 +3,6 @@
 import uuid
 from typing import Any, cast
 
-from fastapi import HTTPException
 from sqlalchemy import asc, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -11,6 +10,7 @@ from sqlmodel import col, select
 
 from app.core.logging import logger
 from app.models.agent import Agent, AgentPersonality, AgentVoice
+from app.services.database.exceptions import DuplicateEntityError, EntityNotFoundError
 from app.services.database.params import AgentCreateData, AgentUpdateData
 
 
@@ -20,12 +20,6 @@ def _agent_load_options() -> tuple[Any, Any]:
         selectinload(cast(Any, Agent.agent_personality)),
         selectinload(cast(Any, Agent.voice)),
     )
-
-
-def _check_owner(owner_id: int | None, resource_owner_id: int | None, entity: str, action: str) -> None:
-    """Raise 403 when an owner-scoped operation targets another user's resource."""
-    if owner_id is not None and resource_owner_id != owner_id:
-        raise HTTPException(status_code=403, detail=f"You don't have permission to {action} this {entity}")
 
 
 def _apply_agent_updates(agent: Agent, data: AgentUpdateData) -> None:
@@ -58,12 +52,18 @@ class AgentRepository:
         """Initialize repository with a request-scoped AsyncSession."""
         self._session = session
 
-    async def _reload_agent(self, agent_id: str) -> Agent:
-        """Reload an Agent with voice and personality relationships eagerly loaded."""
-        statement = select(Agent).where(col(Agent.id) == agent_id).options(*_agent_load_options())
+    async def _load_agent_fresh(self, agent_id: str) -> Agent:
+        """Reload an Agent overwriting cached identity-map attributes and relationships."""
+        statement = (
+            select(Agent)
+            .where(col(Agent.id) == agent_id)
+            .options(*_agent_load_options())
+            .execution_options(populate_existing=True)
+        )
         result = await self._session.execute(statement)
         agent = result.scalars().first()
-        assert agent is not None  # noqa: S101
+        if agent is None:
+            raise EntityNotFoundError(f"Agent '{agent_id}' not found")
         return agent
 
     # ========== AgentVoice Methods ==========
@@ -81,10 +81,10 @@ class AgentRepository:
     # ========== Agent Methods ==========
 
     async def create_agent(self, data: AgentCreateData) -> Agent:
-        """Create a global or user-local agent, rejecting duplicate IDs with 409."""
+        """Create a global or user-local agent, rejecting duplicate IDs."""
         existing = await self._session.get(Agent, data.agent_id)
         if existing is not None:
-            raise HTTPException(status_code=409, detail="Agent ID already exists")
+            raise DuplicateEntityError("Agent ID already exists")
 
         agent = Agent(
             id=data.agent_id,
@@ -102,7 +102,7 @@ class AgentRepository:
         )
         self._session.add(agent)
         await self._session.flush()
-        loaded = await self._reload_agent(data.agent_id)
+        loaded = await self._load_agent_fresh(data.agent_id)
         logger.info("agent_created", agent_id=data.agent_id, name=data.name, owner_id=data.owner_id)
         return loaded
 
@@ -129,38 +129,27 @@ class AgentRepository:
         result = await self._session.execute(statement)
         return list(result.scalars().all())
 
-    async def update_agent(
-        self,
-        agent_id: str,
-        data: AgentUpdateData,
-        *,
-        owner_id: int | None = None,
-    ) -> Agent:
-        """Update an agent with optional ownership enforcement."""
+    async def update_agent(self, agent_id: str, data: AgentUpdateData) -> Agent:
+        """Update an existing agent and reload its relationships."""
         agent = await self._session.get(Agent, agent_id)
         if not agent:
-            raise HTTPException(status_code=404, detail="Agent not found")
-        _check_owner(owner_id, agent.owner_id, "agent", "edit")
+            raise EntityNotFoundError("Agent not found")
 
         _apply_agent_updates(agent, data)
-        self._session.add(agent)
         await self._session.flush()
-        loaded = await self._reload_agent(agent_id)
-        logger.info("agent_updated", agent_id=agent_id, owner_id=owner_id)
+        loaded = await self._load_agent_fresh(agent_id)
+        logger.info("agent_updated", agent_id=agent_id)
         return loaded
 
-    async def delete_agent(self, agent_id: str, *, owner_id: int | None = None) -> bool:
-        """Delete an agent with optional ownership enforcement."""
+    async def delete_agent(self, agent_id: str) -> bool:
+        """Delete an agent by ID, returning False if missing."""
         agent = await self._session.get(Agent, agent_id)
         if not agent:
-            if owner_id is not None:
-                raise HTTPException(status_code=404, detail="Agent not found")
             return False
-        _check_owner(owner_id, agent.owner_id, "agent", "delete")
 
         await self._session.delete(agent)
         await self._session.flush()
-        logger.info("agent_deleted", agent_id=agent_id, owner_id=owner_id)
+        logger.info("agent_deleted", agent_id=agent_id)
         return True
 
     async def get_agents_for_user(self, user_id: int) -> list[Agent]:
@@ -186,12 +175,10 @@ class AgentRepository:
         return list(result.scalars().all())
 
     async def copy_agent_to_user(self, agent_id: str, user_id: int, target_scenario_id: int) -> Agent:
-        """Copy an accessible agent to a user's local agents."""
+        """Copy an agent to a user's local agents."""
         original = await self._session.get(Agent, agent_id)
         if not original:
-            raise HTTPException(status_code=404, detail="Agent not found")
-        if original.owner_id is not None and original.owner_id != user_id:
-            raise HTTPException(status_code=403, detail="Access denied to this agent")
+            raise EntityNotFoundError("Agent not found")
 
         new_agent_id = str(uuid.uuid4())
         new_agent = Agent(
@@ -210,7 +197,7 @@ class AgentRepository:
         )
         self._session.add(new_agent)
         await self._session.flush()
-        loaded = await self._reload_agent(new_agent_id)
+        loaded = await self._load_agent_fresh(new_agent_id)
         logger.info("agent_copied_to_user", original_id=agent_id, new_id=new_agent_id, user_id=user_id)
         return loaded
 
@@ -249,38 +236,30 @@ class AgentRepository:
         personality_id: int,
         name: str | None = None,
         personality_description: str | None = None,
-        *,
-        owner_id: int | None = None,
     ) -> AgentPersonality:
-        """Update an agent personality with optional ownership enforcement."""
+        """Update an existing agent personality."""
         personality = await self._session.get(AgentPersonality, personality_id)
         if not personality:
-            raise HTTPException(status_code=404, detail="Agent personality not found")
-        _check_owner(owner_id, personality.owner_id, "personality", "edit")
+            raise EntityNotFoundError("Agent personality not found")
 
         if name is not None:
             personality.name = name
         if personality_description is not None:
             personality.personality_description = personality_description
 
-        self._session.add(personality)
         await self._session.flush()
-        await self._session.refresh(personality)
-        logger.info("agent_personality_updated", personality_id=personality_id, owner_id=owner_id)
+        logger.info("agent_personality_updated", personality_id=personality_id)
         return personality
 
-    async def delete_agent_personality(self, personality_id: int, *, owner_id: int | None = None) -> bool:
-        """Delete an agent personality with optional ownership enforcement."""
+    async def delete_agent_personality(self, personality_id: int) -> bool:
+        """Delete an agent personality by ID, returning False if missing."""
         personality = await self._session.get(AgentPersonality, personality_id)
         if not personality:
-            if owner_id is not None:
-                raise HTTPException(status_code=404, detail="Agent personality not found")
             return False
-        _check_owner(owner_id, personality.owner_id, "personality", "delete")
 
         await self._session.delete(personality)
         await self._session.flush()
-        logger.info("agent_personality_deleted", personality_id=personality_id, owner_id=owner_id)
+        logger.info("agent_personality_deleted", personality_id=personality_id)
         return True
 
     async def get_agent_personalities_for_user(self, user_id: int) -> list[AgentPersonality]:
@@ -304,12 +283,10 @@ class AgentRepository:
         return list(result.scalars().all())
 
     async def copy_agent_personality_to_user(self, personality_id: int, user_id: int) -> AgentPersonality:
-        """Copy an accessible agent personality to a user's local personalities."""
+        """Copy an agent personality to a user's local personalities."""
         original = await self._session.get(AgentPersonality, personality_id)
         if not original:
-            raise HTTPException(status_code=404, detail="Agent personality not found")
-        if original.owner_id is not None and original.owner_id != user_id:
-            raise HTTPException(status_code=403, detail="Access denied to this personality")
+            raise EntityNotFoundError("Agent personality not found")
 
         new_personality = AgentPersonality(
             name=f"{original.name} (Copy)",

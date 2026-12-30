@@ -1,12 +1,12 @@
 """User database repository (async)."""
 
-from fastapi import HTTPException
 from sqlalchemy import asc
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.core.logging import logger
 from app.models.user import User
+from app.services.database.exceptions import EntityNotFoundError
 
 
 class UserRepository:
@@ -55,11 +55,9 @@ class UserRepository:
         """Approve a user account."""
         user = await self._session.get(User, user_id)
         if not user:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise EntityNotFoundError("User not found")
         user.is_approved = True
-        self._session.add(user)
         await self._session.flush()
-        await self._session.refresh(user)
         logger.info("user_approved", user_id=user_id)
         return user
 
@@ -72,11 +70,9 @@ class UserRepository:
         """Update a user's email address."""
         user = await self._session.get(User, user_id)
         if not user:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise EntityNotFoundError("User not found")
         user.email = email
-        self._session.add(user)
         await self._session.flush()
-        await self._session.refresh(user)
         logger.info("user_email_updated", user_id=user_id)
         return user
 
@@ -84,11 +80,9 @@ class UserRepository:
         """Update a user's admin flag."""
         user = await self._session.get(User, user_id)
         if not user:
-            raise HTTPException(status_code=404, detail="User not found")
+            raise EntityNotFoundError("User not found")
         user.is_admin = is_admin
-        self._session.add(user)
         await self._session.flush()
-        await self._session.refresh(user)
         logger.info("user_admin_status_updated", user_id=user_id, is_admin=is_admin)
         return user
 

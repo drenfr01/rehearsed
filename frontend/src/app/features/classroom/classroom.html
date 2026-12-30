@@ -3,7 +3,12 @@
     <mat-card-content>
       <!-- Student Panel - Centered at top -->
       <div class="student-panel-container">
-        <app-classroom-status [messages]="messages()" />
+        <app-classroom-status
+          [messages]="messages()"
+          [agents]="agents()"
+          [isLoading]="isAgentsLoading()"
+          [error]="agentsError()"
+        />
       </div>
 
       <div class="two-column-layout">
@@ -16,14 +21,11 @@
                 {{ error() }}
               </div>
             }
-            @if (warnings().length > 0) {
-              <div class="warning-banner" role="status" aria-live="polite">
-                @for (warning of warnings(); track $index) {
-                  <div class="warning-item">
-                    <mat-icon>warning_amber</mat-icon>
-                    <span>{{ warning }}</span>
-                  </div>
-                }
+
+            @for (warning of warnings(); track $index) {
+              <div class="warning-message" role="status">
+                <mat-icon class="warning-icon">warning_amber</mat-icon>
+                <span>{{ warning }}</span>
               </div>
             }
 
@@ -33,10 +35,9 @@
                   <mat-label>Your message</mat-label>
                   <textarea
                     matInput
-                    [(ngModel)]="userInput"
-                    [value]="userInput()"
+                    [ngModel]="userInput()"
                     (ngModelChange)="userInput.set($event)"
-                    placeholder="Type your response or question to the students..."
+                    [placeholder]="inputPlaceholder()"
                     rows="2"
                     [disabled]="isLoading() || isRecording()"
                   ></textarea>
@@ -49,6 +50,7 @@
                   [disabled]="isLoading()"
                   class="mic-button"
                   [matTooltip]="isRecording() ? 'Stop recording' : 'Record voice message'"
+                  [attr.aria-label]="isRecording() ? 'Stop recording' : 'Record voice message'"
                 >
                   <mat-icon>{{ isRecording() ? 'stop' : 'mic' }}</mat-icon>
                 </button>
@@ -79,97 +81,80 @@
                   [disabled]="isLoading()"
                   class="end-scenario-button"
                 >
-                  End Session
+                  End
                 </button>
               </div>
-
-              <!-- Recorded Audio Display -->
-              @if (transcribedText() && recordedAudioUrl()) {
-                <div class="recorded-audio-container">
-                  <div class="recorded-audio-header">
-                    <mat-icon class="recorded-icon">graphic_eq</mat-icon>
-                    <span class="recorded-label">Recorded Text</span>
-                    <button
-                      mat-icon-button
-                      (click)="clearRecordedAudio()"
-                      class="clear-audio-button"
-                      matTooltip="Clear recording"
-                    >
-                      <mat-icon>close</mat-icon>
-                    </button>
-                  </div>
-                  <div class="recorded-audio-content">
-                    <p class="transcribed-text">{{ transcribedText() }}</p>
-                    <button
-                      mat-mini-fab
-                      color="accent"
-                      (click)="togglePlayRecordedAudio()"
-                      class="play-recorded-button"
-                      [matTooltip]="isPlayingRecordedAudio() ? 'Pause' : 'Play your recording'"
-                    >
-                      <mat-icon>{{ isPlayingRecordedAudio() ? 'pause' : 'play_arrow' }}</mat-icon>
-                    </button>
-                  </div>
-                </div>
-              }
             </div>
           </div>
 
           <!-- Messages Container -->
-          <div class="messages-container">
-            @for (message of messages(); track $index) {
+          <div class="messages-container" #messagesContainer aria-live="polite">
+            @for (vm of messageViewModels(); track vm.trackKey) {
               <div
                 class="message-wrapper"
-                [class.user-message]="message.role === 'user'"
-                [class.assistant-message]="message.role === 'assistant'"
+                [class.user-message]="vm.message.role === 'user'"
+                [class.assistant-message]="vm.message.role === 'assistant'"
               >
-                @if (message.role === 'user') {
+                @if (vm.message.role === 'user') {
                   <div class="message-content-wrapper">
                     <div class="teacher-avatar">
                       <mat-icon>school</mat-icon>
                     </div>
                     <div class="message-bubble user-bubble">
-                      {{ message.content }}
+                      <div class="message-text-with-audio">
+                        @if (vm.isTranscribing) {
+                          <span class="message-text transcribing-text">
+                            <mat-icon class="transcribing-icon">graphic_eq</mat-icon>
+                            <span>{{ vm.message.content }}</span>
+                          </span>
+                        } @else {
+                          <span class="message-text">{{ vm.message.content }}</span>
+                        }
+                        @if (vm.hasAudio) {
+                          <button
+                            mat-icon-button
+                            type="button"
+                            (click)="togglePlayPauseForMessage(vm)"
+                            class="inline-audio-button user-inline-audio-button"
+                            [class.playing]="vm.isPlaying"
+                            [matTooltip]="vm.audioTooltip"
+                            [attr.aria-label]="vm.audioTooltip"
+                          >
+                            <mat-icon>{{ vm.audioIcon }}</mat-icon>
+                          </button>
+                        }
+                      </div>
                     </div>
                   </div>
                 } @else {
                   <div class="message-content-wrapper">
-                    @if (getStudentAvatarUrl(message.student_name)) {
+                    @if (vm.avatarUrl) {
                       <img
-                        [src]="getStudentAvatarUrl(message.student_name)"
-                        [alt]="message.student_name ?? 'Student'"
+                        [src]="vm.avatarUrl"
+                        [alt]="vm.speakerLabel"
                         class="student-avatar-img"
                       />
                     } @else {
-                      <div
-                        class="student-avatar-placeholder"
-                        [ngClass]="getAgentColorClass(message.student_name)"
-                      >
+                      <div class="student-avatar-placeholder" [class]="vm.colorClass">
                         <mat-icon class="message-icon assistant-icon">smart_toy</mat-icon>
                       </div>
                     }
                     <div class="assistant-content">
-                      <div class="student-name-label">{{ message.student_name ?? 'Unknown' }}</div>
+                      <div class="student-name-label">{{ vm.speakerLabel }}</div>
                       <div class="message-bubble assistant-bubble">
                         <div class="message-text-with-audio">
-                          <span class="message-text">{{ message.content }}</span>
-                          @if (hasAudioForMessage(message)) {
+                          <span class="message-text">{{ vm.message.content }}</span>
+                          @if (vm.hasAudio) {
                             <button
                               mat-icon-button
-                              (click)="
-                                togglePlayPauseForMessage(
-                                  $index,
-                                  message.audio_base64,
-                                  message.audio_mime_type,
-                                  message.audio_sample_rate
-                                )
-                              "
+                              type="button"
+                              (click)="togglePlayPauseForMessage(vm)"
                               class="inline-audio-button"
-                              [class.playing]="isMessagePlaying($index)"
-                              [matTooltip]="getAudioTooltip($index)"
-                              aria-label="Play or pause audio"
+                              [class.playing]="vm.isPlaying"
+                              [matTooltip]="vm.audioTooltip"
+                              [attr.aria-label]="vm.audioTooltip"
                             >
-                              <mat-icon>{{ getAudioIcon($index) }}</mat-icon>
+                              <mat-icon>{{ vm.audioIcon }}</mat-icon>
                             </button>
                           }
                         </div>
@@ -194,15 +179,21 @@
             <mat-icon class="feedback-icon">feedback</mat-icon>
             <h3>Immediate Feedback</h3>
           </div>
-          <div class="feedback-content">
+          <div class="feedback-content" #feedbackContainer aria-live="polite">
             @if (inlineFeedback().length > 0) {
               @for (feedback of inlineFeedback(); track $index) {
                 <div class="feedback-item">
                   <div class="feedback-text">{{ feedback }}</div>
                 </div>
               }
-            } @else if (feedbackStatus() === 'pending') {
-              <div class="no-feedback feedback-loading">
+              @if (isFeedbackPending()) {
+                <div class="feedback-item feedback-pending-item" role="status">
+                  <mat-icon class="feedback-pending-icon hourglass-icon">hourglass_empty</mat-icon>
+                  <span class="feedback-text">Generating feedback...</span>
+                </div>
+              }
+            } @else if (isFeedbackPending()) {
+              <div class="no-feedback feedback-loading" role="status">
                 <mat-icon class="empty-feedback-icon hourglass-icon">hourglass_empty</mat-icon>
                 <p>Generating feedback...</p>
               </div>

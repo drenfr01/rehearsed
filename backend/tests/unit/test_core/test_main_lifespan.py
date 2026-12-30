@@ -1,12 +1,14 @@
 """Unit tests covering FastAPI lifespan, health check, and error handlers in ``app.main``."""
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from app.api.v1.deps import get_simulation_session_service
 from app.core.config import Environment, settings
 from app.main import (
     _close_genai_client,
@@ -15,6 +17,7 @@ from app.main import (
     app,
     lifespan,
 )
+from app.services.simulation_session_service import SimulationSessionService
 
 
 @pytest.mark.asyncio
@@ -134,3 +137,59 @@ class TestMainLifespanHelpers:
         mock_db_dispose.assert_awaited_once()
         mock_langfuse.flush.assert_called_once()
         mock_langfuse.shutdown.assert_called_once()
+
+
+@pytest.mark.asyncio
+class TestUnitOfWorkCommitOrdering:
+    """Verify request-scoped DB transactions commit before HTTP response bytes are sent."""
+
+    async def test_get_uow_commits_before_http_response_start(self):
+        """FastAPI must commit ``get_db_session`` before sending ``http.response.start``."""
+        events: list[str] = []
+
+        fake_session = MagicMock()
+
+        async def _commit() -> None:
+            events.append("db_commit")
+
+        fake_session.commit = AsyncMock(side_effect=_commit)
+        fake_session.rollback = AsyncMock()
+
+        @asynccontextmanager
+        async def _fake_session_ctx():
+            yield fake_session
+
+        probe_app = FastAPI()
+
+        @probe_app.delete("/probe")
+        async def _probe(service: SimulationSessionService = Depends(get_simulation_session_service)):
+            assert service is not None
+            events.append("route_body")
+            return {"ok": True}
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "DELETE",
+            "scheme": "http",
+            "path": "/probe",
+            "raw_path": b"/probe",
+            "query_string": b"",
+            "headers": [],
+            "server": ("127.0.0.1", 8001),
+            "client": ("127.0.0.1", 12345),
+        }
+
+        async def _receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def _send(message):
+            events.append(f"asgi:{message['type']}")
+
+        with patch("app.api.v1.deps.database_service.session", new=_fake_session_ctx):
+            await probe_app(scope, _receive, _send)
+
+        assert "db_commit" in events
+        assert "asgi:http.response.start" in events
+        assert events.index("db_commit") < events.index("asgi:http.response.start")

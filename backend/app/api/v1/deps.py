@@ -109,8 +109,8 @@ async def get_db_session() -> AsyncGenerator[AsyncSession]:
             raise
 
 
-def get_uow(session: AsyncSession = Depends(get_db_session)) -> UnitOfWork:
-    """Provide a request-scoped UnitOfWork bound to the active AsyncSession."""
+def get_uow(session: AsyncSession = Depends(get_db_session, scope="function")) -> UnitOfWork:
+    """Provide a request-scoped UnitOfWork that commits before HTTP response bytes are sent."""
     return UnitOfWork(session)
 
 

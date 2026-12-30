@@ -255,6 +255,18 @@ export function makeLlmModels(): LlmModelResponse[] {
       allowed_thinking_levels: ['minimal', 'low', 'medium', 'high'] satisfies ThinkingLevel[],
       allowed_agent_types: ['gemini_live'],
     },
+    {
+      id: 4,
+      name: 'gemini-3.8-flash-lite-tts',
+      allowed_thinking_levels: ['minimal'] satisfies ThinkingLevel[],
+      allowed_agent_types: ['tts'],
+    },
+    {
+      id: 5,
+      name: 'gemini-3.8-flash-tts',
+      allowed_thinking_levels: ['minimal'] satisfies ThinkingLevel[],
+      allowed_agent_types: ['tts'],
+    },
   ];
 }
 
@@ -299,6 +311,12 @@ export function makeDefaultAgentLlmConfigs(): AgentLlmConfigResponse[] {
       agent_type: 'gemini_live',
       llm_model_id: 3,
       llm_model_name: 'gemini-live-1',
+      thinking_level: 'minimal',
+    },
+    {
+      agent_type: 'tts',
+      llm_model_id: 4,
+      llm_model_name: 'gemini-3.8-flash-lite-tts',
       thinking_level: 'minimal',
     },
   ];

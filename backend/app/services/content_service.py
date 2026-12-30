@@ -5,7 +5,7 @@ from typing import Self
 
 from fastapi import HTTPException
 
-from app.models.agent import Agent, AgentPersonality
+from app.models.agent import Agent, AgentPersonality, AgentVoice, VoicePitch, VoiceType
 from app.models.feedback import Feedback
 from app.models.scenario import Scenario
 from app.models.user import User
@@ -16,6 +16,7 @@ from app.schemas.agent import (
     AgentPersonalityUpdate,
     AgentResponse,
     AgentUpdate,
+    AgentVoiceResponse,
 )
 from app.schemas.feedback import FeedbackCreate, FeedbackResponse, FeedbackUpdate
 from app.schemas.scenario import (
@@ -112,6 +113,23 @@ def to_scenario_with_owner_response(scenario: Scenario) -> ScenarioWithOwnerResp
         created_at=scenario.created_at,
         owner_id=scenario.owner_id,
         is_global=scenario.owner_id is None,
+    )
+
+
+def to_agent_voice_response(voice: AgentVoice) -> AgentVoiceResponse:
+    """Map an AgentVoice ORM model to AgentVoiceResponse."""
+    return AgentVoiceResponse(
+        id=_require_id(voice.id, "AgentVoice"),
+        voice_name=voice.voice_name,
+        display_name=voice.display_name,
+        voice_type=VoiceType(voice.voice_type),
+        prompt=voice.prompt,
+        base_voice=voice.base_voice,
+        gender=voice.gender,
+        pitch=VoicePitch(voice.pitch) if voice.pitch else None,
+        accent=voice.accent,
+        live_fallback_voice_name=voice.live_fallback_voice_name,
+        created_at=voice.created_at,
     )
 
 

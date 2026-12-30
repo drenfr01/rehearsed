@@ -17,7 +17,7 @@ import { AdminService } from '@core/services/admin.service';
 import { UserContentService } from '@core/services/user-content.service';
 import { buildCreateAgentForm, toAgentCreatePayload } from '@core/utils/content-forms.util';
 import { createCrudList } from '@core/utils/crud-list.util';
-import { buildNameLookup } from '@core/utils/format.util';
+import { buildNameLookup, buildVoiceLabelLookup } from '@core/utils/format.util';
 import { safeResourceValue } from '@core/utils/resource.util';
 import { LoadingSpinner } from '@shared/loading-spinner/loading-spinner';
 import { DisplayDatePipe } from '@shared/pipes/display-date.pipe';
@@ -82,6 +82,7 @@ export class AdminAgents {
   readonly avatars = computed(() => safeResourceValue(this.avatarsResource, []));
   readonly scenarioNames = computed(() => buildNameLookup(this.scenarios()));
   readonly personalityNames = computed(() => buildNameLookup(this.personalities()));
+  readonly voiceLabels = computed(() => buildVoiceLabelLookup(this.voices()));
   readonly isLoading = computed(
     () =>
       this.agentsList.isLoading() ||

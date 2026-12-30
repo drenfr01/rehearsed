@@ -6,6 +6,7 @@ import { FeedbackStatus, Message } from '@core/models/chat-graph.model';
 import { ChatGraphService } from '@core/services/chat-graph.service';
 import { ClassroomAudioService } from '@core/services/classroom-audio.service';
 import { ScenarioService } from '@core/services/scenario.service';
+import { WhiteboardService } from '@core/services/whiteboard.service';
 import { of } from 'rxjs';
 import { Classroom } from './classroom';
 
@@ -17,6 +18,7 @@ describe('Classroom', () => {
   let inlineFeedbackSignal: ReturnType<typeof signal<string[]>>;
   let feedbackStatusSignal: ReturnType<typeof signal<FeedbackStatus | null>>;
   let warningsSignal: ReturnType<typeof signal<string[]>>;
+  let scenarioSignal: ReturnType<typeof signal<ScenarioWithOwnerResponse | null>>;
 
   const mockScenario: ScenarioWithOwnerResponse = {
     id: 1,
@@ -61,6 +63,7 @@ describe('Classroom', () => {
     inlineFeedbackSignal = signal<string[]>([]);
     feedbackStatusSignal = signal<FeedbackStatus | null>(null);
     warningsSignal = signal<string[]>([]);
+    scenarioSignal = signal<ScenarioWithOwnerResponse | null>(mockScenario);
 
     chatGraphSpy = jasmine.createSpyObj<ChatGraphService>(
       'ChatGraphService',
@@ -89,8 +92,26 @@ describe('Classroom', () => {
     };
 
     const scenarioStub = {
-      loadedCurrentScenario: signal<ScenarioWithOwnerResponse | null>(mockScenario).asReadonly(),
+      loadedCurrentScenario: scenarioSignal.asReadonly(),
       createAgentsByScenarioResource: () => mockAgentsResource,
+    };
+
+    const whiteboardStub = {
+      elements: signal([]).asReadonly(),
+      freehandStrokes: signal([]).asReadonly(),
+      focusedElementId: signal<string | null>(null).asReadonly(),
+      viewState: signal({
+        boardVersion: 0,
+        narratedBoard: '',
+        canUndo: false,
+        canRedo: false,
+        conflictNotice: '',
+      }).asReadonly(),
+      dispatch: jasmine.createSpy('dispatch'),
+      reset: jasmine.createSpy('reset'),
+      loadBoard: () => of(null),
+      buildTurnPayload: () => undefined,
+      downloadResearchExport: () => of(new Blob()),
     };
 
     await TestBed.configureTestingModule({
@@ -98,6 +119,7 @@ describe('Classroom', () => {
       providers: [
         { provide: ChatGraphService, useValue: chatGraphSpy },
         { provide: ScenarioService, useValue: scenarioStub },
+        { provide: WhiteboardService, useValue: whiteboardStub },
         { provide: MatDialog, useValue: dialogSpy },
       ],
     }).compileComponents();
@@ -212,5 +234,72 @@ describe('Classroom', () => {
 
     userPlayBtn.click();
     expect(toggleSpy).toHaveBeenCalledWith('user-t1', undefined);
+  });
+
+  it('keeps messages, whiteboard, and immediate feedback on the same row without clipping', () => {
+    const root = fixture.nativeElement as HTMLElement;
+    const container = root.querySelector('.classroom-container') as HTMLElement;
+    const card = root.querySelector('.classroom-card') as HTMLElement;
+    container.style.width = '1400px';
+    card.style.flexShrink = '0';
+    card.style.maxWidth = 'none';
+    card.style.width = '1360px';
+    card.style.height = '760px';
+
+    scenarioSignal.set({
+      ...mockScenario,
+      whiteboard_enabled: true,
+      in_the_moment_feedback_enabled: true,
+    });
+    fixture.detectChanges();
+
+    const layout = root.querySelector('.two-column-layout') as HTMLElement;
+    const messagesCol = root.querySelector('.messages-column') as HTMLElement;
+    const whiteboardCol = root.querySelector('.whiteboard-column') as HTMLElement;
+    const feedbackCol = root.querySelector('.feedback-column') as HTMLElement;
+    const stageHost = root.querySelector('[data-testid="whiteboard-stage"]') as HTMLElement;
+    const stageFrame = root.querySelector('.stage-frame') as HTMLElement;
+
+    expect(card.classList.contains('has-whiteboard')).toBeTrue();
+    expect(layout.classList.contains('with-whiteboard')).toBeTrue();
+    expect(layout.classList.contains('without-feedback')).toBeFalse();
+    expect(whiteboardCol).not.toBeNull();
+    expect(feedbackCol).not.toBeNull();
+
+    const layoutRect = layout.getBoundingClientRect();
+    feedbackCol.style.animation = 'none';
+    whiteboardCol.style.animation = 'none';
+    messagesCol.style.animation = 'none';
+    const messagesRect = messagesCol.getBoundingClientRect();
+    const whiteboardRect = whiteboardCol.getBoundingClientRect();
+    const feedbackRect = feedbackCol.getBoundingClientRect();
+    const stageRect = stageHost.getBoundingClientRect();
+    const frameRect = stageFrame.getBoundingClientRect();
+
+    // All three columns share the same top row inside the grid container
+    expect(Math.abs(whiteboardRect.top - messagesRect.top)).toBeLessThanOrEqual(2);
+    expect(Math.abs(feedbackRect.top - messagesRect.top)).toBeLessThanOrEqual(2);
+    expect(feedbackRect.left).toBeGreaterThanOrEqual(whiteboardRect.right - 2);
+    expect(feedbackRect.right).toBeLessThanOrEqual(layoutRect.right + 2);
+    expect(feedbackRect.height).toBeGreaterThan(200);
+    // Whiteboard stage fits inside its frame without horizontal clipping
+    expect(whiteboardRect.width).toBeGreaterThan(360);
+    expect(stageRect.width).toBeLessThanOrEqual(frameRect.width + 1);
+  });
+
+  it('toggles layout modifier classes when feedback is disabled with whiteboard enabled', () => {
+    scenarioSignal.set({
+      ...mockScenario,
+      whiteboard_enabled: true,
+      in_the_moment_feedback_enabled: false,
+    });
+    fixture.detectChanges();
+
+    const root = fixture.nativeElement as HTMLElement;
+    const layout = root.querySelector('.two-column-layout') as HTMLElement;
+    expect(layout.classList.contains('with-whiteboard')).toBeTrue();
+    expect(layout.classList.contains('without-feedback')).toBeTrue();
+    expect(root.querySelector('.whiteboard-column')).not.toBeNull();
+    expect(root.querySelector('.feedback-column')).toBeNull();
   });
 });

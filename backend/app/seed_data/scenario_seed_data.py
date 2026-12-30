@@ -1,17 +1,19 @@
 """This file contains the scenario seed data for the application."""
 
-import os
+from pathlib import Path
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 from yaml import safe_load
 
 from app.models.scenario import Scenario
 from app.services.database import database_service
 
+SCENARIO_DATA_PATH = Path(__file__).with_name("scenario_data.yaml")
+
 
 def load_scenario_data() -> list[Scenario]:
     """Load the scenario data from the file."""
-    with open(os.path.join(os.path.dirname(__file__), "scenario_data.yaml")) as f:
+    with SCENARIO_DATA_PATH.open(encoding="utf-8") as f:
         scenario_data_yaml = safe_load(f)
 
     scenarios = []
@@ -23,6 +25,7 @@ def load_scenario_data() -> list[Scenario]:
             system_instructions=scenario_data["system_instructions"],
             initial_prompt=scenario_data["initial_prompt"],
             teaching_objectives=scenario_data.get("teaching_objectives", ""),
+            whiteboard_enabled=scenario_data.get("whiteboard_enabled", True),
             owner_id=scenario_data.get("owner_id"),  # None for global scenarios
         )
         scenarios.append(scenario)
@@ -35,7 +38,7 @@ def seed_scenario_data():
     with Session(database_service.engine) as session:
         # Only check for global scenarios (owner_id is None)
         # User-created scenarios should not prevent seeding global ones
-        global_scenarios_exist = session.exec(select(Scenario).where(Scenario.owner_id.is_(None))).first()
+        global_scenarios_exist = session.exec(select(Scenario).where(col(Scenario.owner_id).is_(None))).first()
         if global_scenarios_exist:
             return
         for scenario in load_scenario_data():

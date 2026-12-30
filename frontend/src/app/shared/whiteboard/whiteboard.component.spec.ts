@@ -285,4 +285,25 @@ describe('WhiteboardComponent', () => {
 
     fixture.destroy();
   });
+
+  it('scales stage to fit narrow containers below 320px without horizontal clipping', () => {
+    const fixture = TestBed.createComponent(WhiteboardComponent);
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    const stageHost = host.querySelector('[data-testid="whiteboard-stage"]') as HTMLDivElement;
+    stageHost.style.width = '240px';
+
+    const component = fixture.componentInstance as unknown as {
+      stage: Konva.Stage;
+      fitStageToHost: () => void;
+    };
+    component.fitStageToHost();
+
+    expect(component.stage.width()).toBe(240);
+    expect(component.stage.height()).toBe(160);
+    expect(component.stage.scaleX()).toBeCloseTo(240 / 1200, 5);
+
+    fixture.destroy();
+  });
 });

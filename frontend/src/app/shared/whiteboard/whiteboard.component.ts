@@ -164,7 +164,7 @@ export class WhiteboardComponent {
   private fitStageToHost(): void {
     if (!this.stage) return;
     const host = this.stageHost().nativeElement;
-    const width = Math.max(320, host.clientWidth || WHITEBOARD_LOGICAL_WIDTH);
+    const width = host.clientWidth > 0 ? host.clientWidth : WHITEBOARD_LOGICAL_WIDTH;
     const scale = width / WHITEBOARD_LOGICAL_WIDTH;
     this.stage.width(width);
     this.stage.height(Math.round(WHITEBOARD_LOGICAL_HEIGHT * scale));

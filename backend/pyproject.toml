@@ -90,7 +90,6 @@ convention = "google"
 exclude = [
     "app/core/logging.py",
     "app/seed_data/feedback_seed_data.py",
-    "app/seed_data/scenario_seed_data.py",
 ]
 
 [tool.complexipy]

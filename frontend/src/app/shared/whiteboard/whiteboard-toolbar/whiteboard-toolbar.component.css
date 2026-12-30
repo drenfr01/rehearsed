@@ -3,6 +3,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
 }
 
 .tool-group,
@@ -10,8 +11,10 @@
 .stamp-group,
 .history-group {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
 }
 
 .active-tool {

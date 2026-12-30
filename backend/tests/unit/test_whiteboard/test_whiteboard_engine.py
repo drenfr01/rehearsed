@@ -97,6 +97,25 @@ class TestWhiteboardSchemaAndReducer:
         )
         assert cleared == []
 
+    def test_label_element_clears_missing_labels_imperfection(self) -> None:
+        initial = [
+            {
+                "id": "el_s1",
+                "kind": "equal_groups",
+                "created_by": "student_vex",
+                "params": {"item_count": 3},
+                "imperfections": ["missing_labels", "unequal_spacing"],
+            }
+        ]
+        updated = apply_board_ops(
+            initial,
+            [WhiteboardAction(action=WhiteboardActionType.LABEL_ELEMENT, element_id="el_s1", label="Tank 1")],
+            actor_id="teacher",
+            turn_index=2,
+        )
+        assert updated[0]["params"]["label"] == "Tank 1"
+        assert updated[0]["imperfections"] == ["unequal_spacing"]
+
     def test_simplify_freehand_strokes_caps_counts_and_keeps_even_pairs(self) -> None:
         raw = [
             {"id": f"s{i}", "color": "#000", "width": 50.0, "points": list(range(MAX_POINTS_PER_STROKE + 51))}

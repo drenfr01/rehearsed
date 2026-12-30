@@ -9,6 +9,7 @@ from app.core.whiteboard.schemas import (
     MAX_FREEHAND_STROKES,
     WhiteboardAction,
     WhiteboardActionType,
+    WhiteboardImperfectionFlag,
     WhiteboardPrimitiveKind,
     normalize_stroke_points,
 )
@@ -86,6 +87,17 @@ def _apply_param_updates(params: dict[str, Any], action: WhiteboardAction) -> No
             params[key] = value
 
 
+def _resolve_updated_imperfections(el: dict[str, Any], action: WhiteboardAction) -> list[str] | None:
+    """Return updated imperfection flags, clearing ``missing_labels`` when labeling."""
+    if action.imperfections:
+        return [flag.value for flag in action.imperfections]
+    if action.action == WhiteboardActionType.LABEL_ELEMENT and action.label is not None:
+        return [
+            flag for flag in (el.get("imperfections") or []) if flag != WhiteboardImperfectionFlag.MISSING_LABELS.value
+        ]
+    return None
+
+
 def _mutate_element(
     el: dict[str, Any],
     action: WhiteboardAction,
@@ -109,8 +121,9 @@ def _mutate_element(
         if action.linked_concept is not None:
             params["linked_concept"] = action.linked_concept
     el["params"] = params
-    if action.imperfections:
-        el["imperfections"] = [flag.value for flag in action.imperfections]
+    updated_imperfections = _resolve_updated_imperfections(el, action)
+    if updated_imperfections is not None:
+        el["imperfections"] = updated_imperfections
     el["last_modified_by"] = actor_id
     el["last_modified_at_turn"] = turn_index
 

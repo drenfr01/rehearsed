@@ -22,8 +22,18 @@ export interface SceneRenderOptions {
   freehandStrokes: readonly FreehandStroke[];
   focusedElementId: string | null;
   studentColors: ReadonlyMap<string, string>;
+  isErasing: boolean;
+  stageScale: number;
   onElementClick: (elementId: string) => void;
   onStrokeClick: (strokeId: string) => void;
+}
+
+const MIN_HIT_STROKE_CSS_PX = 24;
+const MIN_HIT_STROKE_LOGICAL_PX = 16;
+
+function computeHitStrokeWidth(stageScale: number): number {
+  const safeScale = stageScale > 0 ? stageScale : 1;
+  return Math.max(MIN_HIT_STROKE_LOGICAL_PX, Math.round(MIN_HIT_STROKE_CSS_PX / safeScale));
 }
 
 export function captureStageSnapshot(stage: Konva.Stage | null): CapturedSnapshot | null {
@@ -227,6 +237,7 @@ function renderLinearEquation(
   el: WhiteboardElement,
   color: string,
   focused: boolean,
+  hitStrokeWidth: number,
   onClick: (elementId: string) => void,
 ): void {
   const segment = computeLinearEquationSegment(el.params?.slope ?? 1, el.params?.y_intercept ?? 0);
@@ -238,7 +249,7 @@ function renderLinearEquation(
       stroke: focused ? '#f59e0b' : color,
       strokeWidth: focused ? 5 : 3.5,
       dash: isStudentElement(el) ? [10, 4] : undefined,
-      hitStrokeWidth: 16,
+      hitStrokeWidth,
     }),
   );
   if (el.params?.label) {
@@ -268,6 +279,8 @@ export function renderWhiteboardScene(options: SceneRenderOptions): void {
     renderCoordinateAxes(elementsLayer);
   }
 
+  const hitStrokeWidth = computeHitStrokeWidth(options.stageScale);
+
   let groupIndex = 0;
   for (const el of elements) {
     const color = resolveElementStrokeColor(el, studentColors);
@@ -275,7 +288,14 @@ export function renderWhiteboardScene(options: SceneRenderOptions): void {
     if (el.kind === 'equal_groups') {
       renderEqualGroup(elementsLayer, el, groupIndex++, color, focused, options.onElementClick);
     } else {
-      renderLinearEquation(elementsLayer, el, color, focused, options.onElementClick);
+      renderLinearEquation(
+        elementsLayer,
+        el,
+        color,
+        focused,
+        hitStrokeWidth,
+        options.onElementClick,
+      );
     }
   }
 
@@ -288,9 +308,12 @@ export function renderWhiteboardScene(options: SceneRenderOptions): void {
       lineCap: 'round',
       lineJoin: 'round',
       tension: 0.3,
-      hitStrokeWidth: 16,
+      hitStrokeWidth,
+      listening: options.isErasing,
     });
-    line.on('pointerclick', () => options.onStrokeClick(stroke.id));
+    if (options.isErasing) {
+      line.on('pointerclick', () => options.onStrokeClick(stroke.id));
+    }
     inkLayer.add(line);
   }
 

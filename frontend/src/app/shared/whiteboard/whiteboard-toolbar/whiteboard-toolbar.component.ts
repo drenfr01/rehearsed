@@ -1,11 +1,13 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   computed,
   input,
   model,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import { disabled as formDisabled, form, FormField, max, min } from '@angular/forms/signals';
 import { MatButtonModule } from '@angular/material/button';
@@ -39,6 +41,8 @@ interface StampDraftModel {
   styleUrl: './whiteboard-toolbar.component.css',
 })
 export class WhiteboardToolbarComponent {
+  private readonly labelInputRef = viewChild<ElementRef<HTMLInputElement>>('labelInput');
+
   readonly activeTool = model<WhiteboardTool>('pen');
   readonly activePenColor = model<string>(PEN_COLORS[0].hex);
   readonly boardVersion = input<number>(0);
@@ -64,6 +68,10 @@ export class WhiteboardToolbarComponent {
   });
 
   readonly labelText = computed(() => this.stampDraft().label.trim());
+
+  focusLabelInput(): void {
+    this.labelInputRef()?.nativeElement.focus();
+  }
 
   protected selectTool(tool: WhiteboardTool): void {
     this.activeTool.set(tool);

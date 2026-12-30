@@ -284,9 +284,15 @@ export class WhiteboardService {
     if (!trimmed) return;
     this.mutatePresent((present) => ({
       ...present,
-      elements: present.elements.map((el) =>
-        el.id === elementId ? { ...el, params: { ...(el.params ?? {}), label: trimmed } } : el,
-      ),
+      elements: present.elements.map((el) => {
+        if (el.id !== elementId) return el;
+        const imperfections = el.imperfections?.filter((flag) => flag !== 'missing_labels');
+        return {
+          ...el,
+          params: { ...(el.params ?? {}), label: trimmed },
+          ...(imperfections !== undefined ? { imperfections } : {}),
+        };
+      }),
       pendingTeacherOps: [
         ...present.pendingTeacherOps,
         { action: 'label_element', element_id: elementId, label: trimmed },

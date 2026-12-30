@@ -384,6 +384,24 @@ test('Whiteboard classroom flow: toggle isolation, draw/stamp/SSE update, 409 co
   await expect(page.getByTestId('whiteboard-version')).toContainText('v3');
   await expect(page.getByTestId('whiteboard-narrator')).toContainText('Tank 1 with 3 items');
 
+  // Exercise Pin, Label (empty warning + apply), and Erase tools on the restored element
+  const restoredChip = page.getByTestId('board-element-el_tank_1');
+  await page.getByRole('button', { name: 'Pin', exact: true }).click();
+  await expect(page.getByTestId('whiteboard-tool-hint')).toContainText(/pin or unpin/i);
+  await restoredChip.click();
+  await expect(restoredChip).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByRole('button', { name: 'Label', exact: true }).click();
+  await restoredChip.click();
+  await expect(page.getByTestId('whiteboard-label-warning')).toBeVisible();
+  await page.getByLabel('Stamp or element label').fill('Tank Renamed');
+  await restoredChip.click();
+  await expect(restoredChip).toContainText('Tank Renamed');
+
+  await page.getByRole('button', { name: 'Erase', exact: true }).click();
+  await restoredChip.click();
+  await expect(restoredChip).toHaveCount(0);
+
   await page.getByRole('button', { name: /export zip/i }).click();
   await expect.poll(() => exportedZipRequested).toBe(true);
 });
@@ -469,6 +487,28 @@ test('1-on-1 Live whiteboard flow: stamp syncs over WS, student update renders, 
   await expect(page).toHaveURL(/\/app\/one-on-one/);
   await expect(page.getByText('Live')).toBeVisible();
   await expect(page.getByTestId('whiteboard-stage')).toBeVisible();
+
+  const layoutBoxes = await page.evaluate(() => {
+    const rect = (sel: string) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
+    };
+    return {
+      card: rect('.conversation-card'),
+      chat: rect('.chat-pane'),
+      wb: rect('.whiteboard-pane'),
+      voice: rect('.voice-control-area'),
+      stage: rect('[data-testid="whiteboard-stage"]'),
+      frame: rect('.stage-frame'),
+    };
+  });
+  expect(layoutBoxes.chat).not.toBeNull();
+  expect(layoutBoxes.wb).not.toBeNull();
+  expect(Math.abs(layoutBoxes.wb!.top - layoutBoxes.chat!.top)).toBeLessThanOrEqual(2);
+  expect(layoutBoxes.voice!.bottom).toBeLessThanOrEqual(layoutBoxes.card!.bottom + 2);
+  expect(layoutBoxes.stage!.width).toBeLessThanOrEqual(layoutBoxes.frame!.width + 1);
 
   await page.getByRole('button', { name: '+ Group' }).click();
   await expect.poll(() => receivedWhiteboardUpdate, { timeout: 5000 }).toBe(true);

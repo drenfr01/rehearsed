@@ -205,4 +205,31 @@ describe('WhiteboardService', () => {
     service.dispatch({ type: 'clearBoard' });
     expect(service.elements()).toEqual([]);
   });
+
+  it('clears missing_labels imperfection when labeling a student element while keeping other flags', () => {
+    service.applyServerUpdate({
+      turn_id: 't1',
+      board_version: 1,
+      elements: [
+        {
+          id: 'el_s1',
+          kind: 'equal_groups',
+          created_by: 'student_vex',
+          created_at_turn: 1,
+          last_modified_by: 'student_vex',
+          last_modified_at_turn: 1,
+          params: { item_count: 3 },
+          imperfections: ['missing_labels', 'unequal_spacing'],
+        },
+      ],
+      freehand_strokes: [],
+      narrated_board: 'Tank',
+      student_actions: [],
+      fallback_triggered: false,
+    });
+
+    service.labelElement('el_s1', 'Tank 1');
+    expect(service.elements()[0].params?.label).toBe('Tank 1');
+    expect(service.elements()[0].imperfections).toEqual(['unequal_spacing']);
+  });
 });

@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 from google.adk.agents import LiveRequestQueue
+from google.adk.artifacts import BaseArtifactService
 from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import ValidationError
@@ -24,15 +25,24 @@ from app.core.adk.snapshot import _map_agent_configs
 from app.core.adk.types import AgentRuntimeConfig, resolve_agent_config
 from app.core.config import compute_research_subject_id, settings
 from app.core.logging import logger
+from app.core.whiteboard.artifacts import save_whiteboard_snapshot
+from app.core.whiteboard.engine import simplify_freehand_strokes
+from app.core.whiteboard.schemas import FreehandStroke, WhiteboardAction
 from app.models.agent import Agent, AgentVoice, VoiceType
 from app.models.agent_llm_config import AgentType
 from app.models.scenario import Scenario
 from app.models.simulation import OrchestratorBackend, SimulationMode, SimulationSession
 from app.services.database.base import DatabaseService
 from app.services.database.live_connection import LiveLeaseLimits, LiveLeaseStatus
+from app.services.database.simulation_session import TeacherBoardUpdate
 from app.services.database.uow import UnitOfWork
 from app.services.simulation_session_service import build_scenario_snapshot
 from app.services.voice_design import is_custom_voice_id
+from app.services.whiteboard_service import (
+    SnapshotDecodeError,
+    commit_board_turn_with_payload,
+    decode_whiteboard_snapshot,
+)
 
 WS_CLOSE_AUTH = 4001
 WS_CLOSE_ORIGIN = 4003
@@ -42,6 +52,17 @@ WS_CLOSE_RATE_LIMIT = 4029
 _DEFAULT_VOICE = "Aoede"
 _DEFAULT_INITIAL_PROMPT = "Hi, I'm the teacher. Please introduce yourself briefly."
 _PCM_INPUT_MIME_TYPE = "audio/pcm;rate=16000"
+
+
+@dataclass(frozen=True, slots=True)
+class LiveSessionDeps:
+    """Bundled runtime dependencies injected into ``LiveSessionBridge``."""
+
+    db: DatabaseService
+    live_orchestrator: ADKLiveOrchestrator
+    artifact_service: BaseArtifactService
+    spec: LiveSessionSpec
+    connection_id: str
 
 
 @dataclass(slots=True)
@@ -102,6 +123,8 @@ async def _resolve_or_create_run(
         resolved_llm_config=llm_config,
     )
     created = await uow.simulation_sessions.create_run(run)
+    if scenario.whiteboard_enabled:
+        await uow.simulation_sessions.init_whiteboard_state(created.id, scenario.initial_whiteboard_state)
     return created, None, None
 
 
@@ -159,6 +182,8 @@ def _assemble_spec(
         resumption_handle=resumption_handle,
         model_name=live_runtime_cfg.model_name,
         thinking_level=live_runtime_cfg.thinking_level,
+        whiteboard_enabled=bool(scenario.whiteboard_enabled),
+        representation_rules=scenario.representation_rules or "",
     )
 
 
@@ -261,6 +286,40 @@ async def _cancel_tasks(tasks: set[asyncio.Task[None]]) -> None:
             await task
 
 
+def _parse_teacher_whiteboard_msg(
+    msg: dict[str, Any],
+) -> tuple[TeacherBoardUpdate | None, bool, bytes | None, str]:
+    """Parse an inbound ``whiteboard_update`` frame into a validated update bundle."""
+    try:
+        actions = [WhiteboardAction.model_validate(item) for item in (msg.get("board_diff") or [])]
+        raw_strokes = msg.get("freehand_strokes")
+        strokes = (
+            simplify_freehand_strokes([FreehandStroke.model_validate(s).model_dump(mode="json") for s in raw_strokes])
+            if raw_strokes is not None
+            else None
+        )
+        base_version = int(msg.get("base_version", 0))
+        snapshot_bytes, snapshot_mime = decode_whiteboard_snapshot(
+            msg.get("snapshot_base64"),
+            msg.get("snapshot_mime_type"),
+        )
+    except (ValidationError, SnapshotDecodeError, TypeError, ValueError):
+        return None, False, None, "image/webp"
+
+    freehand_changed = bool(msg.get("freehand_changed", False))
+    focused_raw = msg.get("focused_element_id")
+    focused_id = str(focused_raw) if focused_raw else None
+    turn_id = f"live_t_{uuid.uuid4().hex[:12]}"
+    update = TeacherBoardUpdate(
+        turn_id=turn_id,
+        base_version=base_version,
+        board_diff=actions,
+        freehand_strokes=strokes,
+        focused_element_id=focused_id,
+    )
+    return update, freehand_changed, snapshot_bytes, snapshot_mime
+
+
 class LiveSessionBridge:
     """Coordinates uplink, downlink, and lease guardrails under structured concurrency."""
 
@@ -268,29 +327,86 @@ class LiveSessionBridge:
         self,
         *,
         websocket: WebSocket,
-        db: DatabaseService,
-        live_orchestrator: ADKLiveOrchestrator,
-        spec: LiveSessionSpec,
-        connection_id: str,
+        deps: LiveSessionDeps,
     ) -> None:
-        """Bind the bridge to an accepted WebSocket, DB service, ADK orchestrator, and lease."""
+        """Bind the bridge to an accepted WebSocket and injected runtime dependencies."""
         self._websocket = websocket
-        self._db = db
-        self._orchestrator = live_orchestrator
-        self._spec = spec
-        self._connection_id = connection_id
+        self._db = deps.db
+        self._orchestrator = deps.live_orchestrator
+        self._artifact_service = deps.artifact_service
+        self._spec = deps.spec
+        self._connection_id = deps.connection_id
         self._queue = LiveRequestQueue()
-        self._state = _LiveSessionState(resumption_handle=spec.resumption_handle)
+        self._state = _LiveSessionState(resumption_handle=deps.spec.resumption_handle)
 
     async def _send_setup_complete(self) -> None:
         """Send ``setup_complete`` and enqueue ``initial_prompt`` for fresh (non-resumed) sessions."""
-        payload: dict[str, Any] = {"type": "setup_complete", "run_id": self._spec.run_id}
+        payload: dict[str, Any] = {
+            "type": "setup_complete",
+            "run_id": self._spec.run_id,
+            "whiteboard_enabled": self._spec.whiteboard_enabled,
+        }
         is_resumed = bool(self._spec.resumption_handle)
         if not is_resumed:
             payload["initial_prompt"] = self._spec.initial_prompt
         await self._websocket.send_json(payload)
         if not is_resumed:
             self._queue.send_content(types.Content(role="user", parts=[types.Part(text=self._spec.initial_prompt)]))
+
+    async def _handle_teacher_whiteboard_frame(self, msg: dict[str, Any]) -> None:
+        """Commit teacher whiteboard updates atomically and forward narrated/visual context to Live."""
+        if not self._spec.whiteboard_enabled:
+            await self._websocket.send_json({"type": "error", "message": "Whiteboard is disabled for this scenario"})
+            return
+        update, freehand_changed, snapshot_bytes, snapshot_mime = _parse_teacher_whiteboard_msg(msg)
+        if update is None:
+            await self._websocket.send_json({"type": "error", "message": "Invalid whiteboard_update payload"})
+            return
+
+        artifact_key: str | None = None
+        if snapshot_bytes and (freehand_changed or update.board_diff):
+            artifact_key = await save_whiteboard_snapshot(
+                self._artifact_service,
+                user_id=self._spec.user_id,
+                run_id=self._spec.run_id,
+                turn_id=update.turn_id,
+                image_bytes=snapshot_bytes,
+                mime_type=snapshot_mime,
+            )
+        final_update = TeacherBoardUpdate(
+            turn_id=update.turn_id,
+            base_version=update.base_version,
+            board_diff=update.board_diff,
+            freehand_strokes=update.freehand_strokes,
+            focused_element_id=update.focused_element_id,
+            artifact_key=artifact_key,
+        )
+        outcome = await commit_board_turn_with_payload(
+            self._db,
+            self._spec.run_id,
+            teacher_update=final_update,
+        )
+        if outcome.conflict and outcome.conflict_payload is not None:
+            await self._websocket.send_json(
+                {"type": "whiteboard_conflict", **outcome.conflict_payload.model_dump(mode="json")}
+            )
+            return
+        if outcome.update_payload is None:
+            return
+
+        narrated = outcome.update_payload.narrated_board
+        self._queue.send_content(
+            types.Content(role="user", parts=[types.Part(text=f"[Whiteboard Update] {narrated}")])
+        )
+        if freehand_changed and snapshot_bytes:
+            self._queue.send_realtime(types.Blob(data=snapshot_bytes, mime_type=snapshot_mime))
+        await self._websocket.send_json(
+            {
+                "type": "whiteboard_update",
+                "turn_id": update.turn_id,
+                **outcome.update_payload.model_dump(mode="json"),
+            }
+        )
 
     async def _pump_downlink(self) -> None:
         """Forward binary PCM audio and JSON control frames from ADK Live to the WebSocket."""
@@ -318,7 +434,8 @@ class LiveSessionBridge:
 
     async def _handle_text_control_frame(self, raw_text: str) -> bool:
         """Process one inbound JSON control frame; return ``False`` to terminate the session."""
-        if len(raw_text.encode("utf-8")) > settings.GEMINI_LIVE_MAX_WS_FRAME_BYTES:
+        raw_len = len(raw_text.encode("utf-8"))
+        if raw_len > settings.GEMINI_LIVE_MAX_WHITEBOARD_FRAME_BYTES:
             self._state.ended_reason = "frame_too_large"
             await safe_close_ws(self._websocket, WS_CLOSE_TOO_LARGE, "Frame too large")
             return False
@@ -330,8 +447,16 @@ class LiveSessionBridge:
         if not isinstance(msg, dict):
             return True
         msg_type = msg.get("type")
+        if msg_type != "whiteboard_update" and raw_len > settings.GEMINI_LIVE_MAX_WS_FRAME_BYTES:
+            self._state.ended_reason = "frame_too_large"
+            await safe_close_ws(self._websocket, WS_CLOSE_TOO_LARGE, "Frame too large")
+            return False
         if msg_type == "end":
             return False
+        if msg_type == "whiteboard_update":
+            self._state.touch()
+            await self._handle_teacher_whiteboard_frame(msg)
+            return True
         if msg_type == "text":
             content = str(msg.get("content", "")).strip()
             if content:

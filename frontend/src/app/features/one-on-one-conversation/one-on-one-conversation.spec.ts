@@ -45,6 +45,8 @@ function createFixture(queryParams: Record<string, string>) {
       'stopRecording',
       'sendText',
       'generateSummaryFeedback',
+      'scheduleWhiteboardSync',
+      'flushWhiteboardSync',
     ],
     {
       transcript: transcriptSig,

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from fastapi import Depends, HTTPException, Request, WebSocket
+from fastapi.requests import HTTPConnection
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from google import genai
 from google.adk.artifacts import BaseArtifactService, GcsArtifactService, InMemoryArtifactService
@@ -151,12 +152,12 @@ def create_artifact_service() -> BaseArtifactService:
     return InMemoryArtifactService()
 
 
-def get_artifact_service(request: Request) -> BaseArtifactService:
+def get_artifact_service(connection: HTTPConnection) -> BaseArtifactService:
     """Return the lifespan-managed ADK artifact service stored on ``app.state``."""
-    service = getattr(request.app.state, "artifact_service", None)
+    service = getattr(connection.app.state, "artifact_service", None)
     if service is None:
         service = create_artifact_service()
-        request.app.state.artifact_service = service
+        connection.app.state.artifact_service = service
     return service
 
 
@@ -186,11 +187,18 @@ def get_classroom_orchestrator(
     return ADKClassroomOrchestrator(deps)
 
 
-def get_live_orchestrator(websocket: WebSocket) -> ADKLiveOrchestrator:
-    """Provide an ADK Live orchestrator sharing lifespan-managed session and GenAI singletons."""
+def get_live_orchestrator(
+    websocket: WebSocket,
+    db: DatabaseService = Depends(get_database_service),
+) -> ADKLiveOrchestrator:
+    """Provide an ADK Live orchestrator sharing lifespan-managed session, DB, and GenAI singletons."""
     session_service = _get_adk_session_service(websocket.app.state)
     live_clients = getattr(websocket.app.state, "live_genai_clients", None)
-    return ADKLiveOrchestrator(session_service=session_service, live_clients=live_clients)
+    return ADKLiveOrchestrator(
+        session_service=session_service,
+        database_service=db,
+        live_clients=live_clients,
+    )
 
 
 @dataclass(frozen=True, slots=True)

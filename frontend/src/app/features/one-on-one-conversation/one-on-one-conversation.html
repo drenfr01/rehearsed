@@ -40,6 +40,16 @@
               }
             </span>
           </div>
+          @if (runId()) {
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="onExportZip()"
+              [disabled]="isGeneratingFeedback()"
+            >
+              Export ZIP
+            </button>
+          }
           <button
             mat-raised-button
             class="end-button"
@@ -54,6 +64,16 @@
 
       @if (error()) {
         <div class="error-message">{{ error() }}</div>
+      }
+
+      @if (whiteboardEnabled()) {
+        <app-session-whiteboard
+          [runId]="runId()"
+          [students]="studentList()"
+          [disabled]="connectionState() !== 'connected'"
+          (boardMutated)="onBoardMutated()"
+          (loadFailed)="onWhiteboardLoadError($event)"
+        />
       }
 
       <!-- Transcript Area -->

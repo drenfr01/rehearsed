@@ -123,20 +123,46 @@ class E2EStubStudentLlm(BaseLlm):
         llm_request: LlmRequest,
         stream: bool = False,
     ) -> AsyncGenerator[LlmResponse]:
-        """Yield streamed text deltas followed by a completed final ``LlmResponse``."""
+        """Yield streamed text deltas (or structured whiteboard JSON) and a final ``LlmResponse``."""
         del stream
         teacher_prompt = _extract_latest_user_text(llm_request)
         excerpt = teacher_prompt[:96]
-        chunks = [
-            f'Thinking about "{excerpt}", ',
-            "two lines with different slopes will cross at exactly one point.",
-        ]
         usage = types.GenerateContentResponseUsageMetadata(
             prompt_token_count=64,
             candidates_token_count=20,
             thoughts_token_count=4,
             cached_content_token_count=16,
         )
+        is_whiteboard_json = (
+            llm_request.config is not None and llm_request.config.response_mime_type == "application/json"
+        )
+        if is_whiteboard_json:
+            payload = json.dumps(
+                {
+                    "dialogue": f'Thinking about "{excerpt}", I added a Student Tank with 3 items.',
+                    "whiteboard_actions": [
+                        {
+                            "action": "add_group",
+                            "element_id": "el_e2e_student_tank",
+                            "item_count": 3,
+                            "label": "Student Tank",
+                        }
+                    ],
+                    "focused_element_id": "el_e2e_student_tank",
+                }
+            )
+            yield LlmResponse(
+                content=types.Content(role="model", parts=[types.Part(text=payload)]),
+                partial=False,
+                turn_complete=True,
+                usage_metadata=usage,
+            )
+            return
+
+        chunks = [
+            f'Thinking about "{excerpt}", ',
+            "two lines with different slopes will cross at exactly one point.",
+        ]
         for chunk in chunks:
             yield LlmResponse(
                 content=types.Content(role="model", parts=[types.Part(text=chunk)]),

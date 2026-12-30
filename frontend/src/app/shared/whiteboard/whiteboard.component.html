@@ -5,6 +5,7 @@
         mat-stroked-button
         type="button"
         [class.active-tool]="activeTool() === 'pen'"
+        [attr.aria-pressed]="activeTool() === 'pen'"
         [disabled]="disabled()"
         (click)="selectTool('pen')"
         matTooltip="Freehand pen"
@@ -16,6 +17,7 @@
         mat-stroked-button
         type="button"
         [class.active-tool]="activeTool() === 'pin'"
+        [attr.aria-pressed]="activeTool() === 'pin'"
         [disabled]="disabled()"
         (click)="selectTool('pin')"
         matTooltip="Pin or highlight an element for the next turn"
@@ -27,6 +29,7 @@
         mat-stroked-button
         type="button"
         [class.active-tool]="activeTool() === 'label'"
+        [attr.aria-pressed]="activeTool() === 'label'"
         [disabled]="disabled()"
         (click)="selectTool('label')"
         matTooltip="Click an element to apply the label text"
@@ -38,6 +41,7 @@
         mat-stroked-button
         type="button"
         [class.active-tool]="activeTool() === 'eraser'"
+        [attr.aria-pressed]="activeTool() === 'eraser'"
         [disabled]="disabled()"
         (click)="selectTool('eraser')"
         matTooltip="Erase an element or ink stroke"
@@ -47,16 +51,17 @@
       </button>
     </div>
 
-    <div class="color-swatches" aria-label="Pen colors">
-      @for (color of penColors; track color) {
+    <div class="color-swatches" role="group" aria-label="Pen colors">
+      @for (swatch of penColors; track swatch.hex) {
         <button
           type="button"
           class="swatch-btn"
-          [style.background-color]="color"
-          [class.active-swatch]="activePenColor() === color"
+          [style.background-color]="swatch.hex"
+          [class.active-swatch]="activePenColor() === swatch.hex"
+          [attr.aria-pressed]="activePenColor() === swatch.hex"
           [disabled]="disabled()"
-          [attr.aria-label]="'Select pen color ' + color"
-          (click)="selectPenColor(color)"
+          [attr.aria-label]="'Select ' + swatch.label + ' pen color'"
+          (click)="selectPenColor(swatch.hex)"
         ></button>
       }
     </div>
@@ -152,6 +157,24 @@
   <div class="stage-frame">
     <div #stageHost class="stage-host" data-testid="whiteboard-stage"></div>
   </div>
+
+  @if (elements().length > 0) {
+    <div class="element-chips" role="group" aria-label="Whiteboard elements keyboard controls">
+      @for (el of elements(); track el.id) {
+        <button
+          type="button"
+          class="element-chip"
+          [class.pinned]="focusedElementId() === el.id"
+          [attr.aria-pressed]="focusedElementId() === el.id"
+          [disabled]="disabled()"
+          [attr.data-testid]="'board-element-' + el.id"
+          (click)="onKeyboardElementAction(el.id)"
+        >
+          {{ el.params?.label || el.id }}
+        </button>
+      }
+    </div>
+  }
 
   <p class="sr-narrator" role="status" aria-live="polite" data-testid="whiteboard-narrator">
     {{ statusSummary() }}

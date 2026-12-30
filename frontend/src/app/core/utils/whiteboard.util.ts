@@ -2,7 +2,8 @@ import {
   FreehandStroke,
   WhiteboardConflictDetail,
   WhiteboardElement,
-} from '../models/whiteboard.model';
+} from '@core/models/whiteboard.model';
+import { getAgentColorHex } from '@core/utils/agent-display-colors.util';
 
 export const WHITEBOARD_LOGICAL_WIDTH = 1200;
 export const WHITEBOARD_LOGICAL_HEIGHT = 800;
@@ -22,14 +23,12 @@ export const PLANE_VIEWPORT = {
   yMax: 7,
 } as const;
 
-const STUDENT_HEX_COLORS: Record<string, string> = {
-  teal: '#0d9488',
-  'light purple': '#8b5cf6',
-  'dark purple': '#6d28d9',
-  mustard: '#ca8a04',
-  'light blue': '#0284c7',
-  coral: '#e11d48',
-};
+export function generateLocalElementId(prefix: 'group' | 'line'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `el_t_${prefix}_${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `el_t_${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
 
 interface Point2D {
   x: number;
@@ -103,8 +102,8 @@ function downsampleEvenPoints(points: number[]): number[] {
 export function capFreehandStrokes(strokes: readonly FreehandStroke[]): FreehandStroke[] {
   return strokes.slice(-MAX_FREEHAND_STROKES).map((stroke) => ({
     ...stroke,
-    width: Math.max(1, Math.min(24, stroke.width)),
-    points: downsampleEvenPoints(simplifyPolylineRdp(stroke.points)),
+    width: Math.max(1, Math.min(24, stroke.width ?? 3)),
+    points: downsampleEvenPoints(simplifyPolylineRdp(stroke.points ?? [])),
   }));
 }
 
@@ -116,17 +115,14 @@ export function resolveElementStrokeColor(
   el: WhiteboardElement,
   studentColors: ReadonlyMap<string, string>,
 ): string {
-  if (el.params.color) {
-    return STUDENT_HEX_COLORS[el.params.color.toLowerCase()] ?? el.params.color;
+  const paramsColor = el.params?.color;
+  if (paramsColor) {
+    return getAgentColorHex(paramsColor, paramsColor);
   }
   if (!isStudentElement(el)) {
     return '#1e293b';
   }
-  const assigned = studentColors.get(el.created_by);
-  if (assigned) {
-    return STUDENT_HEX_COLORS[assigned.toLowerCase()] ?? assigned;
-  }
-  return '#0d9488';
+  return getAgentColorHex(studentColors.get(el.created_by), '#0d9488');
 }
 
 export interface GroupBox {
@@ -192,6 +188,15 @@ function mathToCanvas(mx: number, my: number): [number, number] {
   return [cx, cy];
 }
 
+function addUniquePoint(points: Point2D[], candidate: Point2D): void {
+  const exists = points.some(
+    (pt) => Math.abs(pt.x - candidate.x) < 1e-6 && Math.abs(pt.y - candidate.y) < 1e-6,
+  );
+  if (!exists) {
+    points.push(candidate);
+  }
+}
+
 export function computeLinearEquationSegment(
   slope: number,
   yIntercept: number,
@@ -204,14 +209,14 @@ export function computeLinearEquationSegment(
   for (const x of [xMin, xMax]) {
     const y = slope * x + yIntercept;
     if (y >= yMin && y <= yMax) {
-      candidates.push({ x, y });
+      addUniquePoint(candidates, { x, y });
     }
   }
   if (slope !== 0) {
     for (const y of [yMin, yMax]) {
       const x = (y - yIntercept) / slope;
       if (x >= xMin && x <= xMax) {
-        candidates.push({ x, y });
+        addUniquePoint(candidates, { x, y });
       }
     }
   }
@@ -219,8 +224,7 @@ export function computeLinearEquationSegment(
     return null;
   }
   const [x1, y1] = mathToCanvas(candidates[0].x, candidates[0].y);
-  const last = candidates[candidates.length - 1];
-  const [x2, y2] = mathToCanvas(last.x, last.y);
+  const [x2, y2] = mathToCanvas(candidates[1].x, candidates[1].y);
   return [x1, y1, x2, y2];
 }
 

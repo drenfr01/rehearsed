@@ -186,27 +186,11 @@
         <!-- Whiteboard Panel (feature-flagged per scenario) -->
         @if (whiteboardEnabled()) {
           <div class="whiteboard-column">
-            <app-whiteboard
-              [elements]="boardElements()"
-              [freehandStrokes]="boardStrokes()"
-              [focusedElementId]="boardFocusedId()"
-              [narratedBoard]="boardNarrator()"
-              [boardVersion]="boardVersion()"
-              [canUndo]="boardCanUndo()"
-              [canRedo]="boardCanRedo()"
+            <app-session-whiteboard
+              [runId]="activeRunId()"
+              [students]="agents()"
               [disabled]="isLoading()"
-              [conflictNotice]="boardConflictNotice()"
-              [studentColors]="studentColorMap()"
-              (strokeAdded)="onBoardStrokeAdded($event)"
-              (stampGroup)="onBoardStampGroup($event)"
-              (stampLine)="onBoardStampLine($event)"
-              (elementPinned)="onBoardElementPinned($event)"
-              (elementLabeled)="onBoardElementLabeled($event)"
-              (elementErased)="onBoardElementErased($event)"
-              (strokeErased)="onBoardStrokeErased($event)"
-              (boardCleared)="onBoardCleared()"
-              (undoRequested)="onBoardUndo()"
-              (redoRequested)="onBoardRedo()"
+              (loadFailed)="onWhiteboardLoadError($event)"
             />
           </div>
         }

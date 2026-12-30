@@ -91,12 +91,34 @@
 }
 
 .description-cell {
-  max-width: 400px;
+  max-width: 600px;
+  vertical-align: top;
 }
 
 .description-content {
-  white-space: pre-wrap;
-  word-break: break-word;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+
+.description-content ::ng-deep p,
+.description-content ::ng-deep ul,
+.description-content ::ng-deep ol {
+  margin: 0 0 8px 0;
+}
+
+.description-content ::ng-deep ul,
+.description-content ::ng-deep ol {
+  padding-left: 20px;
+}
+
+.description-content ::ng-deep li {
+  margin-bottom: 4px;
+}
+
+.description-content ::ng-deep p:last-child,
+.description-content ::ng-deep ul:last-child,
+.description-content ::ng-deep ol:last-child {
+  margin-bottom: 0;
 }
 
 .loading-container {

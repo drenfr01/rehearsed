@@ -69,9 +69,10 @@
                 <div class="student-info">
                   <p class="student-name">{{ agent.name }}</p>
                   @if (agent.agent_personality?.personality_description) {
-                    <p class="student-description">
-                      {{ agent.agent_personality?.personality_description }}
-                    </p>
+                    <div
+                      class="student-description"
+                      [innerHTML]="agent.agent_personality?.personality_description | markdown"
+                    ></div>
                   }
                 </div>
               </div>

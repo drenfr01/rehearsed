@@ -21,6 +21,7 @@ import { buildCreatePersonalityForm } from '@core/utils/content-forms.util';
 import { createCrudList } from '@core/utils/crud-list.util';
 import { LoadingSpinner } from '@shared/loading-spinner/loading-spinner';
 import { DisplayDatePipe } from '@shared/pipes/display-date.pipe';
+import { MarkdownPipe } from '@shared/pipes/markdown.pipe';
 import {
   EditPersonalityDialog,
   EditPersonalityDialogData,
@@ -43,6 +44,7 @@ import {
     MatTooltipModule,
     LoadingSpinner,
     DisplayDatePipe,
+    MarkdownPipe,
   ],
   templateUrl: './admin-agent-personalities.html',
   styleUrl: './admin-agent-personalities.css',

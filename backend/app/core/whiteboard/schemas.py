@@ -1,10 +1,10 @@
-"""Semantic whiteboard primitives, actions, imperfection flags, and JSON Schema builder."""
+"""Semantic whiteboard primitives, actions, snapshots, imperfection flags, and JSON Schema builder."""
 
 from collections.abc import Sequence
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Base64Bytes, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 MIN_GROUP_ITEMS = 1
 MAX_GROUP_ITEMS = 50
@@ -13,6 +13,7 @@ MAX_ACTIONS_PER_TURN = 10
 MAX_BOARD_ELEMENTS = 25
 MAX_FREEHAND_STROKES = 50
 MAX_POINTS_PER_STROKE = 200
+MAX_WHITEBOARD_SNAPSHOT_BYTES = 2 * 1024 * 1024
 
 
 class WhiteboardPrimitiveKind(StrEnum):
@@ -44,28 +45,77 @@ class WhiteboardImperfectionFlag(StrEnum):
     CROSSED_OUT = "crossed_out"
 
 
-class MathemaTikzErrorCategory(StrEnum):
-    """Offline evaluation error taxonomy mirroring MathemaTikZ categories."""
+class WhiteboardSnapshotMimeType(StrEnum):
+    """Supported MIME types for downscaled whiteboard canvas snapshots."""
 
-    SPATIAL_PLACEMENT = "spatial_placement"
-    GEOMETRIC_OR_PROPORTIONAL_CONSTRAINT = "geometric_or_proportional_constraint"
-    PEDAGOGICAL_DIAGRAM_CONVENTION = "pedagogical_diagram_convention"
-    MATHEMATICAL_RELATIONSHIP_PRESERVATION = "mathematical_relationship_preservation"
+    WEBP = "image/webp"
+    JPEG = "image/jpeg"
+    PNG = "image/png"
 
 
-class WhiteboardElementParams(BaseModel):
-    """Typed parameters stored on structured whiteboard primitives."""
+def _empty_str_to_none(value: Any) -> Any:
+    """Coerce blank/whitespace-only strings to ``None`` before base64 decoding."""
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    return value
 
-    model_config = ConfigDict(extra="allow")
+
+def _normalize_snapshot_mime(value: Any) -> Any:
+    """Normalize optional snapshot MIME input to lowercase before ``StrEnum`` validation."""
+    if value is None:
+        return WhiteboardSnapshotMimeType.WEBP
+    if isinstance(value, str):
+        return value.strip().lower()
+    return value
+
+
+NormalizedSnapshotMimeType = Annotated[WhiteboardSnapshotMimeType, BeforeValidator(_normalize_snapshot_mime)]
+OptionalSnapshotBytes = Annotated[
+    Annotated[Base64Bytes, Field(min_length=1, max_length=MAX_WHITEBOARD_SNAPSHOT_BYTES)] | None,
+    BeforeValidator(_empty_str_to_none),
+]
+
+
+class WhiteboardSnapshot(BaseModel):
+    """Validated optional whiteboard canvas snapshot decoded at the API/WS boundary."""
+
+    data: OptionalSnapshotBytes = None
+    mime_type: NormalizedSnapshotMimeType = WhiteboardSnapshotMimeType.WEBP
+
+
+def normalize_stroke_points(points: Sequence[float]) -> list[float]:
+    """Keep even ``[x, y]`` coordinate pairs and downsample to ``MAX_POINTS_PER_STROKE``."""
+    coords = [float(p) for p in points]
+    if len(coords) % 2 == 1:
+        coords = coords[:-1]
+    if len(coords) > MAX_POINTS_PER_STROKE:
+        stride = max(2, (len(coords) // MAX_POINTS_PER_STROKE) * 2)
+        sampled = [v for idx in range(0, len(coords), stride) for v in coords[idx : idx + 2]]
+        coords = sampled[:MAX_POINTS_PER_STROKE]
+    return coords
+
+
+class _WhiteboardCommonParams(BaseModel):
+    """Shared typed mathematical parameters for whiteboard primitives and actions."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     item_count: int | None = Field(default=None, ge=MIN_GROUP_ITEMS, le=MAX_GROUP_ITEMS)
     slope: float | None = Field(default=None, ge=-MAX_LINE_COEFF, le=MAX_LINE_COEFF)
     y_intercept: float | None = Field(default=None, ge=-MAX_LINE_COEFF, le=MAX_LINE_COEFF)
     label: str | None = Field(default=None, max_length=120)
     color: str | None = Field(default=None, max_length=32)
+    linked_concept: str | None = Field(default=None, max_length=120)
+
+
+class WhiteboardElementParams(_WhiteboardCommonParams):
+    """Typed parameters stored on structured whiteboard primitives."""
+
+    model_config = ConfigDict(extra="allow", allow_inf_nan=False)
+
     highlighted: bool | None = None
     highlight_color: str | None = Field(default=None, max_length=32)
-    linked_concept: str | None = Field(default=None, max_length=120)
 
 
 class WhiteboardElement(BaseModel):
@@ -84,24 +134,38 @@ class WhiteboardElement(BaseModel):
 class FreehandStroke(BaseModel):
     """Simplified teacher freehand ink stroke stored in normalized virtual coords."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     id: str = Field(..., min_length=1, max_length=64)
     color: str = Field(default="#1e293b", max_length=32)
     width: float = Field(default=3.0, ge=1.0, le=24.0)
     points: list[float] = Field(default_factory=list)
 
+    @field_validator("points")
+    @classmethod
+    def _cap_and_pair_points(cls, value: list[float]) -> list[float]:
+        """Ensure stroke points form even ``[x, y]`` pairs within ``MAX_POINTS_PER_STROKE``."""
+        return normalize_stroke_points(value)
 
-class WhiteboardAction(BaseModel):
+
+class WhiteboardAction(_WhiteboardCommonParams):
     """Single semantic mutation targeting the shared whiteboard."""
 
     action: WhiteboardActionType
     element_id: str | None = Field(default=None, max_length=64)
-    label: str | None = Field(default=None, max_length=120)
-    item_count: int | None = Field(default=None, ge=MIN_GROUP_ITEMS, le=MAX_GROUP_ITEMS)
-    slope: float | None = Field(default=None, ge=-MAX_LINE_COEFF, le=MAX_LINE_COEFF)
-    y_intercept: float | None = Field(default=None, ge=-MAX_LINE_COEFF, le=MAX_LINE_COEFF)
-    color: str | None = Field(default=None, max_length=32)
-    linked_concept: str | None = Field(default=None, max_length=120)
     imperfections: list[WhiteboardImperfectionFlag] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _require_action_fields(self) -> "WhiteboardAction":
+        """Enforce required action-specific fields at construction time."""
+        if self.action == WhiteboardActionType.ADD_GROUP and self.item_count is None:
+            raise ValueError(f"add_group requires item_count in [{MIN_GROUP_ITEMS}, {MAX_GROUP_ITEMS}]")
+        if self.action == WhiteboardActionType.PLOT_LINEAR_EQUATION:
+            if self.slope is None:
+                raise ValueError("plot_linear_equation requires finite slope in [-100, 100]")
+            if self.y_intercept is None:
+                raise ValueError("plot_linear_equation requires finite y_intercept in [-100, 100]")
+        return self
 
 
 class StudentWhiteboardTurnOutput(BaseModel):
@@ -110,6 +174,14 @@ class StudentWhiteboardTurnOutput(BaseModel):
     dialogue: str = Field(..., min_length=1, max_length=2000)
     whiteboard_actions: list[WhiteboardAction] = Field(default_factory=list, max_length=MAX_ACTIONS_PER_TURN)
     focused_element_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("dialogue")
+    @classmethod
+    def _require_non_blank_dialogue(cls, value: str) -> str:
+        """Reject whitespace-only spoken dialogue."""
+        if not value.strip():
+            raise ValueError("dialogue must not be empty")
+        return value
 
 
 def build_turn_response_schema(active_element_ids: Sequence[str]) -> dict[str, Any]:

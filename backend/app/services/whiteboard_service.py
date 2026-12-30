@@ -1,16 +1,21 @@
 """Transport-agnostic whiteboard validation, snapshot decoding, and commit orchestration."""
 
-import base64
-import binascii
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
-from app.core.whiteboard.engine import validate_actions_against_board
 from app.core.whiteboard.narrator import narrate_board
-from app.core.whiteboard.schemas import WhiteboardAction
+from app.core.whiteboard.schemas import (
+    MAX_WHITEBOARD_SNAPSHOT_BYTES as MAX_WHITEBOARD_SNAPSHOT_BYTES,
+)
+from app.core.whiteboard.schemas import (
+    WhiteboardAction,
+    WhiteboardSnapshot,
+    WhiteboardSnapshotMimeType,
+)
+from app.core.whiteboard.validation import validate_actions_against_board
 from app.models.simulation import WhiteboardState
 from app.services.database.base import DatabaseService
 from app.services.database.simulation_session import (
@@ -18,8 +23,7 @@ from app.services.database.simulation_session import (
     TeacherBoardUpdate,
 )
 
-MAX_WHITEBOARD_SNAPSHOT_BYTES = 2 * 1024 * 1024
-ALLOWED_WHITEBOARD_SNAPSHOT_MIMES = frozenset({"image/webp", "image/jpeg", "image/png"})
+ALLOWED_WHITEBOARD_SNAPSHOT_MIMES = frozenset(m.value for m in WhiteboardSnapshotMimeType)
 
 
 class SnapshotDecodeError(ValueError):
@@ -63,21 +67,18 @@ def decode_whiteboard_snapshot(
     raw_base64: str | None,
     mime_type: str | None = "image/webp",
 ) -> tuple[bytes | None, str]:
-    """Decode and validate an optional base64 whiteboard snapshot (<= 2 MB, allowed MIME)."""
-    normalized_mime = str(mime_type or "image/webp").strip().lower()
-    if not raw_base64 or not isinstance(raw_base64, str) or not raw_base64.strip():
-        return None, normalized_mime
-    if normalized_mime not in ALLOWED_WHITEBOARD_SNAPSHOT_MIMES:
-        raise SnapshotDecodeError("Unsupported snapshot MIME type")
+    """Decode and validate an optional base64 whiteboard snapshot via ``WhiteboardSnapshot``."""
     try:
-        decoded = base64.b64decode(raw_base64, validate=True)
-    except (binascii.Error, ValueError) as exc:
-        raise SnapshotDecodeError("Invalid base64 snapshot payload") from exc
-    if not decoded:
-        raise SnapshotDecodeError("Decoded snapshot payload is empty")
-    if len(decoded) > MAX_WHITEBOARD_SNAPSHOT_BYTES:
-        raise SnapshotDecodeError("Snapshot exceeds maximum allowed size of 2 MB")
-    return decoded, normalized_mime
+        snapshot = WhiteboardSnapshot.model_validate({"data": raw_base64, "mime_type": mime_type})
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        loc = first.get("loc", ())
+        if "mime_type" in loc:
+            raise SnapshotDecodeError("Unsupported snapshot MIME type") from exc
+        if first.get("type") in {"bytes_too_long", "too_long"}:
+            raise SnapshotDecodeError("Snapshot exceeds maximum allowed size of 2 MB") from exc
+        raise SnapshotDecodeError(str(first.get("msg") or "Invalid base64 snapshot payload")) from exc
+    return snapshot.data, snapshot.mime_type.value
 
 
 def build_whiteboard_conflict_payload(

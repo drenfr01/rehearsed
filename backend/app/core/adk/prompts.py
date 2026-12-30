@@ -12,7 +12,7 @@ from google.genai import types
 from app.core.adk.types import HistorySummary, InlineFeedbackConfig, StudentProfile
 from app.core.prompts.feedback import format_feedback_instructions
 from app.core.prompts.students import STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE
-from app.core.whiteboard.engine import unwrap_whiteboard_dialogue
+from app.core.whiteboard.validation import unwrap_whiteboard_dialogue
 
 DEFAULT_HISTORY_EVENT_LIMIT = 80
 

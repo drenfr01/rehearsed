@@ -168,7 +168,6 @@ class TestValidatorsNarratorAndArtifacts:
         assert result.ok and result.output is not None
         flags = check_pedagogical_alignment(
             result.output,
-            representation_rules="Label each tank.",
             existing_elements=[{"kind": "equal_groups", "params": {"item_count": 3}}],
         )
         assert "unlabeled_group_added" in flags
@@ -302,3 +301,174 @@ class TestValidatorsNarratorAndArtifacts:
         oversized = base64.b64encode(b"x" * (MAX_WHITEBOARD_SNAPSHOT_BYTES + 1)).decode("ascii")
         with pytest.raises(SnapshotDecodeError, match="2 MB"):
             decode_whiteboard_snapshot(oversized, "image/webp")
+
+
+@pytest.mark.unit
+class TestPydanticInvariantsAndEdgeCases:
+    """Verify Pydantic boundary invariants, sequential ID rules, reducer caps, and narrator edges."""
+
+    def test_whiteboard_action_enforces_required_fields_and_finite_floats(self) -> None:
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError, match="item_count"):
+            WhiteboardAction(action=WhiteboardActionType.ADD_GROUP)
+
+        with pytest.raises(ValidationError, match="slope"):
+            WhiteboardAction(action=WhiteboardActionType.PLOT_LINEAR_EQUATION, y_intercept=1.0)
+
+        with pytest.raises(ValidationError, match="y_intercept"):
+            WhiteboardAction(action=WhiteboardActionType.PLOT_LINEAR_EQUATION, slope=2.0)
+
+        with pytest.raises(ValidationError):
+            WhiteboardAction(action=WhiteboardActionType.PLOT_LINEAR_EQUATION, slope=float("nan"), y_intercept=0.0)
+
+        with pytest.raises(ValidationError):
+            WhiteboardAction(action=WhiteboardActionType.PLOT_LINEAR_EQUATION, slope=1.0, y_intercept=float("inf"))
+
+    def test_freehand_stroke_normalizes_points_on_construction(self) -> None:
+        from app.core.whiteboard.schemas import FreehandStroke
+
+        stroke = FreehandStroke(id="s1", points=[float(i) for i in range(MAX_POINTS_PER_STROKE + 15)])
+        assert len(stroke.points) <= MAX_POINTS_PER_STROKE
+        assert len(stroke.points) % 2 == 0
+
+        odd_stroke = FreehandStroke(id="s2", points=[1.0, 2.0, 3.0])
+        assert odd_stroke.points == [1.0, 2.0]
+
+    def test_session_turn_request_decodes_snapshot_and_audio_via_pydantic(self) -> None:
+        import base64
+
+        from pydantic import ValidationError
+
+        from app.schemas.simulation import SessionTurnRequest
+
+        img_b64 = base64.b64encode(b"img-bytes").decode("ascii")
+        req = SessionTurnRequest.model_validate(
+            {
+                "turn_id": "t1",
+                "teacher_text": "Look here",
+                "snapshot_base64": img_b64,
+                "snapshot_mime_type": "IMAGE/WEBP",
+            }
+        )
+        assert req.snapshot_base64 == b"img-bytes"
+        assert req.snapshot_mime_type == "image/webp"
+
+        blank_snap = SessionTurnRequest.model_validate(
+            {"turn_id": "t2", "teacher_text": "Hi", "snapshot_base64": "   "}
+        )
+        assert blank_snap.snapshot_base64 is None
+
+        audio_b64 = base64.b64encode(b"audio-bytes").decode("ascii")
+        audio_req = SessionTurnRequest.model_validate({"turn_id": "t3", "audio_base64": audio_b64})
+        assert audio_req.audio_base64 == b"audio-bytes"
+
+        with pytest.raises(ValidationError):
+            SessionTurnRequest.model_validate(
+                {
+                    "turn_id": "t4",
+                    "teacher_text": "Hi",
+                    "snapshot_base64": img_b64,
+                    "snapshot_mime_type": "image/svg+xml",
+                }
+            )
+
+        with pytest.raises(ValidationError):
+            SessionTurnRequest.model_validate({"turn_id": "t5", "audio_base64": "!!!not-base64!!!"})
+
+    def test_validator_tracks_same_turn_create_erase_clear_and_focus(self) -> None:
+        create_then_focus = json.dumps(
+            {
+                "dialogue": "Added and highlighted Tank 2.",
+                "whiteboard_actions": [
+                    {"action": "add_group", "element_id": "el_new", "item_count": 4, "label": "Tank 2"},
+                    {"action": "highlight", "element_id": "el_new"},
+                ],
+                "focused_element_id": "el_new",
+            }
+        )
+        ok = validate_student_whiteboard_output(create_then_focus, set())
+        assert ok.ok is True
+
+        erase_then_focus = json.dumps(
+            {
+                "dialogue": "Erased Tank 1.",
+                "whiteboard_actions": [{"action": "erase", "element_id": "el_1"}],
+                "focused_element_id": "el_1",
+            }
+        )
+        bad_focus = validate_student_whiteboard_output(erase_then_focus, {"el_1"})
+        assert bad_focus.ok is False
+        assert any("focused_element_id" in e for e in bad_focus.errors)
+
+        clear_then_update = json.dumps(
+            {
+                "dialogue": "Cleared then tried updating.",
+                "whiteboard_actions": [
+                    {"action": "clear_board"},
+                    {"action": "label_element", "element_id": "el_1", "label": "Ghost"},
+                ],
+            }
+        )
+        bad_after_clear = validate_student_whiteboard_output(clear_then_update, {"el_1"})
+        assert bad_after_clear.ok is False
+
+        whitespace_dialogue = json.dumps({"dialogue": "   ", "whiteboard_actions": []})
+        assert validate_student_whiteboard_output(whitespace_dialogue, set()).ok is False
+
+    def test_extract_fallback_dialogue_handles_escaped_quotes_and_missing_dialogue_json(self) -> None:
+        escaped = '{"dialogue": "She said \\"3 fish\\"!", "whiteboard_actions": [BROKEN'
+        assert extract_fallback_dialogue(escaped) == 'She said "3 fish"!'
+        assert "sketching" in extract_fallback_dialogue('{"whiteboard_actions": []}')
+
+    def test_apply_board_ops_enforces_caps_and_avoids_auto_id_collisions(self) -> None:
+        from app.core.whiteboard.schemas import MAX_ACTIONS_PER_TURN, MAX_BOARD_ELEMENTS
+
+        # Auto-ID avoids existing el_group_1 / el_group_2
+        existing = [
+            {"id": "el_group_1", "kind": "equal_groups", "params": {"item_count": 2}},
+            {"id": "el_group_2", "kind": "equal_groups", "params": {"item_count": 2}},
+        ]
+        result = apply_board_ops(
+            existing,
+            [WhiteboardAction(action=WhiteboardActionType.ADD_GROUP, item_count=3)],
+            actor_id="teacher",
+            turn_index=1,
+        )
+        assert result[-1]["id"] == "el_group_3"
+
+        # Action cap per turn
+        many_ops = [
+            WhiteboardAction(action=WhiteboardActionType.ADD_GROUP, item_count=1)
+            for _ in range(MAX_ACTIONS_PER_TURN + 5)
+        ]
+        capped_turn = apply_board_ops([], many_ops, actor_id="teacher", turn_index=1)
+        assert len(capped_turn) == MAX_ACTIONS_PER_TURN
+
+        # Total board elements cap
+        full_board = [
+            {"id": f"el_{i}", "kind": "equal_groups", "params": {"item_count": 1}} for i in range(MAX_BOARD_ELEMENTS)
+        ]
+        capped_board = apply_board_ops(
+            full_board,
+            [WhiteboardAction(action=WhiteboardActionType.ADD_GROUP, item_count=2)],
+            actor_id="teacher",
+            turn_index=2,
+        )
+        assert len(capped_board) == MAX_BOARD_ELEMENTS
+
+    def test_narrate_board_covers_empty_coordinate_plane_and_missing_focus(self) -> None:
+        assert narrate_board([]) == "Board has no structured elements yet."
+        line_text = narrate_board(
+            [
+                {
+                    "id": "el_line_1",
+                    "kind": "coordinate_plane",
+                    "created_by": "teacher",
+                    "params": {"slope": 2, "y_intercept": -3, "label": "Line A"},
+                }
+            ],
+            focused_element_id="el_other",
+        )
+        assert "y = 2x + -3" in line_text
+        assert "Teacher focused element 'el_other'." in line_text

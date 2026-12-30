@@ -56,18 +56,20 @@ def narrate_board(
 ) -> str:
     """Compile a deterministic, cache-local summary of board state and current-turn changes."""
     sections: list[str] = []
+    focused_found = False
     if not elements:
         sections.append("Board has no structured elements yet.")
     else:
-        described = [
-            _describe_element(el, is_focused=bool(focused_element_id and el.get("id") == focused_element_id))
-            for el in elements
-        ]
+        described: list[str] = []
+        for el in elements:
+            is_focused = bool(focused_element_id and el.get("id") == focused_element_id)
+            focused_found = focused_found or is_focused
+            described.append(_describe_element(el, is_focused=is_focused))
         sections.append(f"Board contains {len(elements)} element(s): " + "; ".join(described) + ".")
 
     if current_turn_diff:
         sections.append("Current turn changes: " + _describe_diff(current_turn_diff) + ".")
-    if focused_element_id and not any(el.get("id") == focused_element_id for el in elements):
+    if focused_element_id and not focused_found:
         sections.append(f"Teacher focused element '{focused_element_id}'.")
     if freehand_stroke_count > 0:
         sections.append(f"Freehand ink strokes present: {freehand_stroke_count}.")

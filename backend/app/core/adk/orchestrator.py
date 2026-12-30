@@ -48,13 +48,13 @@ from app.core.config import settings
 from app.core.domain import TurnRequest, TurnStreamEvent, TurnStreamEventType
 from app.core.logging import logger
 from app.core.tasks import BackgroundTaskRegistry, background_task_registry
-from app.core.whiteboard.engine import (
+from app.core.whiteboard.schemas import build_turn_response_schema
+from app.core.whiteboard.validation import (
     check_pedagogical_alignment,
     extract_fallback_dialogue,
     unwrap_whiteboard_dialogue,
     validate_student_whiteboard_output,
 )
-from app.core.whiteboard.schemas import build_turn_response_schema
 from app.models.agent_llm_config import AgentType, ThinkingLevel
 from app.services.database.base import DatabaseService
 from app.services.database.simulation_session import SimulationSessionRepository
@@ -595,11 +595,7 @@ class ADKClassroomOrchestrator:
             return extract_fallback_dialogue(raw_reply), _WhiteboardTurnMeta(fallback_triggered=True)
 
         output = validation.output
-        flags = check_pedagogical_alignment(
-            output,
-            representation_rules=snapshot.representation_rules,
-            existing_elements=elements,
-        )
+        flags = check_pedagogical_alignment(output, existing_elements=elements)
         actions = [action.model_dump(mode="json", exclude_none=True) for action in output.whiteboard_actions]
         logger.info(
             "whiteboard_turn_validated",

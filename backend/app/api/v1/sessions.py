@@ -1,7 +1,5 @@
 """Simulation practice run API endpoints decoupled from login auth sessions."""
 
-import base64
-import binascii
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -33,7 +31,7 @@ from app.core.whiteboard.engine import apply_board_ops, simplify_freehand_stroke
 from app.core.whiteboard.narrator import narrate_board
 from app.core.whiteboard.schemas import FreehandStroke, WhiteboardElement
 from app.models.agent_llm_config import AgentType
-from app.models.simulation import OrchestratorBackend, SimulationSession
+from app.models.simulation import OrchestratorBackend, SimulationSession, WhiteboardState
 from app.models.user import User
 from app.schemas.simulation import (
     DeleteSimulationSessionResponse,
@@ -55,7 +53,6 @@ from app.services.database.uow import UnitOfWork
 from app.services.research_export import build_export_zip, build_research_export, render_export_csv
 from app.services.session_turn import SessionTurnParams, execute_session_turn_events, stream_with_heartbeats
 from app.services.simulation_session_service import SimulationSessionService
-from app.services.whiteboard_service import SnapshotDecodeError, decode_whiteboard_snapshot
 
 router = APIRouter()
 
@@ -155,7 +152,6 @@ async def delete_simulation_session(
     return await service.delete_run(run_id, user)
 
 
-_MAX_TURN_AUDIO_BYTES = 10 * 1024 * 1024
 _SAFE_FILENAME_RE = re.compile(r"[^a-zA-Z0-9_-]+")
 
 
@@ -173,24 +169,6 @@ def _is_whiteboard_enabled(run: SimulationSession) -> bool:
     return False
 
 
-def _decode_turn_audio(body: SessionTurnRequest) -> bytes | None:
-    """Decode and validate an optional base64 audio payload (<= 10 MB)."""
-    if not body.audio_base64:
-        return None
-    stripped = body.audio_base64.strip()
-    if not stripped:
-        return None
-    try:
-        audio_bytes = base64.b64decode(stripped, validate=True)
-    except (binascii.Error, ValueError):
-        raise HTTPException(status_code=422, detail="Invalid base64 audio payload")
-    if not audio_bytes:
-        raise HTTPException(status_code=422, detail="Decoded audio payload is empty")
-    if len(audio_bytes) > _MAX_TURN_AUDIO_BYTES:
-        raise HTTPException(status_code=422, detail="Audio payload exceeds maximum allowed size")
-    return audio_bytes
-
-
 @dataclass(frozen=True, slots=True)
 class _PreparedTurn:
     """Output of short pre-LLM Tx 1 lease acquisition, TTS model lookup, and whiteboard preview."""
@@ -198,19 +176,8 @@ class _PreparedTurn:
     run: SimulationSession
     board_version: int
     lease: TurnLeaseResult
-    audio_bytes: bytes | None
-    snapshot_bytes: bytes | None
     whiteboard_context: WhiteboardContext | None
     tts_model_name: str | None = None
-
-
-def _decode_snapshot_bytes(body: SessionTurnRequest) -> bytes | None:
-    """Validate optional base64 whiteboard snapshot bytes via the shared whiteboard decoder."""
-    try:
-        raw, _ = decode_whiteboard_snapshot(body.snapshot_base64, body.snapshot_mime_type)
-    except SnapshotDecodeError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-    return raw
 
 
 def _build_preview_whiteboard_context(
@@ -219,18 +186,8 @@ def _build_preview_whiteboard_context(
     board_version: int,
     committed_elements: list[dict[str, object]],
     committed_strokes: list[dict[str, object]],
-    snapshot_bytes: bytes | None,
-) -> WhiteboardContext | None:
+) -> WhiteboardContext:
     """Build an in-memory narrated whiteboard preview for LLM inference without mutating DB."""
-    if not (
-        body.board_diff
-        or body.freehand_strokes is not None
-        or body.focused_element_id
-        or snapshot_bytes
-        or committed_elements
-        or committed_strokes
-    ):
-        return None
     preview_elements = apply_board_ops(
         committed_elements,
         body.board_diff,
@@ -250,8 +207,8 @@ def _build_preview_whiteboard_context(
         freehand_stroke_count=len(preview_strokes),
     )
     return WhiteboardContext(
-        image_bytes=snapshot_bytes,
-        image_mime_type=body.snapshot_mime_type.lower(),
+        image_bytes=body.snapshot_base64,
+        image_mime_type=body.snapshot_mime_type.value,
         base_version=board_version,
         board_diff=diff_dicts,
         freehand_strokes=preview_strokes,
@@ -269,9 +226,6 @@ async def _prepare_turn_lease(
     body: SessionTurnRequest,
 ) -> _PreparedTurn:
     """Run short Tx 1 validating input, ownership, backend pinning, version, lease, and TTS model."""
-    audio_bytes = _decode_turn_audio(body)
-    snapshot_bytes = _decode_snapshot_bytes(body)
-
     async with database_service.unit_of_work() as uow:
         run = await _get_owned_run_with_access(uow, run_id, user_id)
         if str(run.orchestrator_backend) != OrchestratorBackend.ADK.value:
@@ -279,10 +233,10 @@ async def _prepare_turn_lease(
                 status_code=409,
                 detail="This simulation session is pinned to a non-ADK orchestrator backend.",
             )
-        wb_state = await uow.simulation_sessions.get_whiteboard_state(run_id)
-        board_version = wb_state.board_version if wb_state is not None else 0
-        elements = list(wb_state.elements or []) if wb_state is not None else []
-        strokes = list(wb_state.freehand_strokes or []) if wb_state is not None else []
+        wb_state = await uow.simulation_sessions.get_whiteboard_state(run_id) or WhiteboardState(session_id=run_id)
+        board_version = wb_state.board_version
+        elements = list(wb_state.elements or [])
+        strokes = list(wb_state.freehand_strokes or [])
 
         lease = await uow.simulation_sessions.acquire_turn_lease(
             run_id,
@@ -314,7 +268,6 @@ async def _prepare_turn_lease(
             board_version=board_version,
             committed_elements=elements,
             committed_strokes=strokes,
-            snapshot_bytes=snapshot_bytes,
         )
         if _is_whiteboard_enabled(run)
         else None
@@ -323,8 +276,6 @@ async def _prepare_turn_lease(
         run=run,
         board_version=board_version,
         lease=lease,
-        audio_bytes=audio_bytes,
-        snapshot_bytes=snapshot_bytes,
         whiteboard_context=whiteboard_ctx,
         tts_model_name=tts_model_name,
     )
@@ -357,8 +308,8 @@ async def stream_session_turn(
         body=body,
         board_version=prepared.board_version,
         lease=prepared.lease,
-        audio_bytes=prepared.audio_bytes,
-        snapshot_bytes=prepared.snapshot_bytes,
+        audio_bytes=body.audio_base64,
+        snapshot_bytes=body.snapshot_base64,
         whiteboard_context=prepared.whiteboard_context,
         artifact_service=deps.artifact_service,
         tts_model_name=prepared.tts_model_name,
@@ -452,15 +403,7 @@ async def get_session_whiteboard(
     user_id = _require_user_id(user)
     async with database_service.unit_of_work() as uow:
         await _get_owned_run_with_access(uow, run_id, user_id)
-        state = await uow.simulation_sessions.get_whiteboard_state(run_id)
-        if state is None:
-            return WhiteboardStateResponse(
-                run_id=run_id,
-                board_version=0,
-                elements=[],
-                freehand_strokes=[],
-                narrated_board=narrate_board([]),
-            )
+        state = await uow.simulation_sessions.get_whiteboard_state(run_id) or WhiteboardState(session_id=run_id)
         board_version = state.board_version
         elements = list(state.elements or [])
         strokes = list(state.freehand_strokes or [])

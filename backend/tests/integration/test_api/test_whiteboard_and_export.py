@@ -475,3 +475,78 @@ class TestWhiteboardTurnProxyAndExport:
         finally:
             app.dependency_overrides.pop(get_classroom_orchestrator, None)
             app.dependency_overrides.pop(get_artifact_service, None)
+
+    async def test_blank_whiteboard_turn_still_builds_narrated_context(
+        self,
+        async_client: AsyncClient,
+        authenticated_headers: dict[str, str],
+        db_session: AsyncSession,
+    ) -> None:
+        """Whiteboard-enabled sessions pass a narrated blank WhiteboardContext even with no ops."""
+        from app.main import app
+
+        scenario = await _seed_wb_scenario(db_session)
+        await db_session.commit()
+        run_id = (
+            await async_client.post(
+                "/api/v1/sessions",
+                headers=authenticated_headers,
+                json={"scenario_id": scenario.id, "mode": "classroom", "orchestrator_backend": "adk"},
+            )
+        ).json()["id"]
+
+        stub = _StubWhiteboardOrchestrator(actions=[])
+        app.dependency_overrides[get_classroom_orchestrator] = lambda: stub
+        app.dependency_overrides[get_artifact_service] = lambda: InMemoryArtifactService()
+        try:
+            resp = await async_client.post(
+                f"/api/v1/sessions/{run_id}/turn",
+                headers=authenticated_headers,
+                json={
+                    "turn_id": "turn-blank-wb",
+                    "teacher_text": "Let's look at the blank board.",
+                    "include_audio": False,
+                    "base_version": 0,
+                },
+            )
+            assert resp.status_code == 200
+            assert stub.requests[0].whiteboard is not None
+            assert stub.requests[0].whiteboard.narrated_board == "Board has no structured elements yet."
+            assert stub.requests[0].whiteboard.current_elements == []
+        finally:
+            app.dependency_overrides.pop(get_classroom_orchestrator, None)
+            app.dependency_overrides.pop(get_artifact_service, None)
+
+    async def test_get_whiteboard_returns_default_without_creating_row_when_missing(
+        self,
+        async_client: AsyncClient,
+        authenticated_headers: dict[str, str],
+        db_session: AsyncSession,
+    ) -> None:
+        """GET /whiteboard returns an empty v0 default without mutating DB when no row exists."""
+        from app.models.simulation import WhiteboardState
+
+        scenario = await _seed_wb_scenario(db_session)
+        scenario.whiteboard_enabled = False
+        await db_session.commit()
+        run_id = (
+            await async_client.post(
+                "/api/v1/sessions",
+                headers=authenticated_headers,
+                json={"scenario_id": scenario.id, "mode": "classroom", "orchestrator_backend": "adk"},
+            )
+        ).json()["id"]
+
+        resp = await async_client.get(
+            f"/api/v1/sessions/{run_id}/whiteboard",
+            headers=authenticated_headers,
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["run_id"] == run_id
+        assert body["board_version"] == 0
+        assert body["elements"] == []
+        assert body["freehand_strokes"] == []
+        assert body["narrated_board"] == "Board has no structured elements yet."
+
+        assert await db_session.get(WhiteboardState, run_id) is None

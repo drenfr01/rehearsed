@@ -4,6 +4,7 @@ import math
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
+from enum import StrEnum
 from typing import Any
 
 from google import genai
@@ -11,8 +12,17 @@ from google.genai import errors as genai_errors
 
 from app.core.config import settings
 from app.core.logging import logger
-from app.core.whiteboard.schemas import MathemaTikzErrorCategory
 from evals.golden.fixtures import GoldenTurn
+
+
+class MathemaTikzErrorCategory(StrEnum):
+    """Offline evaluation error taxonomy mirroring MathemaTikZ categories."""
+
+    SPATIAL_PLACEMENT = "spatial_placement"
+    GEOMETRIC_OR_PROPORTIONAL_CONSTRAINT = "geometric_or_proportional_constraint"
+    PEDAGOGICAL_DIAGRAM_CONVENTION = "pedagogical_diagram_convention"
+    MATHEMATICAL_RELATIONSHIP_PRESERVATION = "mathematical_relationship_preservation"
+
 
 _FLOAT_PATTERN = re.compile(r"-?\d+(?:\.\d+)?")
 _DEFAULT_VERTEX_LOCATION = "us-central1"

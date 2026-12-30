@@ -6,16 +6,7 @@ from app.core.whiteboard.artifacts import (
     mime_type_for_filename,
     save_whiteboard_snapshot,
 )
-from app.core.whiteboard.engine import (
-    Tier1ValidationResult,
-    apply_board_ops,
-    check_pedagogical_alignment,
-    extract_fallback_dialogue,
-    simplify_freehand_strokes,
-    unwrap_whiteboard_dialogue,
-    validate_actions_against_board,
-    validate_student_whiteboard_output,
-)
+from app.core.whiteboard.engine import apply_board_ops, simplify_freehand_strokes
 from app.core.whiteboard.narrator import narrate_board
 from app.core.whiteboard.schemas import (
     MAX_ACTIONS_PER_TURN,
@@ -24,9 +15,11 @@ from app.core.whiteboard.schemas import (
     MAX_GROUP_ITEMS,
     MAX_LINE_COEFF,
     MAX_POINTS_PER_STROKE,
+    MAX_WHITEBOARD_SNAPSHOT_BYTES,
     MIN_GROUP_ITEMS,
     FreehandStroke,
-    MathemaTikzErrorCategory,
+    NormalizedSnapshotMimeType,
+    OptionalSnapshotBytes,
     StudentWhiteboardTurnOutput,
     WhiteboardAction,
     WhiteboardActionType,
@@ -34,7 +27,17 @@ from app.core.whiteboard.schemas import (
     WhiteboardElementParams,
     WhiteboardImperfectionFlag,
     WhiteboardPrimitiveKind,
+    WhiteboardSnapshot,
+    WhiteboardSnapshotMimeType,
     build_turn_response_schema,
+)
+from app.core.whiteboard.validation import (
+    Tier1ValidationResult,
+    check_pedagogical_alignment,
+    extract_fallback_dialogue,
+    unwrap_whiteboard_dialogue,
+    validate_actions_against_board,
+    validate_student_whiteboard_output,
 )
 
 __all__ = [
@@ -44,9 +47,11 @@ __all__ = [
     "MAX_GROUP_ITEMS",
     "MAX_LINE_COEFF",
     "MAX_POINTS_PER_STROKE",
+    "MAX_WHITEBOARD_SNAPSHOT_BYTES",
     "MIN_GROUP_ITEMS",
     "FreehandStroke",
-    "MathemaTikzErrorCategory",
+    "NormalizedSnapshotMimeType",
+    "OptionalSnapshotBytes",
     "StudentWhiteboardTurnOutput",
     "Tier1ValidationResult",
     "WhiteboardAction",
@@ -55,6 +60,8 @@ __all__ = [
     "WhiteboardElementParams",
     "WhiteboardImperfectionFlag",
     "WhiteboardPrimitiveKind",
+    "WhiteboardSnapshot",
+    "WhiteboardSnapshotMimeType",
     "apply_board_ops",
     "build_turn_response_schema",
     "canonical_artifact_filename",

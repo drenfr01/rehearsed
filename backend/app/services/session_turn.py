@@ -26,7 +26,7 @@ from app.services.database.simulation_session import (
 )
 from app.services.gemini_text_to_speech import PCM_SAMPLE_RATE_HZ
 from app.services.voice_design import is_custom_voice_id
-from app.services.whiteboard_service import commit_board_turn_with_payload
+from app.services.whiteboard_service import WhiteboardCommitOutcome, commit_board_turn_with_payload
 
 SSE_HEARTBEAT = ": keep-alive\n\n"
 _TTS_VOICE_PROMPT = "Speak naturally as a curious middle school student in a classroom discussion."
@@ -422,62 +422,15 @@ def _build_teacher_board_update(
     )
 
 
-async def _commit_whiteboard_post_llm(
-    *,
-    params: SessionTurnParams,
-    database_service: DatabaseService,
-    student_payload: dict[str, Any],
-    upload_task: asyncio.Task[str | None] | None,
-    capture: _ReplayCapture,
-    out_queue: asyncio.Queue[TurnStreamEvent | Exception | object],
-) -> None:
-    """Await optional artifact upload and run short Tx 2 persisting teacher+student board ops."""
-    raw_student_actions = student_payload.get("whiteboard_actions")
-    has_student_meta = raw_student_actions is not None or bool(student_payload.get("fallback_triggered"))
-    if not _has_teacher_board_delta(params.body) and not has_student_meta:
-        return
-
-    artifact_key = await _await_artifact_upload(
-        upload_task,
-        turn_id=params.body.turn_id,
-        capture=capture,
-        out_queue=out_queue,
-    )
-    teacher_update = _build_teacher_board_update(params, artifact_key)
-    student_actions = [WhiteboardAction.model_validate(item) for item in (raw_student_actions or [])]
-    student_update = StudentBoardUpdate(
-        turn_id=params.body.turn_id,
+def _build_student_board_update(turn_id: str, student_payload: dict[str, Any]) -> StudentBoardUpdate:
+    """Build a ``StudentBoardUpdate`` bundle from a validated ``student_response`` payload."""
+    raw_actions = student_payload.get("whiteboard_actions") or []
+    return StudentBoardUpdate(
+        turn_id=turn_id,
         student_id=str(student_payload.get("student_id") or "student"),
-        actions=student_actions,
+        actions=[WhiteboardAction.model_validate(item) for item in raw_actions],
         focused_element_id=student_payload.get("focused_element_id"),
         fallback_triggered=bool(student_payload.get("fallback_triggered", False)),
-    )
-    outcome = await commit_board_turn_with_payload(
-        database_service,
-        params.run_id,
-        teacher_update=teacher_update,
-        student_update=student_update,
-    )
-    capture.committed_board_version = outcome.board_version
-    if outcome.conflict and outcome.conflict_payload is not None:
-        await out_queue.put(
-            TurnStreamEvent(
-                type=TurnStreamEventType.WHITEBOARD_CONFLICT,
-                turn_id=params.body.turn_id,
-                payload=outcome.conflict_payload.model_dump(mode="json"),
-            )
-        )
-        return
-    if outcome.update_payload is None:
-        return
-    update_dict = outcome.update_payload.model_dump(mode="json")
-    capture.whiteboard_update = update_dict
-    await out_queue.put(
-        TurnStreamEvent(
-            type=TurnStreamEventType.WHITEBOARD_UPDATE,
-            turn_id=params.body.turn_id,
-            payload=update_dict,
-        )
     )
 
 
@@ -522,17 +475,50 @@ class _TurnStreamRunner:
         self.tts.feed(str(event.payload.get("delta", "")))
         await self.out_queue.put(event)
 
-    async def _handle_student_response(self, event: TurnStreamEvent) -> None:
-        self.capture.student_response = event.payload
-        await self.out_queue.put(event)
-        await _commit_whiteboard_post_llm(
-            params=self.params,
-            database_service=self.database_service,
-            student_payload=event.payload,
-            upload_task=self.upload_task,
+    async def _emit_whiteboard_outcome(self, outcome: WhiteboardCommitOutcome) -> None:
+        """Emit the appropriate whiteboard SSE event from a post-LLM Tx 2 commit outcome."""
+        self.capture.committed_board_version = outcome.board_version
+        turn_id = self.params.body.turn_id
+        if outcome.conflict_payload is not None:
+            event = TurnStreamEvent(
+                type=TurnStreamEventType.WHITEBOARD_CONFLICT,
+                turn_id=turn_id,
+                payload=outcome.conflict_payload.model_dump(mode="json"),
+            )
+            await self.out_queue.put(event)
+        elif outcome.update_payload is not None:
+            update_dict = outcome.update_payload.model_dump(mode="json")
+            self.capture.whiteboard_update = update_dict
+            await self.out_queue.put(
+                TurnStreamEvent(type=TurnStreamEventType.WHITEBOARD_UPDATE, turn_id=turn_id, payload=update_dict)
+            )
+
+    async def _commit_whiteboard_post_llm(self, student_payload: dict[str, Any]) -> None:
+        """Await optional artifact upload and run short Tx 2 persisting teacher+student board ops."""
+        has_student_meta = student_payload.get("whiteboard_actions") is not None or bool(
+            student_payload.get("fallback_triggered")
+        )
+        if not _has_teacher_board_delta(self.params.body) and not has_student_meta:
+            return
+        turn_id = self.params.body.turn_id
+        artifact_key = await _await_artifact_upload(
+            self.upload_task,
+            turn_id=turn_id,
             capture=self.capture,
             out_queue=self.out_queue,
         )
+        outcome = await commit_board_turn_with_payload(
+            self.database_service,
+            self.params.run_id,
+            teacher_update=_build_teacher_board_update(self.params, artifact_key),
+            student_update=_build_student_board_update(turn_id, student_payload),
+        )
+        await self._emit_whiteboard_outcome(outcome)
+
+    async def _handle_student_response(self, event: TurnStreamEvent) -> None:
+        self.capture.student_response = event.payload
+        await self.out_queue.put(event)
+        await self._commit_whiteboard_post_llm(event.payload)
         self.tts.configure_speaker(
             student_id=event.payload.get("student_id"),
             voice_name=event.payload.get("voice_name"),

@@ -29,8 +29,8 @@ from app.core.adk.types import (
 )
 from app.core.config import settings
 from app.core.logging import logger
-from app.core.whiteboard.engine import unwrap_whiteboard_dialogue
 from app.core.whiteboard.schemas import build_turn_response_schema
+from app.core.whiteboard.validation import unwrap_whiteboard_dialogue
 from app.models.agent_llm_config import AgentType
 from app.models.simulation import TurnStatus
 

@@ -5,9 +5,15 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from google.adk.artifacts import BaseArtifactService
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api.v1.deps import get_database_service, get_live_orchestrator, resolve_auth_context_from_token
+from app.api.v1.deps import (
+    get_artifact_service,
+    get_database_service,
+    get_live_orchestrator,
+    resolve_auth_context_from_token,
+)
 from app.core.adk.live_orchestrator import ADKLiveOrchestrator
 from app.core.config import Environment, settings
 from app.core.logging import logger
@@ -17,6 +23,7 @@ from app.services.live_session import (
     WS_CLOSE_ORIGIN,
     WS_CLOSE_TOO_LARGE,
     LiveSessionBridge,
+    LiveSessionDeps,
     acquire_live_lease,
     resolve_live_spec,
     safe_close_ws,
@@ -97,6 +104,7 @@ async def gemini_live_ws(
     websocket: WebSocket,
     db: DatabaseService = Depends(get_database_service),
     live_orchestrator: ADKLiveOrchestrator = Depends(get_live_orchestrator),
+    artifact_service: BaseArtifactService = Depends(get_artifact_service),
 ) -> None:
     """WebSocket endpoint for 1-on-1 Gemini Live voice sessions via ADK ``Runner.run_live``.
 
@@ -107,14 +115,17 @@ async def gemini_live_ws(
         Binary frames: raw PCM 16-bit 16kHz uplink audio (20-40ms chunks)
         JSON control frames:
           { "type": "text", "content": "..." }
+          { "type": "whiteboard_update", "base_version": int, "board_diff": [...], ... }
           { "type": "end" }
 
       Server -> Client:
         Binary frames: raw PCM 16-bit 24kHz downlink audio
         JSON frames:
-          { "type": "setup_complete", "run_id": str, "initial_prompt"?: str }
+          { "type": "setup_complete", "run_id": str, "initial_prompt"?: str, "whiteboard_enabled": bool }
           { "type": "transcript_user", "text": str, "is_final": bool }
           { "type": "transcript_agent", "text": str, "is_final": bool }
+          { "type": "whiteboard_update", ... }
+          { "type": "whiteboard_conflict", ... }
           { "type": "interrupted" }
           { "type": "turn_complete" }
           { "type": "resumption_update", "resumable": bool }
@@ -145,9 +156,12 @@ async def gemini_live_ws(
     logger.info("gemini_live_ws_connected", run_id=spec.run_id, user_id=user_id)
     bridge = LiveSessionBridge(
         websocket=websocket,
-        db=db,
-        live_orchestrator=live_orchestrator,
-        spec=spec,
-        connection_id=connection_id,
+        deps=LiveSessionDeps(
+            db=db,
+            live_orchestrator=live_orchestrator,
+            artifact_service=artifact_service,
+            spec=spec,
+            connection_id=connection_id,
+        ),
     )
     await bridge.run()

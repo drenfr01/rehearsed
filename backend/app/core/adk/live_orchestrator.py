@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import re
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
@@ -17,15 +19,18 @@ from google.adk.runners import Runner
 from google.adk.sessions import BaseSessionService
 from google.genai import types
 
+from app.core.adk.live_whiteboard import LiveWhiteboardToolDeps, build_live_whiteboard_tool
 from app.core.adk.models import ConfiguredGemini, build_thinking_config, resolve_live_backend
 from app.core.adk.orchestrator import ADK_APP_NAME
 from app.core.adk.telemetry import adk_trace_context
 from app.core.config import GeminiLiveBackend, settings
 from app.core.logging import logger
 from app.models.agent_llm_config import ThinkingLevel, supports_live_thinking_level
+from app.services.database.base import DatabaseService
 from app.services.voice_design import is_custom_voice_id
 
 _NON_IDENT_RE = re.compile(r"[^a-zA-Z0-9_]+")
+_LIVE_STREAM_END = object()
 DEFAULT_LIVE_FALLBACK_VOICE = "Aoede"
 LiveModelFactory = Callable[..., BaseLlm]
 
@@ -47,6 +52,8 @@ class LiveSessionSpec:
     resumption_handle: str | None = None
     model_name: str | None = None
     thinking_level: ThinkingLevel = ThinkingLevel.MINIMAL
+    whiteboard_enabled: bool = False
+    representation_rules: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,12 +224,14 @@ class ADKLiveOrchestrator:
         self,
         *,
         session_service: BaseSessionService,
+        database_service: DatabaseService | None = None,
         live_client: genai.Client | None = None,
         live_clients: Mapping[GeminiLiveBackend, genai.Client] | None = None,
         model_factory: LiveModelFactory | None = None,
     ) -> None:
-        """Initialize the Live orchestrator with shared ADK session storage and GenAI client(s)."""
+        """Initialize the Live orchestrator with shared ADK session storage, DB, and GenAI client(s)."""
         self._session_service = session_service
+        self._db = database_service
         self._model_factory = model_factory or _build_default_model_factory(live_client, live_clients)
 
     async def _ensure_session(self, run_id: str, user_id: int) -> None:
@@ -239,6 +248,19 @@ class ADKLiveOrchestrator:
                 session_id=run_id,
             )
 
+    def _build_instruction(self, spec: LiveSessionSpec) -> str:
+        """Append concise whiteboard tool guidance when ``whiteboard_enabled`` is True."""
+        if not spec.whiteboard_enabled:
+            return spec.system_prompt
+        extra = (
+            "\n\n## Shared Whiteboard\n"
+            "You can call `draw_on_whiteboard` non-blockingly while speaking to draw equal groups "
+            "(`add_group`), plot lines (`plot_linear_equation`), or annotate/highlight elements."
+        )
+        if spec.representation_rules.strip():
+            extra += f"\nRepresentation rules: {spec.representation_rules.strip()}"
+        return spec.system_prompt + extra
+
     def _create_live_model(self, model_name: str) -> BaseLlm:
         """Invoke the configured model factory with ``model_name`` when accepted."""
         try:
@@ -246,8 +268,35 @@ class ADKLiveOrchestrator:
         except TypeError:
             return self._model_factory()
 
-    def _build_app(self, spec: LiveSessionSpec) -> tuple[App, bool]:
-        """Build an ADK ``App`` wrapping the Live student agent."""
+    def _build_whiteboard_tools(
+        self,
+        spec: LiveSessionSpec,
+        out_queue: asyncio.Queue[LiveOutboundFrame | object] | None,
+    ) -> list[Any]:
+        """Return the ``NON_BLOCKING`` whiteboard tool when enabled and backed by DB + queue."""
+        if not spec.whiteboard_enabled or self._db is None or out_queue is None:
+            return []
+
+        async def _emit_board_update(payload: dict[str, Any]) -> None:
+            await out_queue.put(LiveOutboundFrame(json_payload=payload, is_conversation_activity=True))
+
+        return [
+            build_live_whiteboard_tool(
+                LiveWhiteboardToolDeps(
+                    run_id=spec.run_id,
+                    student_id=spec.agent_id,
+                    database_service=self._db,
+                    on_board_updated=_emit_board_update,
+                )
+            )
+        ]
+
+    def _build_app(
+        self,
+        spec: LiveSessionSpec,
+        out_queue: asyncio.Queue[LiveOutboundFrame | object] | None = None,
+    ) -> tuple[App, bool]:
+        """Build an ADK ``App`` wrapping the Live student agent and optional whiteboard tool."""
         resolved_model = spec.model_name or settings.GEMINI_LIVE_MODEL
         live_model = self._create_live_model(resolved_model)
         model_client = getattr(live_model, "client", None)
@@ -261,13 +310,71 @@ class ADKLiveOrchestrator:
             if supports_live_thinking_level(resolved_model)
             else None
         )
+        tools = self._build_whiteboard_tools(spec, out_queue)
         agent = LlmAgent(
             name=safe_agent_name(spec.agent_name),
             model=live_model,
-            static_instruction=spec.system_prompt,
+            static_instruction=self._build_instruction(spec),
+            tools=tools,
             generate_content_config=generate_content_config,
         )
         return App(name=ADK_APP_NAME, root_agent=agent), is_vertexai
+
+    async def _pump_runner_events(
+        self,
+        runner: Runner,
+        spec: LiveSessionSpec,
+        queue: LiveRequestQueue,
+        run_config: RunConfig,
+        out_queue: asyncio.Queue[LiveOutboundFrame | object],
+    ) -> None:
+        """Forward ``Runner.run_live`` events into ``out_queue`` alongside tool updates."""
+        try:
+            async for event in runner.run_live(
+                user_id=str(spec.user_id),
+                session_id=spec.run_id,
+                live_request_queue=queue,
+                run_config=run_config,
+            ):
+                for frame in translate_live_event(event):
+                    await out_queue.put(frame)
+        finally:
+            await out_queue.put(_LIVE_STREAM_END)
+
+    async def _iter_runner_frames(
+        self,
+        runner: Runner,
+        spec: LiveSessionSpec,
+        queue: LiveRequestQueue,
+        run_config: RunConfig,
+        out_queue: asyncio.Queue[LiveOutboundFrame | object] | None,
+    ) -> AsyncIterator[LiveOutboundFrame]:
+        """Yield outbound frames directly or multiplexed with non-blocking tool updates."""
+        if out_queue is None:
+            async for event in runner.run_live(
+                user_id=str(spec.user_id),
+                session_id=spec.run_id,
+                live_request_queue=queue,
+                run_config=run_config,
+            ):
+                for frame in translate_live_event(event):
+                    yield frame
+            return
+
+        pump_task = asyncio.create_task(self._pump_runner_events(runner, spec, queue, run_config, out_queue))
+        try:
+            while True:
+                item = await out_queue.get()
+                if item is _LIVE_STREAM_END:
+                    await pump_task
+                    return
+                if isinstance(item, LiveOutboundFrame):
+                    yield item
+        finally:
+            if not pump_task.done():
+                pump_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await pump_task
 
     async def open_live_stream(
         self,
@@ -276,7 +383,10 @@ class ADKLiveOrchestrator:
     ) -> AsyncIterator[LiveOutboundFrame]:
         """Yield outbound WebSocket frames from an active ADK ``Runner.run_live`` stream."""
         await self._ensure_session(spec.run_id, spec.user_id)
-        app, is_vertexai = self._build_app(spec)
+        out_queue: asyncio.Queue[LiveOutboundFrame | object] | None = (
+            asyncio.Queue() if spec.whiteboard_enabled and self._db is not None else None
+        )
+        app, is_vertexai = self._build_app(spec, out_queue)
         run_config = build_live_run_config(
             spec.voice_name,
             is_vertexai=is_vertexai,
@@ -291,6 +401,7 @@ class ADKLiveOrchestrator:
             "model": resolved_model,
             "thinking_level": spec.thinking_level.value,
             "live_backend": (GeminiLiveBackend.VERTEXAI.value if is_vertexai else GeminiLiveBackend.AI_STUDIO.value),
+            "whiteboard_enabled": spec.whiteboard_enabled,
         }
         logger.info(
             "adk_live_session_started",
@@ -300,6 +411,7 @@ class ADKLiveOrchestrator:
             model=resolved_model,
             thinking_level=spec.thinking_level.value,
             resumed=bool(spec.resumption_handle),
+            whiteboard_enabled=spec.whiteboard_enabled,
         )
         with adk_trace_context(
             run_id=spec.run_id,
@@ -308,11 +420,5 @@ class ADKLiveOrchestrator:
             trace_name="one_on_one_live",
         ):
             async with Runner(app=app, session_service=self._session_service) as runner:
-                async for event in runner.run_live(
-                    user_id=str(spec.user_id),
-                    session_id=spec.run_id,
-                    live_request_queue=queue,
-                    run_config=run_config,
-                ):
-                    for frame in translate_live_event(event):
-                        yield frame
+                async for frame in self._iter_runner_frames(runner, spec, queue, run_config, out_queue):
+                    yield frame

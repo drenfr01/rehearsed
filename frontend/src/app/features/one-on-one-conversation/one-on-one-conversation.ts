@@ -1,36 +1,44 @@
 import {
+  ChangeDetectionStrategy,
   Component,
+  DestroyRef,
+  ElementRef,
+  OnDestroy,
+  OnInit,
   computed,
+  effect,
   inject,
   signal,
-  OnInit,
-  OnDestroy,
-  ElementRef,
-  effect,
   viewChild,
 } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormsModule } from '@angular/forms';
+import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
 import { MatDialog } from '@angular/material/dialog';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatIconModule } from '@angular/material/icon';
+import { MatInputModule } from '@angular/material/input';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { MatTooltipModule } from '@angular/material/tooltip';
+import { ActivatedRoute, Router } from '@angular/router';
 import { AgentResponse, ScenarioWithOwnerResponse, SummaryFeedbackResponse } from '@core/api';
 import { GeminiLiveService } from '@core/services/gemini-live.service';
 import { ScenarioService } from '@core/services/scenario.service';
+import { WhiteboardService } from '@core/services/whiteboard.service';
+import { downloadBlob } from '@core/utils/blob-download.util';
 import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
+import { extractHttpErrorMessage } from '@core/utils/http-error.util';
 import { safeResourceValue } from '@core/utils/resource.util';
 import {
   SessionFeedbackDialog,
   SessionFeedbackDialogData,
-} from '../../shared/dialogs/session-feedback-dialog/session-feedback-dialog';
-import { MatCardModule } from '@angular/material/card';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatInputModule } from '@angular/material/input';
-import { MatTooltipModule } from '@angular/material/tooltip';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { FormsModule } from '@angular/forms';
+} from '@shared/dialogs/session-feedback-dialog/session-feedback-dialog';
+import { SessionWhiteboardComponent } from '@shared/session-whiteboard/session-whiteboard.component';
 
 @Component({
   selector: 'app-one-on-one-conversation',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     MatCardModule,
     MatButtonModule,
@@ -40,23 +48,29 @@ import { FormsModule } from '@angular/forms';
     MatTooltipModule,
     MatProgressSpinnerModule,
     FormsModule,
+    SessionWhiteboardComponent,
   ],
   templateUrl: './one-on-one-conversation.html',
   styleUrl: './one-on-one-conversation.css',
 })
 export class OneOnOneConversation implements OnInit, OnDestroy {
   private readonly transcriptContainer = viewChild<ElementRef<HTMLElement>>('transcriptContainer');
+  private readonly whiteboardRef = viewChild(SessionWhiteboardComponent);
 
-  private route = inject(ActivatedRoute);
-  private router = inject(Router);
-  private dialog = inject(MatDialog);
-  private geminiLive = inject(GeminiLiveService);
-  private scenarioService = inject(ScenarioService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly dialog = inject(MatDialog);
+  private readonly geminiLive = inject(GeminiLiveService);
+  private readonly scenarioService = inject(ScenarioService);
+  private readonly whiteboardService = inject(WhiteboardService);
 
-  protected connectionState = this.geminiLive.connectionState;
-  protected transcript = this.geminiLive.transcript;
-  protected isRecording = this.geminiLive.isRecording;
-  protected error = this.geminiLive.error;
+  protected readonly connectionState = this.geminiLive.connectionState;
+  protected readonly transcript = this.geminiLive.transcript;
+  protected readonly isRecording = this.geminiLive.isRecording;
+  protected readonly runId = this.geminiLive.runId;
+  private readonly localError = signal('');
+  protected readonly error = computed(() => this.localError() || this.geminiLive.error());
 
   private readonly scenarioId = signal<number | null>(null);
   private readonly agentId = signal<string | null>(null);
@@ -68,13 +82,20 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     if (!targetId) return null;
     return safeResourceValue(this.agentsResource, []).find((a) => a.id === targetId) ?? null;
   });
+  protected readonly studentList = computed(() => {
+    const current = this.agent();
+    return current ? [current] : [];
+  });
   protected readonly agentAvatarUrl = computed(() =>
     resolveAvatarUrl(this.agent()?.avatar_gcs_uri),
   );
-  protected scenario = signal<ScenarioWithOwnerResponse | null>(null);
-  protected textInput = signal('');
-  protected isConnecting = signal(false);
-  protected isGeneratingFeedback = signal(false);
+  protected readonly scenario = signal<ScenarioWithOwnerResponse | null>(null);
+  protected readonly textInput = signal('');
+  protected readonly isConnecting = signal(false);
+  protected readonly isGeneratingFeedback = signal(false);
+  protected readonly whiteboardEnabled = computed(() =>
+    Boolean(this.scenario()?.whiteboard_enabled),
+  );
 
   private scrollTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
@@ -85,7 +106,7 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     });
   }
 
-  ngOnInit() {
+  ngOnInit(): void {
     const params = this.route.snapshot.queryParams;
     const scenarioId = params['scenarioId'] ? Number(params['scenarioId']) : null;
     const agentId = params['agentId'] || null;
@@ -101,7 +122,7 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     this.connectToGemini();
   }
 
-  ngOnDestroy() {
+  ngOnDestroy(): void {
     if (this.scrollTimeoutId !== null) {
       clearTimeout(this.scrollTimeoutId);
       this.scrollTimeoutId = null;
@@ -109,7 +130,7 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     this.geminiLive.disconnect();
   }
 
-  private async connectToGemini() {
+  private async connectToGemini(): Promise<void> {
     const scenarioId = this.scenarioId();
     const agentId = this.agentId();
     if (!scenarioId || !agentId) return;
@@ -123,7 +144,7 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     }
   }
 
-  async toggleMic() {
+  async toggleMic(): Promise<void> {
     if (this.isRecording()) {
       this.geminiLive.stopRecording();
       return;
@@ -135,21 +156,21 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     }
   }
 
-  sendText() {
+  sendText(): void {
     const text = this.textInput().trim();
     if (!text) return;
     this.geminiLive.sendText(text);
     this.textInput.set('');
   }
 
-  onTextKeydown(event: KeyboardEvent) {
+  onTextKeydown(event: KeyboardEvent): void {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       this.sendText();
     }
   }
 
-  async endConversation() {
+  async endConversation(): Promise<void> {
     this.geminiLive.disconnect();
 
     if (!this.geminiLive.runId() || this.transcript().length === 0) {
@@ -168,7 +189,30 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     }
   }
 
-  private openFeedbackDialog(feedback: SummaryFeedbackResponse | string) {
+  protected onExportZip(): void {
+    const activeRunId = this.runId();
+    if (!activeRunId) return;
+    this.localError.set('');
+    this.whiteboardService
+      .downloadResearchExport(activeRunId, 'zip')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (blob) => downloadBlob(blob, `rehearsed-${activeRunId}.zip`),
+        error: (err: unknown) => {
+          this.localError.set(extractHttpErrorMessage(err, 'Failed to export session ZIP.'));
+        },
+      });
+  }
+
+  protected onBoardMutated(): void {
+    this.geminiLive.scheduleWhiteboardSync(() => this.whiteboardRef()?.captureSnapshot() ?? null);
+  }
+
+  protected onWhiteboardLoadError(message: string): void {
+    this.localError.set(message);
+  }
+
+  private openFeedbackDialog(feedback: SummaryFeedbackResponse | string): void {
     const data: SessionFeedbackDialogData = {
       feedback,
       newSessionRoute: '/app/one-on-one-setup',
@@ -188,7 +232,7 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     });
   }
 
-  private scrollToBottom() {
+  private scrollToBottom(): void {
     if (this.scrollTimeoutId !== null) {
       clearTimeout(this.scrollTimeoutId);
     }

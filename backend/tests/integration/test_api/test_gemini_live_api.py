@@ -1,12 +1,14 @@
 """Integration tests for ADK-backed 1-on-1 Gemini Live WebSocket and unified summary feedback."""
 
 import asyncio
+import base64
 import uuid
 from collections.abc import AsyncIterator
 from unittest.mock import patch
 
 import pytest
 from google.adk.agents import LiveRequestQueue
+from google.adk.artifacts import InMemoryArtifactService
 from google.adk.events import Event
 from google.adk.sessions import InMemorySessionService
 from google.genai import errors as genai_errors
@@ -21,7 +23,7 @@ from starlette.websockets import WebSocketDisconnect
 from websockets.exceptions import ConnectionClosedError
 from websockets.frames import Close
 
-from app.api.v1.deps import get_live_orchestrator, get_summary_feedback_generator
+from app.api.v1.deps import get_artifact_service, get_live_orchestrator, get_summary_feedback_generator
 from app.core.adk.live_orchestrator import LiveOutboundFrame, LiveSessionSpec
 from app.core.adk.orchestrator import ADK_APP_NAME
 from app.core.config import Environment, settings
@@ -444,6 +446,78 @@ class TestGeminiLiveWebSocket:
             err = ws.receive_json()
             assert err["type"] == "error"
             assert "Access denied" in err["message"]
+
+    def test_ws_live_whiteboard_sync_conflict_and_artifact_export(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """Teacher whiteboard_update commits, pushes text+image to Live queue, and detects 409 conflicts."""
+        sync_session: Session = ws_seeded["session"]
+        scenario: Scenario = ws_seeded["scenario"]
+        scenario.whiteboard_enabled = True
+        scenario.representation_rules = "Label every group."
+        sync_session.add(scenario)
+        sync_session.commit()
+
+        fake = _FakeLiveOrchestrator(hold_open=True)
+        artifacts = InMemoryArtifactService()
+        app.dependency_overrides[get_live_orchestrator] = lambda: fake
+        app.dependency_overrides[get_artifact_service] = lambda: artifacts
+        try:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "token": ws_seeded["token"],
+                        "scenario_id": scenario.id,
+                        "agent_id": ws_seeded["agent"].id,
+                    }
+                )
+                setup_msg = ws.receive_json()
+                assert setup_msg["type"] == "setup_complete"
+                assert setup_msg["whiteboard_enabled"] is True
+
+                img_b64 = base64.b64encode(b"live-webp-bytes").decode("ascii")
+                ws.send_json(
+                    {
+                        "type": "whiteboard_update",
+                        "base_version": 0,
+                        "board_diff": [
+                            {"action": "add_group", "element_id": "el_live_1", "item_count": 3, "label": "Tank 1"}
+                        ],
+                        "freehand_strokes": [{"id": "s1", "color": "#111", "width": 3, "points": [0, 0, 10, 10]}],
+                        "freehand_changed": True,
+                        "focused_element_id": "el_live_1",
+                        "snapshot_base64": img_b64,
+                        "snapshot_mime_type": "image/webp",
+                    }
+                )
+                wb_ack = ws.receive_json()
+                assert wb_ack["type"] == "whiteboard_update"
+                assert wb_ack["board_version"] == 1
+                assert wb_ack["snapshot_file"] is not None
+
+                ws.send_json(
+                    {
+                        "type": "whiteboard_update",
+                        "base_version": 0,
+                        "board_diff": [{"action": "clear_board"}],
+                    }
+                )
+                conflict = ws.receive_json()
+                assert conflict["type"] == "whiteboard_conflict"
+                assert conflict["board_version"] == 1
+
+                ws.send_json({"type": "end"})
+                with pytest.raises(WebSocketDisconnect):
+                    ws.receive_text()
+
+            assert any("[Whiteboard Update]" in t for t in fake.captured_texts)
+            assert b"live-webp-bytes" in fake.captured_audio
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+            app.dependency_overrides.pop(get_artifact_service, None)
 
     def test_ws_setup_denies_other_users_private_agent_and_mismatched_scenario(
         self,

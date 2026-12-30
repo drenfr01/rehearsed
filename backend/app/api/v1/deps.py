@@ -11,6 +11,7 @@ from typing import Protocol
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from google import genai
 from google.adk.artifacts import BaseArtifactService, GcsArtifactService, InMemoryArtifactService
 from google.adk.sessions import BaseSessionService, InMemorySessionService
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -108,8 +109,8 @@ async def get_db_session() -> AsyncGenerator[AsyncSession]:
             raise
 
 
-def get_uow(session: AsyncSession = Depends(get_db_session)) -> UnitOfWork:
-    """Provide a request-scoped UnitOfWork bound to the active AsyncSession."""
+def get_uow(session: AsyncSession = Depends(get_db_session, scope="function")) -> UnitOfWork:
+    """Provide a request-scoped UnitOfWork that commits before HTTP response bytes are sent."""
     return UnitOfWork(session)
 
 
@@ -188,9 +189,39 @@ def get_turn_execution_deps(
     return TurnExecutionDeps(database_service=db, orchestrator=orchestrator, tts_service=tts_service)
 
 
+def get_genai_client(request: Request) -> genai.Client | None:
+    """Return the lifespan-managed ``google.genai.Client`` stored on ``app.state``."""
+    return getattr(request.app.state, "genai_client", None)
+
+
 def get_summary_feedback_generator() -> SummaryFeedbackGenerator:
     """Provide the server-side ADK summary feedback generator function."""
     return generate_adk_summary_feedback
+
+
+@dataclass(frozen=True, slots=True)
+class SummaryFeedbackDeps:
+    """Bundled boundary dependencies required by ``POST /sessions/{run_id}/summary-feedback``."""
+
+    database_service: DatabaseService
+    orchestrator: ClassroomOrchestrator
+    summary_generator: SummaryFeedbackGenerator
+    genai_client: genai.Client | None
+
+
+def get_summary_feedback_deps(
+    db: DatabaseService = Depends(get_database_service),
+    orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
+    summary_generator: SummaryFeedbackGenerator = Depends(get_summary_feedback_generator),
+    genai_client: genai.Client | None = Depends(get_genai_client),
+) -> SummaryFeedbackDeps:
+    """Provide bundled dependencies for server-side session summary feedback generation."""
+    return SummaryFeedbackDeps(
+        database_service=db,
+        orchestrator=orchestrator,
+        summary_generator=summary_generator,
+        genai_client=genai_client,
+    )
 
 
 async def _lookup_auth_context_for_claim(db: DatabaseService, subject: str, token_type: str) -> AuthContext | None:

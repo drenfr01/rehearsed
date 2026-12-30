@@ -1,10 +1,12 @@
 """Agent-related database models."""
 
+from enum import StrEnum
 from typing import (
     TYPE_CHECKING,
     Optional,
 )
 
+from sqlalchemy import CheckConstraint, Column, String
 from sqlmodel import (
     Field,
     Relationship,
@@ -17,13 +19,43 @@ if TYPE_CHECKING:
     from app.models.user import User
 
 
+class VoiceType(StrEnum):
+    """Origin type of an AgentVoice entry."""
+
+    PREBUILT = "prebuilt"
+    PROMPTED = "prompted"
+
+
+class VoicePitch(StrEnum):
+    """Perceived pitch hint for Voice Design metadata."""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
 class AgentVoice(BaseModel, table=True):
-    """Database model for agent voice configurations."""
+    """Database model for prebuilt and custom Voice Design agent voices."""
 
     __tablename__ = "agent_voice"
+    __table_args__ = (
+        CheckConstraint("voice_type IN ('prebuilt', 'prompted')", name="ck_agent_voice_voice_type"),
+        CheckConstraint("pitch IS NULL OR pitch IN ('low', 'medium', 'high')", name="ck_agent_voice_pitch"),
+    )
 
     id: int = Field(default=None, primary_key=True)
     voice_name: str = Field(...)
+    display_name: str | None = Field(default=None, sa_column=Column(String(120), nullable=True))
+    voice_type: str = Field(
+        default=VoiceType.PREBUILT.value,
+        sa_column=Column(String(32), nullable=False, server_default=VoiceType.PREBUILT.value),
+    )
+    prompt: str | None = Field(default=None, sa_column=Column(String(1000), nullable=True))
+    base_voice: str | None = Field(default=None, sa_column=Column(String(128), nullable=True))
+    gender: str | None = Field(default=None, sa_column=Column(String(32), nullable=True))
+    pitch: str | None = Field(default=None, sa_column=Column(String(16), nullable=True))
+    accent: str | None = Field(default=None, sa_column=Column(String(64), nullable=True))
+    live_fallback_voice_name: str | None = Field(default=None, sa_column=Column(String(128), nullable=True))
 
 
 class AgentPersonality(BaseModel, table=True):

@@ -19,7 +19,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.api.v1.api import api_router
-from app.api.v1.deps import create_artifact_service, text_to_speech_service
+from app.api.v1.deps import create_artifact_service, text_to_speech_service, voice_designer_service
 from app.core.adk.models import build_vertex_client
 from app.core.adk.session_service import create_adk_session_service
 from app.core.adk.telemetry import setup_adk_telemetry
@@ -31,6 +31,7 @@ from app.core.middleware import MetricsMiddleware
 from app.core.tasks import background_task_registry
 from app.services.database import database_service
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
+from app.services.voice_design import GeminiVoiceDesignService
 
 # Load environment variables
 load_dotenv()
@@ -45,10 +46,11 @@ langfuse = Langfuse(
 
 
 def _init_tts_service(app: FastAPI) -> None:
-    """Bind a shared or dedicated global Vertex ``genai.Client`` onto ``app.state.tts_service``."""
+    """Bind a shared or dedicated global Vertex ``genai.Client`` onto TTS and voice design services."""
     app.state.tts_genai_client = None
     if settings.ENVIRONMENT == Environment.TEST or not settings.GOOGLE_CLOUD_PROJECT:
         app.state.tts_service = text_to_speech_service
+        app.state.voice_designer_service = voice_designer_service
         return
     if settings.TTS_LOCATION == settings.GOOGLE_CLOUD_LOCATION and app.state.genai_client is not None:
         tts_client = app.state.genai_client
@@ -56,6 +58,7 @@ def _init_tts_service(app: FastAPI) -> None:
         tts_client = build_vertex_client(location=settings.TTS_LOCATION)
         app.state.tts_genai_client = tts_client
     app.state.tts_service = GeminiTextToSpeech(genai_client=tts_client)
+    app.state.voice_designer_service = GeminiVoiceDesignService(genai_client=tts_client)
 
 
 async def _init_lifespan_clients(app: FastAPI):

@@ -10,6 +10,7 @@ from google.genai import types
 
 from app.core.adk.models import build_vertex_client
 from app.core.config import settings
+from app.services.voice_design import is_custom_voice_id
 
 PCM_SAMPLE_RATE_HZ = 24000
 DEFAULT_MAX_CONCURRENT_CLAUSES = 2
@@ -66,15 +67,22 @@ async def iter_speakable_clauses(
         yield trailing
 
 
+def _build_voice_config(voice_name: str) -> types.VoiceConfig:
+    """Build a ``VoiceConfig`` targeting either a stored custom voice ID or a prebuilt voice."""
+    if is_custom_voice_id(voice_name):
+        return types.VoiceConfig(voice=voice_name.strip())
+    return types.VoiceConfig(
+        prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name),
+    )
+
+
 def _build_tts_config(voice_name: str, *, language_code: str) -> types.GenerateContentConfig:
     """Build a ``GenerateContentConfig`` requesting 24 kHz mono PCM audio for ``voice_name``."""
     return types.GenerateContentConfig(
         response_modalities=["AUDIO"],
         speech_config=types.SpeechConfig(
             language_code=language_code,
-            voice_config=types.VoiceConfig(
-                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name),
-            ),
+            voice_config=_build_voice_config(voice_name),
         ),
     )
 

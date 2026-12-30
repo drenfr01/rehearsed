@@ -493,17 +493,118 @@
         "type": "object"
       },
       "AgentVoiceResponse": {
-        "description": "Response model for agent voice.\n\nAttributes:\n    id: Voice ID\n    voice_name: Name of the voice",
+        "description": "Response model for prebuilt and custom Voice Design agent voices.",
         "properties": {
+          "accent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional regional accent descriptor",
+            "title": "Accent"
+          },
+          "base_voice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional base voice remixed during Voice Design",
+            "title": "Base Voice"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the voice record was created",
+            "title": "Created At"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Human-friendly display label for UI dropdowns",
+            "title": "Display Name"
+          },
+          "gender": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional perceived voice gender metadata",
+            "title": "Gender"
+          },
           "id": {
             "description": "Voice ID",
             "title": "Id",
             "type": "integer"
           },
+          "live_fallback_voice_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prebuilt voice name used as fallback in 1-on-1 Gemini Live sessions",
+            "title": "Live Fallback Voice Name"
+          },
+          "pitch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoicePitch"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional perceived voice pitch hint"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Natural-language Voice Design prompt",
+            "title": "Prompt"
+          },
           "voice_name": {
-            "description": "Name of the voice",
+            "description": "Provider voice name or stored custom voice ID",
             "title": "Voice Name",
             "type": "string"
+          },
+          "voice_type": {
+            "$ref": "#/components/schemas/VoiceType",
+            "default": "prebuilt",
+            "description": "Prebuilt catalog or prompted custom voice"
           }
         },
         "required": [
@@ -573,6 +674,240 @@
         "title": "Body_auth_update_session_name",
         "type": "object"
       },
+      "CustomVoiceCreateRequest": {
+        "description": "Request payload for designing or remixing a persistent custom voice persona.",
+        "properties": {
+          "accent": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional regional accent descriptor",
+            "title": "Accent"
+          },
+          "base_voice": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional prebuilt voice name or custom voice ID to remix",
+            "title": "Base Voice"
+          },
+          "display_name": {
+            "description": "Display name shown in admin and agent voice pickers",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Display Name",
+            "type": "string"
+          },
+          "gender": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional gender descriptor (female, male, neutral)",
+            "title": "Gender"
+          },
+          "live_fallback_voice_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional prebuilt voice name used for 1-on-1 Gemini Live sessions",
+            "title": "Live Fallback Voice Name"
+          },
+          "pitch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoicePitch"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional pitch hint (low, medium, high)"
+          },
+          "prompt": {
+            "description": "Natural-language description of speaker age, timbre, accent, and delivery",
+            "maxLength": 1000,
+            "minLength": 10,
+            "title": "Prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "display_name",
+          "prompt"
+        ],
+        "title": "CustomVoiceCreateRequest",
+        "type": "object"
+      },
+      "CustomVoiceCreateResponse": {
+        "description": "Created custom voice metadata along with optional audition sample audio.",
+        "properties": {
+          "accent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional regional accent descriptor",
+            "title": "Accent"
+          },
+          "base_voice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional base voice remixed during Voice Design",
+            "title": "Base Voice"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the voice record was created",
+            "title": "Created At"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Human-friendly display label for UI dropdowns",
+            "title": "Display Name"
+          },
+          "gender": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional perceived voice gender metadata",
+            "title": "Gender"
+          },
+          "id": {
+            "description": "Voice ID",
+            "title": "Id",
+            "type": "integer"
+          },
+          "live_fallback_voice_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prebuilt voice name used as fallback in 1-on-1 Gemini Live sessions",
+            "title": "Live Fallback Voice Name"
+          },
+          "pitch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoicePitch"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional perceived voice pitch hint"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Natural-language Voice Design prompt",
+            "title": "Prompt"
+          },
+          "sample_audio_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Base64-encoded sample audio from Voice Design",
+            "title": "Sample Audio Base64"
+          },
+          "sample_audio_mime_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MIME type of ``sample_audio_base64``",
+            "title": "Sample Audio Mime Type"
+          },
+          "voice_name": {
+            "description": "Provider voice name or stored custom voice ID",
+            "title": "Voice Name",
+            "type": "string"
+          },
+          "voice_type": {
+            "$ref": "#/components/schemas/VoiceType",
+            "default": "prebuilt",
+            "description": "Prebuilt catalog or prompted custom voice"
+          }
+        },
+        "required": [
+          "id",
+          "voice_name"
+        ],
+        "title": "CustomVoiceCreateResponse",
+        "type": "object"
+      },
       "DeleteAgentPersonalityResponse": {
         "description": "Response model for agent personality deletion.\n\nAttributes:\n    message: Success message",
         "properties": {
@@ -601,6 +936,21 @@
           "message"
         ],
         "title": "DeleteAgentResponse",
+        "type": "object"
+      },
+      "DeleteAgentVoiceResponse": {
+        "description": "Response model for deleting a custom agent voice.",
+        "properties": {
+          "message": {
+            "description": "Success message",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "DeleteAgentVoiceResponse",
         "type": "object"
       },
       "DeleteFeedbackResponse": {
@@ -2101,6 +2451,68 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "VoicePitch": {
+        "description": "Perceived pitch hint for Voice Design metadata.",
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "title": "VoicePitch",
+        "type": "string"
+      },
+      "VoicePreviewRequest": {
+        "description": "Request payload to audition an agent voice on a sample classroom utterance.",
+        "properties": {
+          "style": {
+            "default": "Speak naturally as a curious middle school student in a classroom discussion.",
+            "description": "Delivery style metadata passed via speech_metadata.style",
+            "maxLength": 300,
+            "title": "Style",
+            "type": "string"
+          },
+          "text": {
+            "default": "Wait, if the slope is two-fifths, doesn't the line still cross at one?",
+            "description": "Sample utterance to synthesize",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "title": "VoicePreviewRequest",
+        "type": "object"
+      },
+      "VoicePreviewResponse": {
+        "description": "Synthesized audition audio encoded as base64 WAV.",
+        "properties": {
+          "audio_base64": {
+            "description": "Base64-encoded playable WAV audio",
+            "title": "Audio Base64",
+            "type": "string"
+          },
+          "mime_type": {
+            "default": "audio/wav",
+            "description": "Audio MIME type",
+            "title": "Mime Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "audio_base64"
+        ],
+        "title": "VoicePreviewResponse",
+        "type": "object"
+      },
+      "VoiceType": {
+        "description": "Origin type of an AgentVoice entry.",
+        "enum": [
+          "prebuilt",
+          "prompted"
+        ],
+        "title": "VoiceType",
+        "type": "string"
       }
     },
     "securitySchemes": {
@@ -3408,6 +3820,188 @@
           }
         ],
         "summary": "Reject User",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/voices": {
+      "get": {
+        "description": "List all prebuilt and custom Voice Design agent voices.",
+        "operationId": "admin_list_agent_voices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentVoiceResponse"
+                  },
+                  "title": "Response Admin List Agent Voices",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Agent Voices",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Design or remix a persistent custom voice persona via Vertex AI Voices API.",
+        "operationId": "admin_create_custom_voice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomVoiceCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomVoiceCreateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Custom Voice",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/voices/{voice_id}": {
+      "delete": {
+        "description": "Delete an unreferenced custom voice persona from Vertex AI and the database.",
+        "operationId": "admin_delete_custom_voice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "voice_id",
+            "required": true,
+            "schema": {
+              "title": "Voice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAgentVoiceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Custom Voice",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/voices/{voice_id}/preview": {
+      "post": {
+        "description": "Synthesize a short classroom audition sample for any prebuilt or custom voice.",
+        "operationId": "admin_preview_agent_voice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "voice_id",
+            "required": true,
+            "schema": {
+              "title": "Voice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoicePreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoicePreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Agent Voice",
         "tags": [
           "admin"
         ]

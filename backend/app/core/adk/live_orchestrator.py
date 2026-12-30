@@ -21,8 +21,10 @@ from app.core.adk.orchestrator import ADK_APP_NAME
 from app.core.adk.telemetry import adk_trace_context
 from app.core.config import GeminiLiveBackend, settings
 from app.core.logging import logger
+from app.services.voice_design import is_custom_voice_id
 
 _NON_IDENT_RE = re.compile(r"[^a-zA-Z0-9_]+")
+DEFAULT_LIVE_FALLBACK_VOICE = "Aoede"
 LiveModelFactory = Callable[[], BaseLlm]
 
 
@@ -74,13 +76,16 @@ def build_live_run_config(
     resumption_handle: str | None = None,
 ) -> RunConfig:
     """Build an ADK ``RunConfig`` tuned for low-latency BIDI voice with VAD and resumption."""
+    resolved_voice = (
+        DEFAULT_LIVE_FALLBACK_VOICE if not voice_name.strip() or is_custom_voice_id(voice_name) else voice_name.strip()
+    )
     return RunConfig(
         streaming_mode=StreamingMode.BIDI,
         response_modalities=[types.Modality.AUDIO],
         speech_config=types.SpeechConfig(
             language_code=settings.GEMINI_LIVE_LANGUAGE_CODE,
             voice_config=types.VoiceConfig(
-                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name),
+                prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=resolved_voice),
             ),
         ),
         input_audio_transcription=types.AudioTranscriptionConfig(),

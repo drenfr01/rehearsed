@@ -240,6 +240,20 @@ class TestGeminiTextToSpeech:
                 received.append(chunk)
         assert received == [b"first-ok"]
 
+    async def test_synthesize_async_routes_custom_voice_id_to_voice_field(self):
+        fake_client = _make_fake_genai_client(generate_content=lambda **_kw: _audio_chunk(b"pcm"))
+        service = GeminiTextToSpeech(genai_client=fake_client)
+
+        audio = await service.synthesize_async(
+            prompt="Speak naturally",
+            text="I think the lines cross once.",
+            voice_name="voice_custom_ash_01",
+        )
+        assert audio == b"pcm"
+        config = fake_client.aio.models.generate_content.call_args.kwargs["config"]
+        assert config.speech_config.voice_config.voice == "voice_custom_ash_01"
+        assert config.speech_config.voice_config.prebuilt_voice_config is None
+
     def test_get_text_to_speech_service_prefers_app_state(self):
         app_tts = GeminiTextToSpeech(genai_client=_make_fake_genai_client())
         request_with_state = cast(

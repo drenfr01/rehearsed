@@ -4,19 +4,93 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from app.models.agent import VoicePitch, VoiceType
+
 # ========== AgentVoice Schemas ==========
 
 
 class AgentVoiceResponse(BaseModel):
-    """Response model for agent voice.
-
-    Attributes:
-        id: Voice ID
-        voice_name: Name of the voice
-    """
+    """Response model for prebuilt and custom Voice Design agent voices."""
 
     id: int = Field(..., description="Voice ID")
-    voice_name: str = Field(..., description="Name of the voice")
+    voice_name: str = Field(..., description="Provider voice name or stored custom voice ID")
+    display_name: str | None = Field(default=None, description="Human-friendly display label for UI dropdowns")
+    voice_type: VoiceType = Field(default=VoiceType.PREBUILT, description="Prebuilt catalog or prompted custom voice")
+    prompt: str | None = Field(default=None, description="Natural-language Voice Design prompt")
+    base_voice: str | None = Field(default=None, description="Optional base voice remixed during Voice Design")
+    gender: str | None = Field(default=None, description="Optional perceived voice gender metadata")
+    pitch: VoicePitch | None = Field(default=None, description="Optional perceived voice pitch hint")
+    accent: str | None = Field(default=None, description="Optional regional accent descriptor")
+    live_fallback_voice_name: str | None = Field(
+        default=None,
+        description="Prebuilt voice name used as fallback in 1-on-1 Gemini Live sessions",
+    )
+    created_at: datetime | None = Field(default=None, description="When the voice record was created")
+
+
+class CustomVoiceCreateRequest(BaseModel):
+    """Request payload for designing or remixing a persistent custom voice persona."""
+
+    display_name: str = Field(
+        ..., description="Display name shown in admin and agent voice pickers", min_length=2, max_length=120
+    )
+    prompt: str = Field(
+        ...,
+        description="Natural-language description of speaker age, timbre, accent, and delivery",
+        min_length=10,
+        max_length=1000,
+    )
+    base_voice: str | None = Field(
+        default=None,
+        description="Optional prebuilt voice name or custom voice ID to remix",
+        max_length=128,
+    )
+    gender: str | None = Field(
+        default=None, description="Optional gender descriptor (female, male, neutral)", max_length=32
+    )
+    pitch: VoicePitch | None = Field(default=None, description="Optional pitch hint (low, medium, high)")
+    accent: str | None = Field(default=None, description="Optional regional accent descriptor", max_length=64)
+    live_fallback_voice_name: str | None = Field(
+        default=None,
+        description="Optional prebuilt voice name used for 1-on-1 Gemini Live sessions",
+        max_length=128,
+    )
+
+
+class CustomVoiceCreateResponse(AgentVoiceResponse):
+    """Created custom voice metadata along with optional audition sample audio."""
+
+    sample_audio_base64: str | None = Field(default=None, description="Base64-encoded sample audio from Voice Design")
+    sample_audio_mime_type: str | None = Field(default=None, description="MIME type of ``sample_audio_base64``")
+
+
+class VoicePreviewRequest(BaseModel):
+    """Request payload to audition an agent voice on a sample classroom utterance."""
+
+    text: str = Field(
+        default="Wait, if the slope is two-fifths, doesn't the line still cross at one?",
+        description="Sample utterance to synthesize",
+        min_length=1,
+        max_length=500,
+    )
+    style: str = Field(
+        default="Speak naturally as a curious middle school student in a classroom discussion.",
+        description="Delivery style metadata passed via speech_metadata.style",
+        max_length=300,
+    )
+
+
+class VoicePreviewResponse(BaseModel):
+    """Synthesized audition audio encoded as base64 WAV."""
+
+    audio_base64: str = Field(..., description="Base64-encoded playable WAV audio")
+    mime_type: str = Field(default="audio/wav", description="Audio MIME type")
+
+
+class DeleteAgentVoiceResponse(BaseModel):
+    """Response model for deleting a custom agent voice."""
+
+    message: str = Field(..., description="Success message")
 
 
 # ========== AgentPersonality Schemas ==========

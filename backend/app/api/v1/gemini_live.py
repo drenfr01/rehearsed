@@ -19,10 +19,12 @@ from app.core.adk.live_orchestrator import ADKLiveOrchestrator, LiveSessionSpec
 from app.core.adk.prompts import OneOnOnePromptParams, build_one_on_one_system_prompt
 from app.core.config import Environment, compute_research_subject_id, settings
 from app.core.logging import logger
+from app.models.agent import AgentVoice, VoiceType
 from app.models.simulation import OrchestratorBackend, SimulationMode, SimulationSession
 from app.services.database.base import DatabaseService
 from app.services.database.live_connection import LiveLeaseLimits, LiveLeaseStatus
 from app.services.database.uow import UnitOfWork
+from app.services.voice_design import is_custom_voice_id
 from app.utils.auth import verify_token_any_type
 from app.utils.sanitization import sanitize_string
 
@@ -238,6 +240,20 @@ async def _resolve_live_spec(
         return _assemble_spec(run, user_id, scenario, agent, handle), None
 
 
+def _resolve_live_voice_name(agent_voice: AgentVoice | None) -> str:
+    """Resolve a Live-compatible prebuilt voice name, falling back for custom TTS personas."""
+    if agent_voice is None or not agent_voice.voice_name.strip():
+        return _DEFAULT_VOICE
+    voice_name = agent_voice.voice_name.strip()
+    is_custom = agent_voice.voice_type == VoiceType.PROMPTED.value or is_custom_voice_id(voice_name)
+    if not is_custom:
+        return voice_name
+    fallback = (agent_voice.live_fallback_voice_name or "").strip()
+    resolved = fallback if fallback and not is_custom_voice_id(fallback) else _DEFAULT_VOICE
+    logger.info("live_custom_voice_fallback_applied", custom_voice_id=voice_name, fallback_voice=resolved)
+    return resolved
+
+
 def _assemble_spec(
     run: SimulationSession,
     user_id: int,
@@ -247,7 +263,7 @@ def _assemble_spec(
 ) -> LiveSessionSpec:
     """Build a ``LiveSessionSpec`` from validated ORM entities."""
     personality_desc = agent.agent_personality.personality_description if agent.agent_personality else ""
-    voice_name = agent.voice.voice_name if agent.voice and agent.voice.voice_name else _DEFAULT_VOICE
+    voice_name = _resolve_live_voice_name(agent.voice)
     initial_prompt = (scenario.initial_prompt or "").strip() or _DEFAULT_INITIAL_PROMPT
     system_prompt = build_one_on_one_system_prompt(
         OneOnOnePromptParams(

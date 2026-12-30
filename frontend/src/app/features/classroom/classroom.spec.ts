@@ -72,6 +72,7 @@ describe('Classroom', () => {
         loadedTranscribedText: signal('').asReadonly(),
         loadedWarnings: warningsSignal.asReadonly(),
         loadedIsStreaming: signal(false).asReadonly(),
+        loadedActiveRunId: signal<string | null>(null).asReadonly(),
       },
     );
     chatGraphSpy.consumePendingInitialPrompt.and.returnValue(null);

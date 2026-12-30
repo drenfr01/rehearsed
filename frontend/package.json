@@ -40,7 +40,9 @@
     "@angular/platform-browser": "^22.3.4",
     "@angular/router": "^22.3.4",
     "jspdf": "^4.2.0",
+    "konva": "^10.14.0",
     "marked": "^17.0.0",
+    "roughjs": "^4.6.6",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },

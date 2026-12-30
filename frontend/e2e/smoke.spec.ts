@@ -210,3 +210,180 @@ test('1-on-1 Live smoke flow: setup, WS connect, text turn, and summary feedback
   await page.getByRole('button', { name: /^end$/i }).click();
   await expect(page.getByText('Focused 1-on-1 rehearsal with Maya.')).toBeVisible();
 });
+
+test('Whiteboard classroom flow: toggle isolation, draw/stamp/SSE update, 409 conflict, refresh restore, and ZIP export', async ({
+  page,
+}) => {
+  const wbScenario = {
+    ...MOCK_SCENARIO,
+    whiteboard_enabled: true,
+    in_the_moment_feedback_enabled: false,
+  };
+  let savedVersion = 0;
+  let savedElements: Array<Record<string, unknown>> = [];
+  let exportedZipRequested = false;
+  let turnCount = 0;
+  let capturedTurnPayload: Record<string, unknown> | null = null;
+
+  await mockAuthRoutes(page, { scenarios: [wbScenario], agents: [MOCK_AGENT] });
+  await page.route('**/api/v1/sessions', async (route) => {
+    if (route.request().method() === 'POST') {
+      await fulfillJson(
+        route,
+        {
+          id: 'mock-wb-run-1',
+          user_id: 2,
+          scenario_id: wbScenario.id,
+          mode: 'classroom',
+          orchestrator_backend: 'adk',
+          research_subject_id: 'subj_wb',
+          app_version: 'test',
+          prompt_template_version: 'v1',
+          scenario_snapshot: {},
+          resolved_llm_config: {},
+          created_at: '2026-01-01T00:00:00Z',
+        },
+        201,
+      );
+      return;
+    }
+    await route.continue();
+  });
+  await page.route('**/api/v1/sessions/mock-wb-run-1/whiteboard', async (route) => {
+    await fulfillJson(route, {
+      run_id: 'mock-wb-run-1',
+      board_version: savedVersion,
+      elements: savedElements,
+      freehand_strokes: [],
+      narrated_board:
+        savedElements.length > 0
+          ? 'Board contains 1 element(s): Tank 1 with 3 items.'
+          : 'Board has no structured elements yet.',
+    });
+  });
+  await page.route('**/api/v1/sessions/mock-wb-run-1/turn', async (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown> & { turn_id: string };
+    turnCount += 1;
+    if (turnCount === 2) {
+      capturedTurnPayload = body;
+      savedVersion = 2;
+      savedElements = [
+        {
+          id: 'el_tank_1',
+          kind: 'equal_groups',
+          created_by: MOCK_AGENT.id,
+          created_at_turn: 2,
+          last_modified_by: MOCK_AGENT.id,
+          last_modified_at_turn: 2,
+          params: { item_count: 3, label: 'Tank 1' },
+        },
+      ];
+    } else if (turnCount === 3) {
+      // Simulate 409 optimistic concurrency conflict on the third turn
+      savedVersion = 3;
+      await fulfillJson(
+        route,
+        {
+          detail: {
+            message: 'Whiteboard version conflict.',
+            board_version: savedVersion,
+            elements: savedElements,
+            freehand_strokes: [],
+          },
+        },
+        409,
+      );
+      return;
+    }
+
+    const sseBody = ssePayload([
+      {
+        event: 'student_response',
+        data: {
+          turn_id: body.turn_id,
+          student_id: MOCK_AGENT.id,
+          student_name: MOCK_AGENT.name,
+          text: 'I drew Tank 1 with 3 fish!',
+        },
+      },
+      {
+        event: 'whiteboard_update',
+        data: {
+          turn_id: body.turn_id,
+          board_version: savedVersion,
+          elements: savedElements,
+          freehand_strokes: [],
+          narrated_board:
+            savedElements.length > 0
+              ? 'Board contains 1 element(s): Tank 1 with 3 items.'
+              : 'Board has no structured elements yet.',
+          student_actions: [],
+          fallback_triggered: false,
+        },
+      },
+      {
+        event: 'done',
+        data: { turn_id: body.turn_id, status: 'completed', board_version: savedVersion },
+      },
+    ]);
+    await route.fulfill({ status: 200, contentType: 'text/event-stream', body: sseBody });
+  });
+  await page.route('**/api/v1/sessions/mock-wb-run-1/export?format=zip', async (route) => {
+    exportedZipRequested = true;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/zip',
+      body: Buffer.from('PK\x03\x04'),
+    });
+  });
+
+  await loginThroughUi(page);
+  await page.getByRole('button', { name: /view details/i }).click();
+  await page.getByRole('button', { name: /begin simulation/i }).click();
+  await expect(page).toHaveURL(/\/app\/classroom/);
+
+  const stage = page.getByTestId('whiteboard-stage');
+  await expect(stage).toBeVisible();
+  await expect(page.getByText('Immediate Feedback')).toHaveCount(0);
+
+  // Draw a freehand stroke on the Konva canvas and stamp a group
+  const box = await stage.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + 40, box!.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + 140, box!.y + 90, { steps: 5 });
+  await page.mouse.up();
+
+  await page.getByRole('button', { name: '+ Group' }).click();
+  await page
+    .getByPlaceholder('Type your response or question to the students...')
+    .fill('Check my group');
+  await page.getByRole('button', { name: /^submit$/i }).click();
+
+  await expect(page.getByTestId('whiteboard-narrator')).toContainText('Tank 1 with 3 items');
+  await expect(page.getByTestId('whiteboard-version')).toContainText('v2');
+  expect(capturedTurnPayload).not.toBeNull();
+  expect(Array.isArray(capturedTurnPayload!['board_diff'])).toBe(true);
+  expect((capturedTurnPayload!['board_diff'] as unknown[]).length).toBe(1);
+  expect(capturedTurnPayload!['freehand_changed']).toBe(true);
+  expect(typeof capturedTurnPayload!['snapshot_base64']).toBe('string');
+
+  // Trigger 409 conflict and verify conflict banner & updated server version
+  await page.getByRole('button', { name: '+ Line' }).click();
+  await page
+    .getByPlaceholder('Type your response or question to the students...')
+    .fill('Trigger conflict');
+  await page.getByRole('button', { name: /^submit$/i }).click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: /unsent marks were kept/i }),
+  ).toBeVisible();
+  await expect(page.getByTestId('whiteboard-version')).toContainText('v3');
+
+  // Refresh restores authoritative board state from GET /whiteboard
+  await page.reload();
+  await expect(page.getByTestId('whiteboard-version')).toContainText('v3');
+  await expect(page.getByTestId('whiteboard-narrator')).toContainText('Tank 1 with 3 items');
+
+  await page.getByRole('button', { name: /export zip/i }).click();
+  await expect.poll(() => exportedZipRequested).toBe(true);
+});

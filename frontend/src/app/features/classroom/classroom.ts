@@ -25,7 +25,9 @@ import { Message } from '@core/models/chat-graph.model';
 import { ChatGraphService } from '@core/services/chat-graph.service';
 import { ClassroomAudioService } from '@core/services/classroom-audio.service';
 import { ScenarioService } from '@core/services/scenario.service';
+import { WhiteboardService } from '@core/services/whiteboard.service';
 import { getAgentColorClass } from '@core/utils/agent-display-colors.util';
+import { downloadBlob } from '@core/utils/blob-download.util';
 import { userAudioKey } from '@core/utils/chat-graph.util';
 import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
 import { extractHttpErrorMessage } from '@core/utils/http-error.util';
@@ -34,6 +36,7 @@ import {
   SessionFeedbackDialog,
   SessionFeedbackDialogData,
 } from '@shared/dialogs/session-feedback-dialog/session-feedback-dialog';
+import { SessionWhiteboardComponent } from '@shared/session-whiteboard/session-whiteboard.component';
 import { finalize } from 'rxjs';
 import { ClassroomStatus } from './classroom-status/classroom-status';
 
@@ -66,6 +69,7 @@ interface ClassroomMessageViewModel {
     MatTooltipModule,
     FormsModule,
     ClassroomStatus,
+    SessionWhiteboardComponent,
   ],
   templateUrl: './classroom.html',
   styleUrl: './classroom.css',
@@ -75,7 +79,9 @@ export class Classroom {
   private readonly chatGraphService = inject(ChatGraphService);
   private readonly scenarioService = inject(ScenarioService);
   private readonly audioService = inject(ClassroomAudioService);
+  private readonly whiteboardService = inject(WhiteboardService);
   private readonly dialog = inject(MatDialog);
+  private readonly whiteboardRef = viewChild(SessionWhiteboardComponent);
 
   private readonly messagesContainer = viewChild<ElementRef<HTMLElement>>('messagesContainer');
   private readonly feedbackContainer = viewChild<ElementRef<HTMLElement>>('feedbackContainer');
@@ -89,6 +95,7 @@ export class Classroom {
   protected readonly feedbackStatus = this.chatGraphService.loadedFeedbackStatus;
   protected readonly warnings = this.chatGraphService.loadedWarnings;
   protected readonly isStreaming = this.chatGraphService.loadedIsStreaming;
+  protected readonly activeRunId = this.chatGraphService.loadedActiveRunId;
   protected readonly isRecording = this.audioService.isRecording;
   protected readonly isFeedbackPending = computed(
     () => this.feedbackStatus() === 'pending' || this.isStreaming(),
@@ -110,6 +117,13 @@ export class Classroom {
     const err = this.agentsResource.error();
     return err ? `Failed to load students: ${extractHttpErrorMessage(err, 'Unknown error')}` : '';
   });
+
+  protected readonly whiteboardEnabled = computed(() =>
+    Boolean(this.scenarioService.loadedCurrentScenario()?.whiteboard_enabled),
+  );
+  protected readonly inlineFeedbackEnabled = computed(
+    () => this.scenarioService.loadedCurrentScenario()?.in_the_moment_feedback_enabled !== false,
+  );
 
   protected readonly messageViewModels = computed<ClassroomMessageViewModel[]>(() => {
     const agentsByName = new Map(this.agents().map((agent) => [agent.name, agent]));
@@ -199,6 +213,24 @@ export class Classroom {
     this.submitTurn(text);
   }
 
+  protected onExportZip(): void {
+    const runId = this.activeRunId();
+    if (!runId) return;
+    this.whiteboardService
+      .downloadResearchExport(runId, 'zip')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (blob) => downloadBlob(blob, `rehearsed-${runId}.zip`),
+        error: (err: unknown) => {
+          this.error.set(extractHttpErrorMessage(err, 'Failed to export session ZIP.'));
+        },
+      });
+  }
+
+  protected onWhiteboardLoadError(message: string): void {
+    this.error.set(message);
+  }
+
   onEndScenario(): void {
     this.isLoading.set(true);
     this.error.set('');
@@ -230,8 +262,15 @@ export class Classroom {
     this.error.set('');
 
     const scenarioId = this.scenarioService.loadedCurrentScenario()?.id;
-    this.chatGraphService
-      .sendTurn(text, null, scenarioId)
+    const wbPayload = this.whiteboardEnabled()
+      ? this.whiteboardService.buildTurnPayload(
+          () => this.whiteboardRef()?.captureSnapshot() ?? null,
+        )
+      : undefined;
+    const turn$ = wbPayload
+      ? this.chatGraphService.sendTurn(text, null, scenarioId, wbPayload)
+      : this.chatGraphService.sendTurn(text, null, scenarioId);
+    turn$
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.isLoading.set(false)),
@@ -247,8 +286,15 @@ export class Classroom {
     this.isLoading.set(true);
     this.error.set('');
     const scenarioId = this.scenarioService.loadedCurrentScenario()?.id;
-    this.chatGraphService
-      .sendAudioTurn(audioBlob, null, scenarioId)
+    const wbPayload = this.whiteboardEnabled()
+      ? this.whiteboardService.buildTurnPayload(
+          () => this.whiteboardRef()?.captureSnapshot() ?? null,
+        )
+      : undefined;
+    const turn$ = wbPayload
+      ? this.chatGraphService.sendAudioTurn(audioBlob, null, scenarioId, wbPayload)
+      : this.chatGraphService.sendAudioTurn(audioBlob, null, scenarioId);
+    turn$
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.isLoading.set(false)),

@@ -404,10 +404,17 @@ describe('GeminiLiveService', () => {
       expect(lastFrame instanceof ArrayBuffer).toBeTrue();
       expect((lastFrame as ArrayBuffer).byteLength).toBe(10);
 
-      // Verify speech energy immediately flushes a pending debounced whiteboard sync.
+      // Single noise spike does not flush; 2 consecutive speech frames flush immediately.
       const wbService = TestBed.inject(WhiteboardService);
       wbService.stampEqualGroup(2, 'Tank A');
       service.scheduleWhiteboardSync(() => ({ base64: 'YWJj', mimeType: 'image/webp' }), 5000);
+      mockWorkletNode.port.onmessage!({
+        data: new Float32Array([0.4, -0.4, 0.4, -0.4]),
+      } as MessageEvent<Float32Array>);
+      expect(
+        ws.sent.find((entry) => typeof entry === 'string' && entry.includes('"whiteboard_update"')),
+      ).toBeUndefined();
+
       mockWorkletNode.port.onmessage!({
         data: new Float32Array([0.4, -0.4, 0.4, -0.4]),
       } as MessageEvent<Float32Array>);

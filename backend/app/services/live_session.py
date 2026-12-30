@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
 import contextlib
 import json
 import time
@@ -29,7 +27,6 @@ from app.core.config import compute_research_subject_id, settings
 from app.core.logging import logger
 from app.core.whiteboard.artifacts import save_whiteboard_snapshot
 from app.core.whiteboard.engine import simplify_freehand_strokes
-from app.core.whiteboard.narrator import narrate_board
 from app.core.whiteboard.schemas import FreehandStroke, WhiteboardAction
 from app.models.agent import Agent
 from app.models.agent_llm_config import AgentType
@@ -40,6 +37,11 @@ from app.services.database.live_connection import LiveLeaseLimits, LiveLeaseStat
 from app.services.database.simulation_session import TeacherBoardUpdate
 from app.services.database.uow import UnitOfWork
 from app.services.simulation_session_service import build_scenario_snapshot
+from app.services.whiteboard_service import (
+    SnapshotDecodeError,
+    commit_board_turn_with_payload,
+    decode_whiteboard_snapshot,
+)
 
 WS_CLOSE_AUTH = 4001
 WS_CLOSE_ORIGIN = 4003
@@ -49,8 +51,6 @@ WS_CLOSE_RATE_LIMIT = 4029
 _DEFAULT_VOICE = "Aoede"
 _DEFAULT_INITIAL_PROMPT = "Hi, I'm the teacher. Please introduce yourself briefly."
 _PCM_INPUT_MIME_TYPE = "audio/pcm;rate=16000"
-_MAX_LIVE_SNAPSHOT_BYTES = 2 * 1024 * 1024
-_ALLOWED_LIVE_SNAPSHOT_MIMES = frozenset({"image/webp", "image/jpeg", "image/png"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,23 +271,6 @@ async def _cancel_tasks(tasks: set[asyncio.Task[None]]) -> None:
             await task
 
 
-def _decode_live_snapshot(msg: dict[str, Any]) -> tuple[bytes | None, str]:
-    """Decode and validate an optional base64 whiteboard snapshot inside a Live WS frame."""
-    raw_b64 = msg.get("snapshot_base64")
-    mime = str(msg.get("snapshot_mime_type") or "image/webp").lower()
-    if not raw_b64 or not isinstance(raw_b64, str):
-        return None, mime
-    if mime not in _ALLOWED_LIVE_SNAPSHOT_MIMES:
-        return None, mime
-    try:
-        decoded = base64.b64decode(raw_b64, validate=True)
-    except (binascii.Error, ValueError):
-        return None, mime
-    if not decoded or len(decoded) > _MAX_LIVE_SNAPSHOT_BYTES:
-        return None, mime
-    return decoded, mime
-
-
 def _parse_teacher_whiteboard_msg(
     msg: dict[str, Any],
 ) -> tuple[TeacherBoardUpdate | None, bool, bytes | None, str]:
@@ -301,14 +284,17 @@ def _parse_teacher_whiteboard_msg(
             else None
         )
         base_version = int(msg.get("base_version", 0))
-    except (ValidationError, TypeError, ValueError):
+        snapshot_bytes, snapshot_mime = decode_whiteboard_snapshot(
+            msg.get("snapshot_base64"),
+            msg.get("snapshot_mime_type"),
+        )
+    except (ValidationError, SnapshotDecodeError, TypeError, ValueError):
         return None, False, None, "image/webp"
 
     freehand_changed = bool(msg.get("freehand_changed", False))
     focused_raw = msg.get("focused_element_id")
     focused_id = str(focused_raw) if focused_raw else None
     turn_id = f"live_t_{uuid.uuid4().hex[:12]}"
-    snapshot_bytes, snapshot_mime = _decode_live_snapshot(msg)
     update = TeacherBoardUpdate(
         turn_id=turn_id,
         base_version=base_version,
@@ -380,28 +366,20 @@ class LiveSessionBridge:
             focused_element_id=update.focused_element_id,
             artifact_key=artifact_key,
         )
-        async with self._db.unit_of_work() as uow:
-            result = await uow.simulation_sessions.commit_board_turn(self._spec.run_id, teacher_update=final_update)
-        state = result.state
-        if result.conflict:
+        outcome = await commit_board_turn_with_payload(
+            self._db,
+            self._spec.run_id,
+            teacher_update=final_update,
+        )
+        if outcome.conflict and outcome.conflict_payload is not None:
             await self._websocket.send_json(
-                {
-                    "type": "whiteboard_conflict",
-                    "message": "Whiteboard version conflict.",
-                    "board_version": state.board_version,
-                    "elements": list(state.elements or []),
-                    "freehand_strokes": list(state.freehand_strokes or []),
-                }
+                {"type": "whiteboard_conflict", **outcome.conflict_payload.model_dump(mode="json")}
             )
             return
+        if outcome.update_payload is None:
+            return
 
-        diff_dicts = [a.model_dump(mode="json", exclude_none=True) for a in update.board_diff]
-        narrated = narrate_board(
-            state.elements or [],
-            current_turn_diff=diff_dicts,
-            focused_element_id=update.focused_element_id,
-            freehand_stroke_count=len(state.freehand_strokes or []),
-        )
+        narrated = outcome.update_payload.narrated_board
         self._queue.send_content(
             types.Content(role="user", parts=[types.Part(text=f"[Whiteboard Update] {narrated}")])
         )
@@ -411,14 +389,7 @@ class LiveSessionBridge:
             {
                 "type": "whiteboard_update",
                 "turn_id": update.turn_id,
-                "board_version": state.board_version,
-                "elements": list(state.elements or []),
-                "freehand_strokes": list(state.freehand_strokes or []),
-                "narrated_board": narrated,
-                "student_actions": [],
-                "focused_element_id": update.focused_element_id,
-                "fallback_triggered": False,
-                "snapshot_file": artifact_key,
+                **outcome.update_payload.model_dump(mode="json"),
             }
         )
 

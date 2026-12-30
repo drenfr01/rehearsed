@@ -66,11 +66,13 @@ export class GeminiLiveService {
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private whiteboardSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingSnapshotCapture: (() => CapturedSnapshot | null) | null = null;
+  private consecutiveSpeechFrames = 0;
 
   private readonly SAMPLE_RATE_INPUT = 16000;
   private readonly SAMPLE_RATE_OUTPUT = DEFAULT_PCM_SAMPLE_RATE;
   private readonly UPLINK_CHUNK_MS = 30;
   private readonly SPEECH_FLUSH_RMS_THRESHOLD = 0.015;
+  private readonly SPEECH_FLUSH_CONSECUTIVE_FRAMES = 2;
 
   private readonly _connectionState = signal<LiveConnectionState>('disconnected');
   private readonly _transcript = signal<TranscriptEntry[]>([]);
@@ -374,11 +376,15 @@ export class GeminiLiveService {
       });
       this.audioWorkletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
         if (this.ws?.readyState === WebSocket.OPEN) {
-          if (
-            this.whiteboardSyncTimer !== null &&
-            this.computeRms(event.data) >= this.SPEECH_FLUSH_RMS_THRESHOLD
-          ) {
-            this.flushWhiteboardSync();
+          if (this.whiteboardSyncTimer !== null) {
+            if (this.computeRms(event.data) >= this.SPEECH_FLUSH_RMS_THRESHOLD) {
+              this.consecutiveSpeechFrames++;
+              if (this.consecutiveSpeechFrames >= this.SPEECH_FLUSH_CONSECUTIVE_FRAMES) {
+                this.flushWhiteboardSync();
+              }
+            } else {
+              this.consecutiveSpeechFrames = 0;
+            }
           }
           const int16 = this.float32ToInt16(event.data);
           this.ws.send(int16.buffer as ArrayBuffer);
@@ -491,6 +497,7 @@ export class GeminiLiveService {
       this.whiteboardSyncTimer = null;
     }
     this.pendingSnapshotCapture = null;
+    this.consecutiveSpeechFrames = 0;
   }
 
   private computeRms(samples: Float32Array): number {

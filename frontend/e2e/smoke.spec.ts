@@ -387,3 +387,100 @@ test('Whiteboard classroom flow: toggle isolation, draw/stamp/SSE update, 409 co
   await page.getByRole('button', { name: /export zip/i }).click();
   await expect.poll(() => exportedZipRequested).toBe(true);
 });
+
+test('1-on-1 Live whiteboard flow: stamp syncs over WS, student update renders, and conflict reconciles', async ({
+  page,
+}) => {
+  const wbScenario = {
+    ...MOCK_SCENARIO,
+    whiteboard_enabled: true,
+  };
+  let receivedWhiteboardUpdate = false;
+
+  await mockAuthRoutes(page, { scenarios: [wbScenario], agents: [MOCK_AGENT] });
+  await page.route('**/api/v1/sessions/mock-live-wb-1/whiteboard', async (route) => {
+    await fulfillJson(route, {
+      run_id: 'mock-live-wb-1',
+      board_version: 0,
+      elements: [],
+      freehand_strokes: [],
+      narrated_board: 'Board has no structured elements yet.',
+    });
+  });
+
+  await page.routeWebSocket('**/api/v1/gemini-live/ws', (ws) => {
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw)) as { type: string; board_diff?: unknown[] };
+      if (msg.type === 'setup') {
+        ws.send(
+          JSON.stringify({
+            type: 'setup_complete',
+            run_id: 'mock-live-wb-1',
+            initial_prompt: 'Show equal groups on the board.',
+            whiteboard_enabled: true,
+          }),
+        );
+      } else if (msg.type === 'whiteboard_update') {
+        receivedWhiteboardUpdate = true;
+        ws.send(
+          JSON.stringify({
+            type: 'whiteboard_update',
+            turn_id: 'live-t-1',
+            board_version: 2,
+            elements: [
+              {
+                id: 'el_live_student_1',
+                kind: 'equal_groups',
+                created_by: MOCK_AGENT.id,
+                created_at_turn: 2,
+                last_modified_by: MOCK_AGENT.id,
+                last_modified_at_turn: 2,
+                params: { item_count: 4, label: 'Maya Live Tank' },
+              },
+            ],
+            freehand_strokes: [],
+            narrated_board: 'Board contains 1 element(s): Maya Live Tank with 4 items.',
+            student_actions: [],
+            fallback_triggered: false,
+          }),
+        );
+      } else if (msg.type === 'text') {
+        ws.send(
+          JSON.stringify({
+            type: 'whiteboard_conflict',
+            message: 'Whiteboard version conflict.',
+            board_version: 3,
+            elements: [],
+            freehand_strokes: [],
+          }),
+        );
+      }
+    });
+  });
+
+  await loginThroughUi(page);
+  await expect(page).toHaveURL(/\/app\/scenario-selection/);
+  await page.goto('/app/one-on-one-setup');
+  await page.getByRole('combobox').click();
+  await page.getByRole('option', { name: 'Fish Tank' }).click();
+  await page.getByText('Maya').click();
+  await page.getByRole('button', { name: /begin conversation/i }).click();
+
+  await expect(page).toHaveURL(/\/app\/one-on-one/);
+  await expect(page.getByText('Live')).toBeVisible();
+  await expect(page.getByTestId('whiteboard-stage')).toBeVisible();
+
+  await page.getByRole('button', { name: '+ Group' }).click();
+  await expect.poll(() => receivedWhiteboardUpdate, { timeout: 5000 }).toBe(true);
+  await expect(page.getByTestId('whiteboard-version')).toContainText('v2');
+  await expect(page.getByTestId('whiteboard-narrator')).toContainText(
+    'Maya Live Tank with 4 items',
+  );
+
+  await page.getByPlaceholder('Or just speak...').fill('Check conflict');
+  await page.getByPlaceholder('Or just speak...').press('Enter');
+  await expect(
+    page.getByRole('alert').filter({ hasText: /unsent marks were kept/i }),
+  ).toBeVisible();
+  await expect(page.getByTestId('whiteboard-version')).toContainText('v3');
+});

@@ -1,7 +1,5 @@
 """Gemini model, Vertex AI client, and structured JSON helpers for ADK agents."""
 
-import re
-
 from google import genai
 from google.adk.models.google_llm import Gemini
 from google.genai import types
@@ -9,9 +7,7 @@ from pydantic import BaseModel
 
 from app.core.config import GeminiLiveBackend, settings
 from app.models.agent_llm_config import ThinkingLevel
-
-_CODE_FENCE_START_RE = re.compile(r"^```(?:json)?\s*", re.IGNORECASE)
-_CODE_FENCE_END_RE = re.compile(r"\s*```$")
+from app.utils.json_utils import strip_markdown_json_fence
 
 _THINKING_LEVEL_MAP: dict[ThinkingLevel, types.ThinkingLevel] = {
     ThinkingLevel.MINIMAL: types.ThinkingLevel.MINIMAL,
@@ -33,15 +29,6 @@ def build_thinking_config(
         thinking_level=_THINKING_LEVEL_MAP[resolved],
         include_thoughts=include_thoughts,
     )
-
-
-def strip_markdown_json_fence(raw_text: str) -> str:
-    """Remove optional surrounding markdown code fences (case-insensitive ``json`` tag)."""
-    cleaned = raw_text.strip()
-    if cleaned.startswith("```"):
-        cleaned = _CODE_FENCE_START_RE.sub("", cleaned)
-        cleaned = _CODE_FENCE_END_RE.sub("", cleaned)
-    return cleaned.strip()
 
 
 def parse_structured_json[T: BaseModel](raw_text: str | None, model_cls: type[T]) -> T:

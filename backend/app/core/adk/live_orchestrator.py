@@ -25,7 +25,7 @@ from app.core.logging import logger
 from app.models.agent_llm_config import ThinkingLevel
 
 _NON_IDENT_RE = re.compile(r"[^a-zA-Z0-9_]+")
-LiveModelFactory = Callable[[], BaseLlm]
+LiveModelFactory = Callable[..., BaseLlm]
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +43,8 @@ class LiveSessionSpec:
     voice_name: str
     initial_prompt: str
     resumption_handle: str | None = None
+    model_name: str | None = None
+    thinking_level: ThinkingLevel = ThinkingLevel.MINIMAL
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +69,11 @@ def safe_agent_name(raw_name: str) -> str:
 
 def _build_default_model_factory(live_client: genai.Client | None) -> LiveModelFactory:
     """Return a model factory reusing a lifespan-shared ``genai.Client`` when available."""
-    return lambda: ConfiguredGemini.for_live(client=live_client)
+
+    def _factory(model_name: str | None = None) -> BaseLlm:
+        return ConfiguredGemini.for_live(model=model_name, client=live_client)
+
+    return _factory
 
 
 def build_live_run_config(
@@ -216,9 +222,17 @@ class ADKLiveOrchestrator:
                 session_id=run_id,
             )
 
+    def _create_live_model(self, model_name: str) -> BaseLlm:
+        """Invoke the configured model factory with ``model_name`` when accepted."""
+        try:
+            return self._model_factory(model_name)
+        except TypeError:
+            return self._model_factory()
+
     def _build_app(self, spec: LiveSessionSpec) -> tuple[App, bool]:
         """Build an ADK ``App`` wrapping the Live student agent."""
-        live_model = self._model_factory()
+        resolved_model = spec.model_name or settings.GEMINI_LIVE_MODEL
+        live_model = self._create_live_model(resolved_model)
         model_client = getattr(live_model, "client", None)
         is_vertexai = (
             bool(getattr(model_client, "vertexai", False))
@@ -230,7 +244,7 @@ class ADKLiveOrchestrator:
             model=live_model,
             static_instruction=spec.system_prompt,
             generate_content_config=types.GenerateContentConfig(
-                thinking_config=build_thinking_config(ThinkingLevel.MINIMAL),
+                thinking_config=build_thinking_config(spec.thinking_level),
             ),
         )
         return App(name=ADK_APP_NAME, root_agent=agent), is_vertexai
@@ -248,12 +262,14 @@ class ADKLiveOrchestrator:
             is_vertexai=is_vertexai,
             resumption_handle=spec.resumption_handle,
         )
+        resolved_model = spec.model_name or settings.GEMINI_LIVE_MODEL
         trace_meta = {
             "scenario_id": spec.scenario_id,
             "scenario_name": spec.scenario_name,
             "agent_id": spec.agent_id,
             "agent_name": spec.agent_name,
-            "model": settings.GEMINI_LIVE_MODEL,
+            "model": resolved_model,
+            "thinking_level": spec.thinking_level.value,
             "live_backend": settings.GEMINI_LIVE_BACKEND.value,
         }
         logger.info(
@@ -261,7 +277,8 @@ class ADKLiveOrchestrator:
             run_id=spec.run_id,
             scenario_id=spec.scenario_id,
             agent_id=spec.agent_id,
-            model=settings.GEMINI_LIVE_MODEL,
+            model=resolved_model,
+            thinking_level=spec.thinking_level.value,
             resumed=bool(spec.resumption_handle),
         )
         with adk_trace_context(

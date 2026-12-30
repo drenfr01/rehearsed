@@ -20,9 +20,12 @@ from websockets.exceptions import ConnectionClosed
 
 from app.core.adk.live_orchestrator import ADKLiveOrchestrator, LiveSessionSpec
 from app.core.adk.prompts import OneOnOnePromptParams, build_one_on_one_system_prompt
+from app.core.adk.snapshot import _map_agent_configs
+from app.core.adk.types import AgentRuntimeConfig, resolve_agent_config
 from app.core.config import compute_research_subject_id, settings
 from app.core.logging import logger
 from app.models.agent import Agent
+from app.models.agent_llm_config import AgentType
 from app.models.scenario import Scenario
 from app.models.simulation import OrchestratorBackend, SimulationMode, SimulationSession
 from app.services.database.base import DatabaseService
@@ -106,8 +109,9 @@ def _assemble_spec(
     scenario: Scenario,
     agent: Agent,
     resumption_handle: str | None,
+    live_runtime_cfg: AgentRuntimeConfig,
 ) -> LiveSessionSpec:
-    """Build an immutable ``LiveSessionSpec`` from validated ORM entities."""
+    """Build an immutable ``LiveSessionSpec`` from validated ORM entities and Live LLM config."""
     personality_desc = agent.agent_personality.personality_description if agent.agent_personality else ""
     voice_name = agent.voice.voice_name if agent.voice and agent.voice.voice_name else _DEFAULT_VOICE
     initial_prompt = (scenario.initial_prompt or "").strip() or _DEFAULT_INITIAL_PROMPT
@@ -137,6 +141,8 @@ def _assemble_spec(
         voice_name=voice_name,
         initial_prompt=initial_prompt,
         resumption_handle=resumption_handle,
+        model_name=live_runtime_cfg.model_name,
+        thinking_level=live_runtime_cfg.thinking_level,
     )
 
 
@@ -174,7 +180,9 @@ async def resolve_live_spec(
         )
         if run is None:
             return None, run_err
-        return _assemble_spec(run, user_id, scenario, agent, handle), None
+        raw_configs = await uow.agent_llm_config.get_config_snapshot()
+        live_runtime_cfg = resolve_agent_config(_map_agent_configs(raw_configs), AgentType.GEMINI_LIVE)
+        return _assemble_spec(run, user_id, scenario, agent, handle, live_runtime_cfg), None
 
 
 async def acquire_live_lease(

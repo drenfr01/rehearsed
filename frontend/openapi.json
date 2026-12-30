@@ -359,7 +359,8 @@
           "student_choice_agent",
           "voice_ingress",
           "inline_feedback",
-          "summary_feedback"
+          "summary_feedback",
+          "gemini_live"
         ],
         "title": "AgentType",
         "type": "string"
@@ -947,6 +948,13 @@
       "LlmModelResponse": {
         "description": "Response model for LLM models.",
         "properties": {
+          "allowed_agent_types": {
+            "items": {
+              "$ref": "#/components/schemas/AgentType"
+            },
+            "title": "Allowed Agent Types",
+            "type": "array"
+          },
           "allowed_thinking_levels": {
             "items": {
               "$ref": "#/components/schemas/ThinkingLevel"
@@ -966,7 +974,8 @@
         "required": [
           "id",
           "name",
-          "allowed_thinking_levels"
+          "allowed_thinking_levels",
+          "allowed_agent_types"
         ],
         "title": "LlmModelResponse",
         "type": "object"
@@ -3783,7 +3792,7 @@
     },
     "/api/v1/llm-models": {
       "get": {
-        "description": "Get all available LLM models with their supported thinking levels.",
+        "description": "Get all available LLM models with their supported thinking levels and agent roles.",
         "operationId": "llm_models_get_llm_models",
         "responses": {
           "200": {

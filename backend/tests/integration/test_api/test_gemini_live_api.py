@@ -28,7 +28,9 @@ from app.core.config import Environment, settings
 from app.core.limiter import limiter
 from app.main import app
 from app.models.agent import Agent, AgentPersonality
+from app.models.agent_llm_config import AgentLlmConfig, AgentType, ThinkingLevel
 from app.models.feedback import Feedback, FeedbackType
+from app.models.llm_model import LlmModel
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
 from app.models.simulation import ActiveLiveConnection, OrchestratorBackend, SimulationMode, SimulationSession
@@ -795,3 +797,45 @@ class TestGeminiLiveWebSocket:
             assert calls >= 2
         finally:
             app.dependency_overrides.pop(get_live_orchestrator, None)
+
+    def test_ws_uses_db_configured_gemini_live_model_and_thinking_level(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """Admin-configured gemini_live model and thinking_level flow into LiveSessionSpec."""
+        sync_session: Session = ws_seeded["session"]
+        live_model = LlmModel(name="gemini-live-1")
+        sync_session.add(live_model)
+        sync_session.commit()
+        sync_session.refresh(live_model)
+        assert live_model.id is not None
+
+        sync_session.add(
+            AgentLlmConfig(
+                agent_type=AgentType.GEMINI_LIVE,
+                llm_model_id=live_model.id,
+                thinking_level=ThinkingLevel.HIGH,
+            )
+        )
+        sync_session.commit()
+
+        fake = _FakeLiveOrchestrator(hold_open=True)
+        app.dependency_overrides[get_live_orchestrator] = lambda: fake
+        try:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "token": ws_seeded["token"],
+                        "scenario_id": ws_seeded["scenario"].id,
+                        "agent_id": ws_seeded["agent"].id,
+                    }
+                )
+                assert ws.receive_json()["type"] == "setup_complete"
+                ws.send_json({"type": "end"})
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+        assert fake.received_specs[0].model_name == "gemini-live-1"
+        assert fake.received_specs[0].thinking_level == ThinkingLevel.HIGH

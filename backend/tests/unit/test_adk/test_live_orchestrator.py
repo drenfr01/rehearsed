@@ -276,20 +276,37 @@ class TestADKLiveOrchestrator:
         )
         assert stored is not None
 
-    def test_build_app_uses_thinking_level_minimal_and_reuses_injected_live_client(self) -> None:
+    def test_build_app_applies_spec_model_and_thinking_level_and_reuses_live_client(self) -> None:
+        from app.models.agent_llm_config import ThinkingLevel
+
         fake_client = MagicMock(spec=genai.Client)
         fake_client.vertexai = False
         orchestrator = ADKLiveOrchestrator(
             session_service=InMemorySessionService(),
             live_client=fake_client,
         )
-        app, is_vertexai = orchestrator._build_app(_sample_spec())
+        spec = LiveSessionSpec(
+            run_id="run-live-2",
+            user_id=7,
+            research_subject_id="subj_abc123",
+            scenario_id=1,
+            scenario_name="Fish Tank",
+            agent_id="agent-maya",
+            agent_name="Maya!",
+            system_prompt="You are Maya.",
+            voice_name="Aoede",
+            initial_prompt="Introduce yourself.",
+            model_name="gemini-live-1",
+            thinking_level=ThinkingLevel.MEDIUM,
+        )
+        app, is_vertexai = orchestrator._build_app(spec)
         assert is_vertexai is False
         root = app.root_agent
         cfg = root.generate_content_config
         assert cfg is not None and cfg.thinking_config is not None
-        assert cfg.thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
+        assert cfg.thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
         assert cfg.thinking_config.thinking_budget is None
+        assert root.model.model == "gemini-live-1"
         assert root.model.client is fake_client
 
     async def test_stream_contract_with_fake_llm_connection_preserves_partial_and_final_flags(self) -> None:

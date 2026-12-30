@@ -10,6 +10,7 @@ from app.models.agent_llm_config import (
     AgentLlmConfig,
     AgentType,
     ThinkingLevel,
+    get_allowed_agent_types,
     get_allowed_thinking_levels,
 )
 from app.models.llm_model import LlmModel
@@ -50,6 +51,9 @@ class TestAgentTypeEnum:
     def test_summary_feedback_value(self):
         assert AgentType.SUMMARY_FEEDBACK.value == "summary_feedback"
 
+    def test_gemini_live_value(self):
+        assert AgentType.GEMINI_LIVE.value == "gemini_live"
+
     def test_is_string(self):
         assert isinstance(AgentType.STUDENT_AGENT, str)
         assert AgentType.STUDENT_AGENT == "student_agent"
@@ -77,11 +81,23 @@ class TestAgentTypeEnum:
             ThinkingLevel.XHIGH,
         )
         assert get_allowed_thinking_levels("gemini-decision-2") == (ThinkingLevel.MINIMAL,)
+        assert get_allowed_thinking_levels("gemini-live-1") == (
+            ThinkingLevel.MINIMAL,
+            ThinkingLevel.LOW,
+            ThinkingLevel.MEDIUM,
+            ThinkingLevel.HIGH,
+        )
         assert get_allowed_thinking_levels("unknown-future-model") == (
             ThinkingLevel.LOW,
             ThinkingLevel.MEDIUM,
             ThinkingLevel.HIGH,
         )
+
+    def test_allowed_agent_types_by_model(self):
+        assert get_allowed_agent_types("gemini-live-1") == (AgentType.GEMINI_LIVE,)
+        assert get_allowed_agent_types("gemini-decision-2") == (AgentType.STUDENT_CHOICE_AGENT,)
+        assert AgentType.GEMINI_LIVE not in get_allowed_agent_types("gemini-helium")
+        assert AgentType.STUDENT_AGENT in get_allowed_agent_types("gemini-helium")
 
 
 @pytest.mark.unit
@@ -127,8 +143,9 @@ class TestSeedLlmData:
 
         with Session(engine) as session:
             models = session.exec(select(LlmModel)).all()
-            assert {m.name for m in models} == {"gemini-helium", "gemini-4-neon", "gemini-decision-2"}
-            assert set(LLM_MODEL_NAMES) == {"gemini-helium", "gemini-4-neon", "gemini-decision-2"}
+            expected_models = {"gemini-helium", "gemini-4-neon", "gemini-decision-2", "gemini-live-1"}
+            assert {m.name for m in models} == expected_models
+            assert set(LLM_MODEL_NAMES) == expected_models
             models_by_id = {m.id: m.name for m in models}
             configs = {c.agent_type: c for c in session.exec(select(AgentLlmConfig)).all()}
             assert len(configs) == len(AgentType)
@@ -177,7 +194,12 @@ class TestSeedLlmData:
 
         with Session(engine) as session:
             models = session.exec(select(LlmModel)).all()
-            assert {m.name for m in models} == {"gemini-helium", "gemini-4-neon", "gemini-decision-2"}
+            assert {m.name for m in models} == {
+                "gemini-helium",
+                "gemini-4-neon",
+                "gemini-decision-2",
+                "gemini-live-1",
+            }
             models_by_id = {m.id: m.name for m in models}
             configs = {c.agent_type: c for c in session.exec(select(AgentLlmConfig)).all()}
 
@@ -191,6 +213,8 @@ class TestSeedLlmData:
             assert configs[AgentType.INLINE_FEEDBACK].thinking_level == ThinkingLevel.LOW
             assert models_by_id[configs[AgentType.SUMMARY_FEEDBACK].llm_model_id] == "gemini-4-neon"
             assert configs[AgentType.SUMMARY_FEEDBACK].thinking_level == ThinkingLevel.LOW
+            assert models_by_id[configs[AgentType.GEMINI_LIVE].llm_model_id] == "gemini-live-1"
+            assert configs[AgentType.GEMINI_LIVE].thinking_level == ThinkingLevel.MINIMAL
 
 
 @pytest.mark.unit
@@ -232,3 +256,12 @@ class TestResolveThinkingLevel:
             validate_model_for_agent_type("gemini-decision-2", AgentType.STUDENT_AGENT)
         with pytest.raises(ValueError, match="only supported"):
             validate_model_for_agent_type("gemini-decision-2", AgentType.INLINE_FEEDBACK)
+
+    def test_live_model_and_classroom_models_are_mutually_scoped(self):
+        from app.models.agent_llm_config import validate_model_for_agent_type
+
+        validate_model_for_agent_type("gemini-live-1", AgentType.GEMINI_LIVE)
+        with pytest.raises(ValueError, match="only supported"):
+            validate_model_for_agent_type("gemini-live-1", AgentType.STUDENT_AGENT)
+        with pytest.raises(ValueError, match="only supported"):
+            validate_model_for_agent_type("gemini-helium", AgentType.GEMINI_LIVE)

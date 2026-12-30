@@ -2,10 +2,17 @@ import type {
   FreehandStroke,
   WhiteboardAction,
   WhiteboardElement,
+  WhiteboardSnapshotMimeType,
   WhiteboardStateResponse,
 } from '@core/api';
 
-export type { FreehandStroke, WhiteboardAction, WhiteboardElement, WhiteboardStateResponse };
+export type {
+  FreehandStroke,
+  WhiteboardAction,
+  WhiteboardElement,
+  WhiteboardSnapshotMimeType,
+  WhiteboardStateResponse,
+};
 
 export type WhiteboardTool = 'pen' | 'pin' | 'eraser' | 'label';
 
@@ -26,6 +33,21 @@ export type WhiteboardCommand =
       readonly yIntercept: number;
       readonly label: string;
     }
+  | { readonly type: 'stampBox'; readonly label: string }
+  | { readonly type: 'stampNote'; readonly text: string; readonly label: string }
+  | {
+      readonly type: 'stampArray';
+      readonly rows: number;
+      readonly cols: number;
+      readonly label: string;
+    }
+  | {
+      readonly type: 'stampNumberLine';
+      readonly minValue: number;
+      readonly maxValue: number;
+      readonly markedValues: readonly number[];
+      readonly label: string;
+    }
   | { readonly type: 'pinElement'; readonly elementId: string | null }
   | { readonly type: 'labelElement'; readonly elementId: string; readonly label: string }
   | { readonly type: 'eraseElement'; readonly elementId: string }
@@ -41,7 +63,7 @@ export interface WhiteboardTurnPayload {
   freehand_changed: boolean;
   focused_element_id?: string;
   snapshot_base64?: string;
-  snapshot_mime_type?: string;
+  snapshot_mime_type?: WhiteboardSnapshotMimeType;
 }
 
 export interface WhiteboardUpdateEventPayload {
@@ -66,5 +88,5 @@ export interface WhiteboardConflictDetail {
 
 export interface CapturedSnapshot {
   base64: string;
-  mimeType: string;
+  mimeType: WhiteboardSnapshotMimeType;
 }

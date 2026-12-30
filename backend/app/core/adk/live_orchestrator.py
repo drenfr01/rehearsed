@@ -255,7 +255,9 @@ class ADKLiveOrchestrator:
         extra = (
             "\n\n## Shared Whiteboard\n"
             "You can call `draw_on_whiteboard` non-blockingly while speaking to draw equal groups "
-            "(`add_group`), plot lines (`plot_linear_equation`), or annotate/highlight elements."
+            "(`add_group`, with `item_count` 0–50 including empty groups), empty labeled boxes (`add_box`), "
+            "equation/text notes (`add_text_note`), row×column arrays (`add_array`), number lines "
+            "(`add_number_line`), plot lines (`plot_linear_equation`), or annotate/highlight elements."
         )
         if spec.representation_rules.strip():
             extra += f"\nRepresentation rules: {spec.representation_rules.strip()}"

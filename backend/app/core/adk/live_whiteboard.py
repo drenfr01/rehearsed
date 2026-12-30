@@ -89,19 +89,32 @@ def build_live_whiteboard_tool(deps: LiveWhiteboardToolDeps) -> NonBlockingFunct
         item_count: int | None = None,
         slope: float | None = None,
         y_intercept: float | None = None,
+        text: str | None = None,
+        rows: int | None = None,
+        cols: int | None = None,
+        min_value: float | None = None,
+        max_value: float | None = None,
+        marked_values: list[float] | None = None,
         color: str | None = None,
         linked_concept: str | None = None,
     ) -> dict[str, Any]:
         """Update the shared whiteboard with a structured math primitive or annotation.
 
         Args:
-            action: One of add_group, plot_linear_equation, update_element,
-                label_element, highlight, link_color, erase, clear_board, no_change.
+            action: One of add_group, plot_linear_equation, add_box, add_text_note,
+                add_array, add_number_line, update_element, label_element, highlight,
+                link_color, erase, clear_board, no_change.
             element_id: Optional target element ID to update, label, highlight, link, or erase.
             label: Human-readable math label for the element.
-            item_count: Number of items (1..50) when action is add_group or update_element.
+            item_count: Number of items (0..50; 0 draws an empty group) for add_group/update_element.
             slope: Line slope (-100..100) when action is plot_linear_equation.
             y_intercept: Line y-intercept (-100..100) when action is plot_linear_equation.
+            text: Short text or equation (max 240 chars) when action is add_text_note.
+            rows: Grid row count (1..12) when action is add_array.
+            cols: Grid column count (1..12) when action is add_array.
+            min_value: Lower bound (-1000..1000) when action is add_number_line.
+            max_value: Upper bound (-1000..1000, > min_value) when action is add_number_line.
+            marked_values: Up to 12 tick/point values to mark on a number_line.
             color: Optional stroke/highlight color name or hex when linking or highlighting.
             linked_concept: Optional math concept description when action is link_color.
         """
@@ -112,6 +125,12 @@ def build_live_whiteboard_tool(deps: LiveWhiteboardToolDeps) -> NonBlockingFunct
             "item_count": item_count,
             "slope": slope,
             "y_intercept": y_intercept,
+            "text": text,
+            "rows": rows,
+            "cols": cols,
+            "min_value": min_value,
+            "max_value": max_value,
+            "marked_values": marked_values,
             "color": color,
             "linked_concept": linked_concept,
         }

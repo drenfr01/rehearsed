@@ -4,7 +4,7 @@ The interactive whiteboard appears alongside the conversation in both **Classroo
 
 It displays two kinds of content:
 
-- **Structured math elements** (equal-group boxes and linear equations on a coordinate plane), which students and teachers can both inspect and reference.
+- **Structured math elements** (equal-group boxes, empty boxes, text/equation notes, row×column arrays, number lines, and linear equations on a coordinate plane), which students and teachers can both inspect and reference.
 - **Freehand ink strokes**, which are teacher-drawn sketches sent to the model as part of the board snapshot.
 
 > **Important:** **Pen**, **Pin**, **Label**, and **Erase** are **tool modes**. Clicking one of those buttons only switches the active mode (highlighted in teal); nothing changes on the board until you draw on or click the canvas (or click an element chip below it).
@@ -34,12 +34,16 @@ It displays two kinds of content:
 
 | Control | Default / Bounds | What it is supposed to do |
 | --- | --- | --- |
-| **Label** input | Empty | Shared text field used by **+ Group**, **+ Line**, and the **Label** tool. Trimmed before use. |
-| **Item count** input | `3` (clamped `1–50`) | Number of dots placed inside the next equal-group stamp. |
+| **Label** input | Empty | Shared text field used by stamp buttons and the **Label** tool. Trimmed before use. |
+| **Item count** input | `3` (clamped `0–50`) | Number of dots placed inside the next equal-group stamp (`0` creates an empty group box). |
 | **+ Group** | — | Adds a new teacher `equal_groups` element with the chosen item count and label (defaults to `Group N` if the label input is blank). |
 | **Slope (`m`)** input | `1` (step `0.5`) | Slope of the next linear equation (`y = mx + b`). |
 | **y-intercept (`b`)** input | `0` (step `1`) | y-intercept of the next linear equation (`y = mx + b`). |
 | **+ Line** | — | Plots a new teacher `coordinate_plane` line using `y = mx + b` and the label input (defaults to `y = mx + b` if blank). The coordinate axes render automatically whenever any line element exists. |
+| **+ Box** | — | Adds an empty labeled rectangle (`box` element, defaults to `Box N`). |
+| **Note text** input & **+ Note** | Empty | Adds a `text_note` card displaying short text or an equation (up to 240 chars). |
+| **Rows / Cols** inputs & **+ Array** | `3` × `4` (clamped `1–12`) | Adds an `array` grid / area model with the chosen dimensions. |
+| **Min / Max / Marks** inputs & **+ Number Line** | `0` to `10` (`-1000..1000`, up to 12 comma-separated marks) | Adds a `number_line` with evenly spaced ticks and optional marked points. |
 
 ### History, Clear, and Version
 
@@ -69,6 +73,6 @@ It displays two kinds of content:
 
 ## Notes / Limitations
 
-- **Pin scope:** **Pin** applies only to structured elements (`equal_groups` and `coordinate_plane`), not freehand strokes.
+- **Pin scope:** **Pin** applies only to structured elements (`equal_groups`, `box`, `text_note`, `array`, `number_line`, and `coordinate_plane`), not freehand strokes.
 - **Disabled state:** All controls lock while a classroom turn is in flight or while a 1-on-1 Live session is not `connected`.
 - **Tool cursors & hints:** Selecting **Pin**, **Label**, or **Erase** updates the canvas cursor (`pointer`, `text`, or `cell`) and shows an inline hint bar below the toolbar. Freehand strokes ignore clicks outside **Erase** mode so they do not block elements underneath.

@@ -107,11 +107,39 @@ async def test_draw_on_whiteboard_commits_links_and_rejects_missing_targets(
     bad_bounds = await tool.func(action="add_group", item_count=999)
     assert bad_bounds["status"] == "rejected"
 
+    # Empty equal_groups (item_count=0) and new primitives succeed via Live tool
+    empty = await tool.func(action="add_group", element_id="el_empty", label="Empty Tank", item_count=0)
+    assert empty["status"] == "ok"
+    assert emitted[-1]["elements"][-1]["params"]["item_count"] == 0
+
+    box = await tool.func(action="add_box", element_id="el_box", label="Blank Box")
+    assert box["status"] == "ok"
+    assert emitted[-1]["elements"][-1]["kind"] == "box"
+
+    note = await tool.func(action="add_text_note", element_id="el_note", label="Rule", text="12 / 4 = 3")
+    assert note["status"] == "ok"
+    assert emitted[-1]["elements"][-1]["params"]["text"] == "12 / 4 = 3"
+
+    arr = await tool.func(action="add_array", element_id="el_arr", label="Grid", rows=3, cols=4)
+    assert arr["status"] == "ok"
+    assert emitted[-1]["elements"][-1]["params"]["rows"] == 3
+
+    nline = await tool.func(
+        action="add_number_line",
+        element_id="el_nl",
+        label="Line",
+        min_value=0.0,
+        max_value=12.0,
+        marked_values=[3.0, 6.0, 9.0],
+    )
+    assert nline["status"] == "ok"
+    assert emitted[-1]["elements"][-1]["params"]["marked_values"] == [3.0, 6.0, 9.0]
+
     # Unknown target element_id rejected by shared Tier-1 validator without incrementing version
     missing_target = await tool.func(action="erase", element_id="el_does_not_exist")
     assert missing_target["status"] == "rejected"
     assert "unknown target" in missing_target["error"]
-    assert len(emitted) == 2
+    assert len(emitted) == 7
 
 
 @pytest.mark.integration

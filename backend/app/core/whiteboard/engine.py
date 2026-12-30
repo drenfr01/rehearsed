@@ -30,14 +30,62 @@ def simplify_freehand_strokes(strokes: Sequence[dict[str, Any]]) -> list[dict[st
     return bounded
 
 
+_ACTION_TO_KIND: dict[WhiteboardActionType, WhiteboardPrimitiveKind] = {
+    WhiteboardActionType.ADD_GROUP: WhiteboardPrimitiveKind.EQUAL_GROUPS,
+    WhiteboardActionType.PLOT_LINEAR_EQUATION: WhiteboardPrimitiveKind.COORDINATE_PLANE,
+    WhiteboardActionType.ADD_BOX: WhiteboardPrimitiveKind.BOX,
+    WhiteboardActionType.ADD_TEXT_NOTE: WhiteboardPrimitiveKind.TEXT_NOTE,
+    WhiteboardActionType.ADD_ARRAY: WhiteboardPrimitiveKind.ARRAY,
+    WhiteboardActionType.ADD_NUMBER_LINE: WhiteboardPrimitiveKind.NUMBER_LINE,
+}
+
+_KIND_PREFIXES: dict[WhiteboardPrimitiveKind, str] = {
+    WhiteboardPrimitiveKind.EQUAL_GROUPS: "el_group",
+    WhiteboardPrimitiveKind.COORDINATE_PLANE: "el_line",
+    WhiteboardPrimitiveKind.BOX: "el_box",
+    WhiteboardPrimitiveKind.TEXT_NOTE: "el_note",
+    WhiteboardPrimitiveKind.ARRAY: "el_array",
+    WhiteboardPrimitiveKind.NUMBER_LINE: "el_nline",
+}
+
+
 def _next_element_id(elements: Sequence[dict[str, Any]], kind: WhiteboardPrimitiveKind) -> str:
     """Generate a deterministic unique element ID for a newly added primitive."""
     existing = {str(el.get("id", "")) for el in elements}
-    prefix = "el_group" if kind == WhiteboardPrimitiveKind.EQUAL_GROUPS else "el_line"
+    prefix = _KIND_PREFIXES[kind]
     idx = len(elements) + 1
     while f"{prefix}_{idx}" in existing:
         idx += 1
     return f"{prefix}_{idx}"
+
+
+def _number_line_params(action: WhiteboardAction) -> dict[str, Any]:
+    """Build parameter dict for a ``number_line`` element."""
+    params: dict[str, Any] = {
+        "min_value": action.min_value if action.min_value is not None else 0.0,
+        "max_value": action.max_value if action.max_value is not None else 10.0,
+    }
+    if action.marked_values is not None:
+        params["marked_values"] = list(action.marked_values)
+    return params
+
+
+_KIND_PARAM_BUILDERS: dict[WhiteboardPrimitiveKind, Any] = {
+    WhiteboardPrimitiveKind.EQUAL_GROUPS: lambda a: {"item_count": a.item_count if a.item_count is not None else 0},
+    WhiteboardPrimitiveKind.COORDINATE_PLANE: lambda a: {
+        "slope": a.slope if a.slope is not None else 1.0,
+        "y_intercept": a.y_intercept if a.y_intercept is not None else 0.0,
+    },
+    WhiteboardPrimitiveKind.TEXT_NOTE: lambda a: {"text": (a.text or "").strip()},
+    WhiteboardPrimitiveKind.ARRAY: lambda a: {"rows": a.rows or 1, "cols": a.cols or 1},
+    WhiteboardPrimitiveKind.NUMBER_LINE: _number_line_params,
+}
+
+
+def _build_kind_params(kind: WhiteboardPrimitiveKind, action: WhiteboardAction) -> dict[str, Any]:
+    """Populate kind-specific required mathematical parameters for a new element."""
+    builder = _KIND_PARAM_BUILDERS.get(kind)
+    return builder(action) if builder is not None else {}
 
 
 def _build_new_element(
@@ -48,20 +96,16 @@ def _build_new_element(
     actor_id: str,
     turn_index: int,
 ) -> dict[str, Any]:
-    """Construct a server-stamped primitive dict from an add/plot action."""
+    """Construct a server-stamped primitive dict from a create action."""
     element_id = action.element_id or _next_element_id(elements, kind)
-    params: dict[str, Any] = {}
-    if kind == WhiteboardPrimitiveKind.EQUAL_GROUPS:
-        params["item_count"] = action.item_count if action.item_count is not None else 1
-    else:
-        params["slope"] = action.slope if action.slope is not None else 1.0
-        params["y_intercept"] = action.y_intercept if action.y_intercept is not None else 0.0
-    if action.label is not None:
-        params["label"] = action.label
-    if action.color is not None:
-        params["color"] = action.color
-    if action.linked_concept is not None:
-        params["linked_concept"] = action.linked_concept
+    params = _build_kind_params(kind, action)
+    for key, value in (
+        ("label", action.label),
+        ("color", action.color),
+        ("linked_concept", action.linked_concept),
+    ):
+        if value is not None:
+            params[key] = value
     return {
         "id": element_id,
         "kind": kind.value,
@@ -75,14 +119,21 @@ def _build_new_element(
 
 
 def _apply_param_updates(params: dict[str, Any], action: WhiteboardAction) -> None:
-    """Copy non-null numeric/string fields from an ``update_element`` action into ``params``."""
-    for key, value in (
+    """Copy non-null fields from an ``update_element`` action into ``params``."""
+    updates = (
         ("item_count", action.item_count),
         ("slope", action.slope),
         ("y_intercept", action.y_intercept),
+        ("text", action.text.strip() if action.text is not None else None),
+        ("rows", action.rows),
+        ("cols", action.cols),
+        ("min_value", action.min_value),
+        ("max_value", action.max_value),
+        ("marked_values", list(action.marked_values) if action.marked_values is not None else None),
         ("label", action.label),
         ("color", action.color),
-    ):
+    )
+    for key, value in updates:
         if value is not None:
             params[key] = value
 
@@ -142,15 +193,11 @@ def _apply_single_action(
         return []
     if action.action == WhiteboardActionType.ERASE:
         return [el for el in items if el.get("id") != action.element_id]
-    if action.action in (WhiteboardActionType.ADD_GROUP, WhiteboardActionType.PLOT_LINEAR_EQUATION):
+    new_kind = _ACTION_TO_KIND.get(action.action)
+    if new_kind is not None:
         if len(items) >= MAX_BOARD_ELEMENTS:
             return items
-        kind = (
-            WhiteboardPrimitiveKind.EQUAL_GROUPS
-            if action.action == WhiteboardActionType.ADD_GROUP
-            else WhiteboardPrimitiveKind.COORDINATE_PLANE
-        )
-        items.append(_build_new_element(items, action, kind=kind, actor_id=actor_id, turn_index=turn_index))
+        items.append(_build_new_element(items, action, kind=new_kind, actor_id=actor_id, turn_index=turn_index))
         return items
     for el in items:
         if el.get("id") == action.element_id:

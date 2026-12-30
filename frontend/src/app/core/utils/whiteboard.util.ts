@@ -11,6 +11,12 @@ export const SNAPSHOT_WIDTH = 768;
 export const SNAPSHOT_HEIGHT = 512;
 export const MAX_FREEHAND_STROKES = 50;
 export const MAX_POINTS_PER_STROKE = 200;
+export const MIN_GROUP_ITEMS = 0;
+export const MAX_GROUP_ITEMS = 50;
+export const MIN_ARRAY_DIM = 1;
+export const MAX_ARRAY_DIM = 12;
+export const MAX_NUMBER_LINE_MARKS = 12;
+const MAX_NUMBER_LINE_BOUND = 1000;
 
 export const PLANE_VIEWPORT = {
   x: 100,
@@ -23,7 +29,9 @@ export const PLANE_VIEWPORT = {
   yMax: 7,
 } as const;
 
-export function generateLocalElementId(prefix: 'group' | 'line'): string {
+export type LocalElementPrefix = 'group' | 'line' | 'box' | 'note' | 'array' | 'nline';
+
+export function generateLocalElementId(prefix: LocalElementPrefix): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `el_t_${prefix}_${crypto.randomUUID().slice(0, 8)}`;
   }
@@ -155,7 +163,10 @@ export function computeGroupItemCenters(
   itemCount: number,
   unequalSpacing: boolean,
 ): Array<{ x: number; y: number; r: number }> {
-  const count = Math.max(1, Math.min(50, Math.round(itemCount)));
+  const count = Math.max(MIN_GROUP_ITEMS, Math.min(MAX_GROUP_ITEMS, Math.round(itemCount)));
+  if (count === 0) {
+    return [];
+  }
   const cols = Math.ceil(Math.sqrt(count * 1.4));
   const rows = Math.ceil(count / cols);
   const padX = 28;
@@ -179,6 +190,96 @@ export function computeGroupItemCenters(
     });
   }
   return items;
+}
+
+export interface ArrayCellRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export function computeArrayGridCells(box: GroupBox, rows: number, cols: number): ArrayCellRect[] {
+  const safeRows = Math.max(MIN_ARRAY_DIM, Math.min(MAX_ARRAY_DIM, Math.round(rows)));
+  const safeCols = Math.max(MIN_ARRAY_DIM, Math.min(MAX_ARRAY_DIM, Math.round(cols)));
+  const padX = 24;
+  const padTop = 44;
+  const padBottom = 20;
+  const usableW = Math.max(40, box.width - padX * 2);
+  const usableH = Math.max(40, box.height - padTop - padBottom);
+  const cellW = usableW / safeCols;
+  const cellH = usableH / safeRows;
+  const cells: ArrayCellRect[] = [];
+  for (let r = 0; r < safeRows; r++) {
+    for (let c = 0; c < safeCols; c++) {
+      cells.push({
+        x: box.x + padX + c * cellW,
+        y: box.y + padTop + r * cellH,
+        width: cellW,
+        height: cellH,
+      });
+    }
+  }
+  return cells;
+}
+
+interface NumberLineTick {
+  value: number;
+  x: number;
+}
+
+export interface NumberLineLayout {
+  lineY: number;
+  startX: number;
+  endX: number;
+  ticks: NumberLineTick[];
+  marks: NumberLineTick[];
+}
+
+export function formatBoardNumber(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100);
+}
+
+export function parseMarkedValues(raw: string): number[] {
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .map((part) => Number(part))
+    .filter((num) => Number.isFinite(num) && Math.abs(num) <= MAX_NUMBER_LINE_BOUND)
+    .slice(0, MAX_NUMBER_LINE_MARKS);
+}
+
+export function computeNumberLineLayout(
+  box: GroupBox | number,
+  minOrMax: number,
+  maxOrMarks: number | readonly number[],
+  maybeMarks?: readonly number[],
+): NumberLineLayout | null {
+  const isBoxCall = typeof box === 'object';
+  const resolvedBox = isBoxCall ? box : computeEqualGroupBox(0);
+  const minVal = isBoxCall ? minOrMax : box;
+  const maxVal = isBoxCall ? (maxOrMarks as number) : minOrMax;
+  const rawMarks = isBoxCall ? (maybeMarks ?? []) : (maxOrMarks as readonly number[]);
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal) || minVal >= maxVal) {
+    return null;
+  }
+  const padX = 28;
+  const startX = resolvedBox.x + padX;
+  const endX = resolvedBox.x + resolvedBox.width - padX;
+  const span = maxVal - minVal;
+  const toX = (v: number) => startX + ((v - minVal) / span) * (endX - startX);
+  const tickCount = 5;
+  const ticks: NumberLineTick[] = [];
+  for (let i = 0; i <= tickCount; i++) {
+    const val = minVal + (span * i) / tickCount;
+    ticks.push({ value: Math.round(val * 100) / 100, x: toX(val) });
+  }
+  const marks = rawMarks
+    .filter((v) => Number.isFinite(v) && v >= minVal && v <= maxVal)
+    .slice(0, MAX_NUMBER_LINE_MARKS)
+    .map((v) => ({ value: v, x: toX(v) }));
+  return { lineY: resolvedBox.y + resolvedBox.height * 0.58, startX, endX, ticks, marks };
 }
 
 function mathToCanvas(mx: number, my: number): [number, number] {

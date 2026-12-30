@@ -80,6 +80,67 @@ describe('WhiteboardComponent', () => {
     fixture.destroy();
   });
 
+  it('renders empty equal groups, boxes, text notes, arrays, and number lines', () => {
+    const fixture = TestBed.createComponent(WhiteboardComponent);
+    const elements: WhiteboardElement[] = [
+      {
+        id: 'el_empty',
+        kind: 'equal_groups',
+        created_by: 'teacher',
+        created_at_turn: 1,
+        last_modified_by: 'teacher',
+        last_modified_at_turn: 1,
+        params: { item_count: 0, label: 'Empty Group' },
+      },
+      {
+        id: 'el_box_1',
+        kind: 'box',
+        created_by: 'student_vex',
+        created_at_turn: 1,
+        last_modified_by: 'student_vex',
+        last_modified_at_turn: 1,
+        params: { label: 'Box 1' },
+      },
+      {
+        id: 'el_note_1',
+        kind: 'text_note',
+        created_by: 'student_vex',
+        created_at_turn: 1,
+        last_modified_by: 'student_vex',
+        last_modified_at_turn: 1,
+        params: { text: '3 × 4 = 12', label: 'Rule' },
+      },
+      {
+        id: 'el_arr_1',
+        kind: 'array',
+        created_by: 'teacher',
+        created_at_turn: 1,
+        last_modified_by: 'teacher',
+        last_modified_at_turn: 1,
+        params: { rows: 3, cols: 4, label: 'Grid' },
+      },
+      {
+        id: 'el_nl_1',
+        kind: 'number_line',
+        created_by: 'student_vex',
+        created_at_turn: 1,
+        last_modified_by: 'student_vex',
+        last_modified_at_turn: 1,
+        params: { min_value: 0, max_value: 10, marked_values: [2, 5, 8], label: 'Steps' },
+      },
+    ];
+    fixture.componentRef.setInput('elements', elements);
+    fixture.detectChanges();
+
+    const stage = getStage(fixture.componentInstance);
+    for (const el of elements) {
+      expect(stage.findOne(`#${el.id}`)).toBeTruthy();
+    }
+    const emptyGroup = stage.findOne('#el_empty') as Konva.Group;
+    expect(emptyGroup.find('Circle').length).toBe(0);
+    fixture.destroy();
+  });
+
   it('stamps equal groups and linear equations with clamped inputs and trimmed labels', () => {
     const fixture = TestBed.createComponent(WhiteboardComponent);
     fixture.detectChanges();

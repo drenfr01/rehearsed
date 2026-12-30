@@ -36,8 +36,15 @@ class TestWhiteboardSchemaAndReducer:
         assert "internal_reasoning" not in schema["properties"]
         assert schema["properties"]["focused_element_id"]["enum"] == ["el_tank_1", "el_tank_2"]
         action_props = schema["properties"]["whiteboard_actions"]["items"]["properties"]
-        assert action_props["item_count"]["minimum"] == 1
+        assert action_props["item_count"]["minimum"] == 0
         assert action_props["item_count"]["maximum"] == 50
+        assert "add_box" in action_props["action"]["enum"]
+        assert "add_text_note" in action_props["action"]["enum"]
+        assert "add_array" in action_props["action"]["enum"]
+        assert "add_number_line" in action_props["action"]["enum"]
+        assert action_props["rows"]["minimum"] == 1
+        assert action_props["cols"]["maximum"] == 12
+        assert action_props["marked_values"]["type"] == "array"
 
     def test_apply_board_ops_handles_all_actions_and_authorship(self) -> None:
         ops = [
@@ -491,3 +498,109 @@ class TestPydanticInvariantsAndEdgeCases:
         )
         assert "y = 2x + -3" in line_text
         assert "Teacher focused element 'el_other'." in line_text
+
+    def test_empty_group_and_new_primitives_schema_reducer_and_validation(self) -> None:
+        from pydantic import ValidationError
+
+        empty_group = WhiteboardAction(action=WhiteboardActionType.ADD_GROUP, element_id="el_empty", item_count=0)
+        box = WhiteboardAction(action=WhiteboardActionType.ADD_BOX, element_id="el_b1", label="Container")
+        note = WhiteboardAction(
+            action=WhiteboardActionType.ADD_TEXT_NOTE,
+            element_id="el_n1",
+            text="3 × 4 = 12",
+            label="Fact",
+        )
+        grid = WhiteboardAction(
+            action=WhiteboardActionType.ADD_ARRAY,
+            element_id="el_a1",
+            rows=3,
+            cols=4,
+            label="Area",
+        )
+        nline = WhiteboardAction(
+            action=WhiteboardActionType.ADD_NUMBER_LINE,
+            element_id="el_nl1",
+            min_value=0.0,
+            max_value=10.0,
+            marked_values=[2.5, 5.0],
+            label="Steps",
+        )
+
+        with pytest.raises(ValidationError):
+            WhiteboardAction(action=WhiteboardActionType.ADD_GROUP, item_count=-1)
+        with pytest.raises(ValidationError):
+            WhiteboardAction(action=WhiteboardActionType.ADD_TEXT_NOTE, text="   ")
+        with pytest.raises(ValidationError):
+            WhiteboardAction(action=WhiteboardActionType.ADD_ARRAY, rows=3)
+        with pytest.raises(ValidationError):
+            WhiteboardAction(action=WhiteboardActionType.ADD_NUMBER_LINE, min_value=5.0, max_value=5.0)
+        with pytest.raises(ValidationError):
+            WhiteboardAction(action=WhiteboardActionType.ADD_NUMBER_LINE, min_value=10.0, max_value=0.0)
+
+        state = apply_board_ops([], [empty_group, box, note, grid, nline], actor_id="student_maya", turn_index=1)
+        kinds = [el["kind"] for el in state]
+        assert kinds == ["equal_groups", "box", "text_note", "array", "number_line"]
+        assert state[0]["params"]["item_count"] == 0
+        assert state[2]["params"]["text"] == "3 × 4 = 12"
+        assert state[3]["params"]["rows"] == 3 and state[3]["params"]["cols"] == 4
+        assert state[4]["params"]["marked_values"] == [2.5, 5.0]
+
+        auto_state = apply_board_ops(
+            [],
+            [
+                WhiteboardAction(action=WhiteboardActionType.ADD_BOX),
+                WhiteboardAction(action=WhiteboardActionType.ADD_TEXT_NOTE, text="Hi"),
+                WhiteboardAction(action=WhiteboardActionType.ADD_ARRAY, rows=2, cols=2),
+                WhiteboardAction(action=WhiteboardActionType.ADD_NUMBER_LINE, min_value=0, max_value=5),
+            ],
+            actor_id="teacher",
+            turn_index=2,
+        )
+        assert [el["id"] for el in auto_state] == ["el_box_1", "el_note_2", "el_array_3", "el_nline_4"]
+
+        updated = apply_board_ops(
+            state,
+            [
+                WhiteboardAction(
+                    action=WhiteboardActionType.UPDATE_ELEMENT,
+                    element_id="el_a1",
+                    rows=2,
+                    cols=6,
+                ),
+                WhiteboardAction(
+                    action=WhiteboardActionType.UPDATE_ELEMENT,
+                    element_id="el_n1",
+                    text="2 × 6 = 12",
+                ),
+                WhiteboardAction(
+                    action=WhiteboardActionType.UPDATE_ELEMENT,
+                    element_id="el_nl1",
+                    marked_values=[3.0, 6.0],
+                ),
+            ],
+            actor_id="teacher",
+            turn_index=3,
+        )
+        assert updated[2]["params"]["text"] == "2 × 6 = 12"
+        assert updated[3]["params"]["rows"] == 2 and updated[3]["params"]["cols"] == 6
+        assert updated[4]["params"]["marked_values"] == [3.0, 6.0]
+
+        narration = narrate_board(updated)
+        assert "0 items" in narration
+        assert "box 'Container' (el_b1)" in narration
+        assert "2 × 6 = 12" in narration
+        assert "2x6 (12 cells)" in narration
+        assert "number line 'Steps' (el_nl1) from 0 to 10" in narration
+        assert "3, 6" in narration
+
+        same_turn = json.dumps(
+            {
+                "dialogue": "Added a box and highlighted it.",
+                "whiteboard_actions": [
+                    {"action": "add_box", "element_id": "el_new_box", "label": "Tank"},
+                    {"action": "highlight", "element_id": "el_new_box"},
+                ],
+                "focused_element_id": "el_new_box",
+            }
+        )
+        assert validate_student_whiteboard_output(same_turn, set()).ok is True

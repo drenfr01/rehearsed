@@ -2157,7 +2157,10 @@
           "audio_base64": {
             "anyOf": [
               {
-                "maxLength": 14000000,
+                "contentMediaType": "application/octet-stream",
+                "format": "base64",
+                "maxLength": 10485760,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -2238,6 +2241,10 @@
           "snapshot_base64": {
             "anyOf": [
               {
+                "contentMediaType": "application/octet-stream",
+                "format": "base64",
+                "maxLength": 2097152,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -2248,11 +2255,9 @@
             "title": "Snapshot Base64"
           },
           "snapshot_mime_type": {
+            "$ref": "#/components/schemas/WhiteboardSnapshotMimeType",
             "default": "image/webp",
-            "description": "MIME type of snapshot_base64",
-            "maxLength": 32,
-            "title": "Snapshot Mime Type",
-            "type": "string"
+            "description": "MIME type of snapshot_base64"
           },
           "target_agent_id": {
             "anyOf": [
@@ -2805,6 +2810,19 @@
             ],
             "title": "Color"
           },
+          "cols": {
+            "anyOf": [
+              {
+                "maximum": 12.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cols"
+          },
           "element_id": {
             "anyOf": [
               {
@@ -2828,7 +2846,7 @@
             "anyOf": [
               {
                 "maximum": 50.0,
-                "minimum": 1.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -2861,6 +2879,60 @@
             ],
             "title": "Linked Concept"
           },
+          "marked_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marked Values"
+          },
+          "max_value": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": -1000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Value"
+          },
+          "min_value": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": -1000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Value"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "maximum": 12.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
           "slope": {
             "anyOf": [
               {
@@ -2873,6 +2945,18 @@
               }
             ],
             "title": "Slope"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 240,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
           },
           "y_intercept": {
             "anyOf": [
@@ -2899,6 +2983,10 @@
         "enum": [
           "add_group",
           "plot_linear_equation",
+          "add_box",
+          "add_text_note",
+          "add_array",
+          "add_number_line",
           "update_element",
           "label_element",
           "highlight",
@@ -2982,6 +3070,19 @@
             ],
             "title": "Color"
           },
+          "cols": {
+            "anyOf": [
+              {
+                "maximum": 12.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cols"
+          },
           "highlight_color": {
             "anyOf": [
               {
@@ -3009,7 +3110,7 @@
             "anyOf": [
               {
                 "maximum": 50.0,
-                "minimum": 1.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
@@ -3042,6 +3143,60 @@
             ],
             "title": "Linked Concept"
           },
+          "marked_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 12,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marked Values"
+          },
+          "max_value": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": -1000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Value"
+          },
+          "min_value": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": -1000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Value"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "maximum": 12.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
           "slope": {
             "anyOf": [
               {
@@ -3054,6 +3209,18 @@
               }
             ],
             "title": "Slope"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 240,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
           },
           "y_intercept": {
             "anyOf": [
@@ -3083,12 +3250,26 @@
         "type": "string"
       },
       "WhiteboardPrimitiveKind": {
-        "description": "V1 deterministic structured whiteboard primitive types.",
+        "description": "Deterministic structured whiteboard primitive types.",
         "enum": [
           "equal_groups",
-          "coordinate_plane"
+          "coordinate_plane",
+          "box",
+          "text_note",
+          "array",
+          "number_line"
         ],
         "title": "WhiteboardPrimitiveKind",
+        "type": "string"
+      },
+      "WhiteboardSnapshotMimeType": {
+        "description": "Supported MIME types for downscaled whiteboard canvas snapshots.",
+        "enum": [
+          "image/webp",
+          "image/jpeg",
+          "image/png"
+        ],
+        "title": "WhiteboardSnapshotMimeType",
         "type": "string"
       },
       "WhiteboardStateResponse": {

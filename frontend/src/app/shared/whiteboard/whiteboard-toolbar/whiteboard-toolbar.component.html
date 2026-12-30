@@ -100,6 +100,56 @@
     <button mat-stroked-button type="button" [disabled]="disabled()" (click)="onStampLine()">
       + Line
     </button>
+    <button mat-stroked-button type="button" [disabled]="disabled()" (click)="onStampBox()">
+      + Box
+    </button>
+    <input
+      type="text"
+      class="toolbar-input"
+      placeholder="Note text"
+      [formField]="stampForm.noteText"
+      aria-label="Note text"
+    />
+    <button mat-stroked-button type="button" [disabled]="disabled()" (click)="onStampNote()">
+      + Note
+    </button>
+    <input
+      type="number"
+      class="toolbar-num"
+      [formField]="stampForm.arrayRows"
+      aria-label="Array rows"
+    />
+    <input
+      type="number"
+      class="toolbar-num"
+      [formField]="stampForm.arrayCols"
+      aria-label="Array columns"
+    />
+    <button mat-stroked-button type="button" [disabled]="disabled()" (click)="onStampArray()">
+      + Array
+    </button>
+    <input
+      type="number"
+      class="toolbar-num"
+      [formField]="stampForm.lineMin"
+      aria-label="Number line minimum"
+    />
+    <input
+      type="number"
+      class="toolbar-num"
+      [formField]="stampForm.lineMax"
+      aria-label="Number line maximum"
+    />
+    <input
+      type="text"
+      class="toolbar-input"
+      placeholder="Marks: 2, 5"
+      [formField]="stampForm.lineMarks"
+      aria-label="Number line marked values"
+    />
+    <button mat-stroked-button type="button" [disabled]="disabled()" (click)="onStampNumberLine()">
+      + Number Line
+    </button>
   </div>
 
   <div class="history-group">

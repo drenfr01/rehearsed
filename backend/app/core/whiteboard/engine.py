@@ -9,7 +9,6 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.core.adk.models import strip_markdown_json_fence
 from app.core.whiteboard.schemas import (
     MAX_ACTIONS_PER_TURN,
     MAX_BOARD_ELEMENTS,
@@ -24,6 +23,7 @@ from app.core.whiteboard.schemas import (
     WhiteboardImperfectionFlag,
     WhiteboardPrimitiveKind,
 )
+from app.utils.json_utils import strip_markdown_json_fence
 
 _TARGET_REQUIRED_ACTIONS = frozenset(
     {

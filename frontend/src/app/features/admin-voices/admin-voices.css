@@ -69,6 +69,12 @@
   width: 100%;
 }
 
+.prompt-helper-row {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: -4px;
+}
+
 .form-actions {
   display: flex;
   gap: 10px;

@@ -165,4 +165,41 @@ describe('AdminVoices', () => {
 
     expect(component.voices().map((v) => v.id)).toEqual([1]);
   });
+
+  it('inserts the example prompt when pressing Tab on an empty description', async () => {
+    httpTesting.expectOne(VOICES_URL).flush([prebuiltVoice]);
+    await fixture.whenStable();
+    component.openCreateForm();
+    fixture.detectChanges();
+
+    const textarea: HTMLTextAreaElement = fixture.nativeElement.querySelector('textarea');
+    const tabEmpty = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true });
+    textarea.dispatchEvent(tabEmpty);
+    fixture.detectChanges();
+
+    expect(tabEmpty.defaultPrevented).toBeTrue();
+    expect(component.formModel().prompt).toBe(textarea.placeholder);
+
+    const tabFilled = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true });
+    textarea.dispatchEvent(tabFilled);
+    expect(tabFilled.defaultPrevented).toBeFalse();
+  });
+
+  it('inserts the example prompt when clicking the Use example button', async () => {
+    httpTesting.expectOne(VOICES_URL).flush([prebuiltVoice]);
+    await fixture.whenStable();
+    component.openCreateForm();
+    fixture.detectChanges();
+
+    const textarea: HTMLTextAreaElement = fixture.nativeElement.querySelector('textarea');
+    const useExampleButton: HTMLButtonElement = fixture.nativeElement.querySelector(
+      '[data-testid="use-example-prompt"]',
+    );
+    expect(useExampleButton).toBeTruthy();
+
+    useExampleButton.click();
+    fixture.detectChanges();
+
+    expect(component.formModel().prompt).toBe(textarea.placeholder);
+  });
 });

@@ -34,6 +34,9 @@ interface CustomVoiceFormModel {
 const DEFAULT_PREVIEW_LINE =
   "Wait, if the slope is two-fifths, doesn't the line still cross the y-axis at one?";
 
+const DEFAULT_PROMPT_PLACEHOLDER =
+  'A young adult male speaker with a light, bright tenor voice, a crisp British London accent, and a hesitant, thoughtful, curious conversational cadence.';
+
 const EMPTY_FORM_MODEL: CustomVoiceFormModel = {
   display_name: '',
   prompt: '',
@@ -81,6 +84,7 @@ export class AdminVoices {
   readonly previewText = signal(DEFAULT_PREVIEW_LINE);
   readonly playingKey = this.audioPreview.playingKey;
 
+  protected readonly promptPlaceholder = DEFAULT_PROMPT_PLACEHOLDER;
   protected readonly displayedColumns: string[] = [
     'label',
     'voice_type',
@@ -90,6 +94,7 @@ export class AdminVoices {
   ];
 
   readonly formModel = signal<CustomVoiceFormModel>({ ...EMPTY_FORM_MODEL });
+  protected readonly isPromptEmpty = computed(() => this.formModel().prompt.trim().length === 0);
 
   protected readonly voiceForm = form(this.formModel, (s) => {
     required(s.display_name, { message: 'Display name is required' });
@@ -135,6 +140,19 @@ export class AdminVoices {
 
   updatePreviewText(value: string): void {
     this.previewText.set(value);
+  }
+
+  usePromptExample(target?: HTMLTextAreaElement): void {
+    this.formModel.update((model) => ({ ...model, prompt: this.promptPlaceholder }));
+    target?.focus();
+  }
+
+  onPromptKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Tab' || event.shiftKey || !this.isPromptEmpty()) {
+      return;
+    }
+    event.preventDefault();
+    this.usePromptExample();
   }
 
   createCustomVoice(): void {

@@ -94,19 +94,38 @@
               <mat-form-field appearance="outline" class="full-width">
                 <mat-label>Voice Description Prompt</mat-label>
                 <textarea
+                  #promptInput
                   matInput
                   [formField]="voiceForm.prompt"
                   rows="3"
-                  placeholder="A young adult male speaker with a light, bright tenor voice, a crisp British London accent, and a hesitant, thoughtful, curious conversational cadence."
+                  [placeholder]="promptPlaceholder"
+                  (keydown)="onPromptKeydown($event)"
                 ></textarea>
                 <mat-hint>
                   Include gender, vocal register, accent, and cadence directly in this prompt (avoid
                   explicit minor ages like "13-year-old", which Vertex AI filters may reject).
+                  @if (isPromptEmpty()) {
+                    Press Tab or use the example to start editing.
+                  }
                 </mat-hint>
                 @for (err of voiceForm.prompt().errors(); track err.kind) {
                   <mat-error>{{ err.message }}</mat-error>
                 }
               </mat-form-field>
+
+              @if (isPromptEmpty()) {
+                <div class="prompt-helper-row">
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    data-testid="use-example-prompt"
+                    (click)="usePromptExample(promptInput)"
+                  >
+                    <mat-icon>edit_note</mat-icon>
+                    Use example
+                  </button>
+                </div>
+              }
 
               <div class="form-grid">
                 <mat-form-field appearance="outline">

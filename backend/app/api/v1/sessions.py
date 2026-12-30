@@ -8,16 +8,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
 from app.api.v1.deps import (
-    SummaryFeedbackGenerator,
+    SummaryFeedbackDeps,
     TurnExecutionDeps,
     assert_scenario_access,
     get_classroom_orchestrator,
     get_current_user_from_any_token,
     get_database_service,
     get_simulation_session_service,
-    get_summary_feedback_generator,
+    get_summary_feedback_deps,
     get_turn_execution_deps,
 )
+from app.core.adk.live_orchestrator import safe_agent_name
 from app.core.adk.summary_feedback import SessionSummaryRequest
 from app.core.config import settings
 from app.core.limiter import limiter
@@ -62,15 +63,18 @@ def _snapshot_scenario_id(run: SimulationSession) -> int:
 
 
 def _snapshot_student_names(run: SimulationSession) -> dict[str, str]:
-    """Build ``agent_id -> display_name`` mapping from a run's frozen snapshot."""
+    """Build ``agent_id / live_agent_name -> display_name`` mapping from a run's frozen snapshot."""
     agents = (run.scenario_snapshot or {}).get("agents")
     if not isinstance(agents, list):
         return {}
-    return {
-        str(agent["id"]): str(agent["name"])
-        for agent in agents
-        if isinstance(agent, dict) and agent.get("id") and agent.get("name")
-    }
+    names: dict[str, str] = {}
+    for agent in agents:
+        if not isinstance(agent, dict) or not agent.get("id") or not agent.get("name"):
+            continue
+        display_name = str(agent["name"])
+        names[str(agent["id"])] = display_name
+        names.setdefault(safe_agent_name(display_name), display_name)
+    return names
 
 
 async def _get_owned_run_with_access(uow: UnitOfWork, run_id: str, user_id: int) -> SimulationSession:
@@ -261,20 +265,18 @@ async def create_session_summary_feedback(
     request: Request,
     run_id: str,
     user: User = Depends(get_current_user_from_any_token),
-    database_service: DatabaseService = Depends(get_database_service),
-    orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
-    summary_generator: SummaryFeedbackGenerator = Depends(get_summary_feedback_generator),
+    deps: SummaryFeedbackDeps = Depends(get_summary_feedback_deps),
 ) -> SessionSummaryFeedbackResponse:
     """Generate unified summary feedback reading directly from server-side ADK events."""
     user_id = _require_user_id(user)
-    async with database_service.unit_of_work() as uow:
+    async with deps.database_service.unit_of_work() as uow:
         run = await _get_owned_run_with_access(uow, run_id, user_id)
         scenario_id = run.scenario_id
         scenario_snapshot = dict(run.scenario_snapshot or {})
         research_subject_id = run.research_subject_id
         student_names = _snapshot_student_names(run)
 
-    snapshot = await orchestrator.get_session_snapshot(run_id, user_id)
+    snapshot = await deps.orchestrator.get_session_snapshot(run_id, user_id)
     summary_request = SessionSummaryRequest(
         run_id=run_id,
         scenario_id=scenario_id,
@@ -284,9 +286,9 @@ async def create_session_summary_feedback(
         research_subject_id=research_subject_id,
         student_names=student_names,
     )
-    summary = await summary_generator(
+    summary = await deps.summary_generator(
         summary_request,
-        database_service=database_service,
-        client=getattr(request.app.state, "genai_client", None),
+        database_service=deps.database_service,
+        client=deps.genai_client,
     )
     return SessionSummaryFeedbackResponse(run_id=run_id, summary_feedback=summary)

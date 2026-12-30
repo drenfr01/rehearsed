@@ -13,6 +13,7 @@ DEFAULT_THINKING_LEVELS: dict[AgentType, ThinkingLevel] = {
     AgentType.STUDENT_AGENT: ThinkingLevel.LOW,
     AgentType.INLINE_FEEDBACK: ThinkingLevel.LOW,
     AgentType.SUMMARY_FEEDBACK: ThinkingLevel.MEDIUM,
+    AgentType.GEMINI_LIVE: ThinkingLevel.MINIMAL,
 }
 
 
@@ -58,9 +59,12 @@ def resolve_agent_config(
     cfg = agent_configs.get(agent_type.value)
     if cfg is not None:
         return cfg
-    fallback_model = (
-        settings.LLM_ANSWERING_STUDENT_MODEL if agent_type == AgentType.STUDENT_CHOICE_AGENT else settings.LLM_MODEL
-    )
+    if agent_type == AgentType.STUDENT_CHOICE_AGENT:
+        fallback_model = settings.LLM_ANSWERING_STUDENT_MODEL
+    elif agent_type == AgentType.GEMINI_LIVE:
+        fallback_model = settings.GEMINI_LIVE_MODEL
+    else:
+        fallback_model = settings.LLM_MODEL
     default_level = DEFAULT_THINKING_LEVELS.get(agent_type, ThinkingLevel.LOW)
     return AgentRuntimeConfig(model_name=fallback_model, thinking_level=default_level)
 

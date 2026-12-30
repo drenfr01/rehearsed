@@ -78,6 +78,36 @@ def _snapshot_agent(agent: Agent) -> AgentSnapshotData:
     )
 
 
+async def build_scenario_snapshot(uow: UnitOfWork, scenario: Scenario) -> dict[str, Any]:
+    """Capture an immutable typed snapshot of a scenario, its agents, and its feedback."""
+    scenario_id = _require_id(scenario.id, "Scenario")
+    agents = await uow.agents.get_agents_by_scenario(scenario_id)
+    inline_fb = await uow.feedback.get_feedback_by_type(FeedbackType.INLINE, scenario_id)
+    summary_fb = await uow.feedback.get_feedback_by_type(FeedbackType.SUMMARY, scenario_id)
+
+    snapshot = SimulationScenarioSnapshot(
+        scenario=ScenarioSnapshotData(
+            id=scenario_id,
+            name=scenario.name,
+            description=scenario.description,
+            overview=scenario.overview,
+            system_instructions=scenario.system_instructions,
+            initial_prompt=scenario.initial_prompt,
+            teaching_objectives=scenario.teaching_objectives or "",
+            whiteboard_enabled=scenario.whiteboard_enabled,
+            in_the_moment_feedback_enabled=scenario.in_the_moment_feedback_enabled,
+            initial_whiteboard_state=scenario.initial_whiteboard_state,
+            representation_rules=scenario.representation_rules,
+        ),
+        agents=[_snapshot_agent(agent) for agent in agents],
+        feedback=FeedbackSnapshotData(
+            inline=inline_fb.model_dump(mode="json") if inline_fb is not None else None,
+            summary=summary_fb.model_dump(mode="json") if summary_fb is not None else None,
+        ),
+    )
+    return snapshot.model_dump(mode="json")
+
+
 class SimulationSessionService:
     """Orchestrates practice run creation, snapshotting, access checks, and deletion."""
 
@@ -105,32 +135,7 @@ class SimulationSessionService:
 
     async def _build_scenario_snapshot(self, scenario: Scenario) -> dict[str, Any]:
         """Capture an immutable typed snapshot of a scenario, its agents, and its feedback."""
-        scenario_id = _require_id(scenario.id, "Scenario")
-        agents = await self._uow.agents.get_agents_by_scenario(scenario_id)
-        inline_fb = await self._uow.feedback.get_feedback_by_type(FeedbackType.INLINE, scenario_id)
-        summary_fb = await self._uow.feedback.get_feedback_by_type(FeedbackType.SUMMARY, scenario_id)
-
-        snapshot = SimulationScenarioSnapshot(
-            scenario=ScenarioSnapshotData(
-                id=scenario_id,
-                name=scenario.name,
-                description=scenario.description,
-                overview=scenario.overview,
-                system_instructions=scenario.system_instructions,
-                initial_prompt=scenario.initial_prompt,
-                teaching_objectives=scenario.teaching_objectives or "",
-                whiteboard_enabled=scenario.whiteboard_enabled,
-                in_the_moment_feedback_enabled=scenario.in_the_moment_feedback_enabled,
-                initial_whiteboard_state=scenario.initial_whiteboard_state,
-                representation_rules=scenario.representation_rules,
-            ),
-            agents=[_snapshot_agent(agent) for agent in agents],
-            feedback=FeedbackSnapshotData(
-                inline=inline_fb.model_dump(mode="json") if inline_fb is not None else None,
-                summary=summary_fb.model_dump(mode="json") if summary_fb is not None else None,
-            ),
-        )
-        return snapshot.model_dump(mode="json")
+        return await build_scenario_snapshot(self._uow, scenario)
 
     async def create_run(self, body: SimulationSessionCreateRequest, user: User) -> SimulationSessionResponse:
         """Create a new simulation run with frozen scenario and LLM configuration snapshots."""

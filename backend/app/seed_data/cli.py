@@ -1,7 +1,10 @@
 """Idempotent CLI entrypoint for seeding reference data."""
 
 from app.core.logging import logger
-from app.seed_data.agent_personality_seed_data import seed_agent_personality_data
+from app.seed_data.agent_personality_seed_data import (
+    prune_legacy_agent_personalities,
+    seed_agent_personality_data,
+)
 from app.seed_data.agent_seed_data import seed_agent_data
 from app.seed_data.agent_voice_seed_data import seed_agent_voice_data
 from app.seed_data.avatar_seed_data import seed_avatar_data
@@ -18,6 +21,7 @@ def seed_all() -> None:
     seed_agent_voice_data()
     seed_avatar_data()
     seed_agent_data()
+    prune_legacy_agent_personalities()
     seed_feedback_data()
     seed_llm_data()
     logger.info("seed_completed")

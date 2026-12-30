@@ -1,0 +1,44 @@
+<section class="whiteboard-shell" aria-label="Interactive shared whiteboard">
+  <app-whiteboard-toolbar
+    [(activeTool)]="activeTool"
+    [(activePenColor)]="activePenColor"
+    [boardVersion]="viewState().boardVersion"
+    [canUndo]="viewState().canUndo"
+    [canRedo]="viewState().canRedo"
+    [disabled]="disabled()"
+    (action)="onToolbarAction($event)"
+  />
+
+  @if (viewState().conflictNotice) {
+    <div class="conflict-banner" role="alert">
+      <mat-icon>sync_problem</mat-icon>
+      <span>{{ viewState().conflictNotice }}</span>
+    </div>
+  }
+
+  <div class="stage-frame">
+    <div #stageHost class="stage-host" data-testid="whiteboard-stage"></div>
+  </div>
+
+  @if (elements().length > 0) {
+    <div class="element-chips" role="group" aria-label="Whiteboard elements keyboard controls">
+      @for (el of elements(); track el.id) {
+        <button
+          type="button"
+          class="element-chip"
+          [class.pinned]="focusedElementId() === el.id"
+          [attr.aria-pressed]="focusedElementId() === el.id"
+          [disabled]="disabled()"
+          [attr.data-testid]="'board-element-' + el.id"
+          (click)="onKeyboardElementAction(el.id)"
+        >
+          {{ el.params?.label || el.id }}
+        </button>
+      }
+    </div>
+  }
+
+  <p class="sr-narrator" role="status" aria-live="polite" data-testid="whiteboard-narrator">
+    {{ statusSummary() }}
+  </p>
+</section>

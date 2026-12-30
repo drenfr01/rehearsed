@@ -1,6 +1,6 @@
 import { Injectable, InjectionToken, inject } from '@angular/core';
-import { extractErrorDetailFromText } from '@core/utils/http-error.util';
 import { readStorageString } from '@core/utils/chat-graph.util';
+import { extractErrorDetailFromText } from '@core/utils/http-error.util';
 import { Observable } from 'rxjs';
 
 export interface SseEvent<T = Record<string, unknown>> {
@@ -12,6 +12,7 @@ export class SseHttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly detail?: unknown,
   ) {
     super(message);
     this.name = 'SseHttpError';
@@ -93,6 +94,23 @@ function extractSseBlocks(buffer: string, flush: boolean): ParsedBlockResult {
   return { events, remainder };
 }
 
+function extractErrorPayload(bodyText: string): { message: string; detail?: unknown } {
+  const message = extractErrorDetailFromText(bodyText);
+  if (!bodyText) return { message: '' };
+  try {
+    const parsed = JSON.parse(bodyText) as { detail?: unknown };
+    if (parsed.detail && typeof parsed.detail === 'object' && !Array.isArray(parsed.detail)) {
+      const nested = parsed.detail as { message?: unknown };
+      return {
+        message: typeof nested.message === 'string' ? nested.message : message,
+        detail: parsed.detail,
+      };
+    }
+    return { message, detail: parsed.detail };
+  } catch {
+    return { message };
+  }
+}
 @Injectable({
   providedIn: 'root',
 })
@@ -163,19 +181,23 @@ export class SseClient {
   }
 
   private async mapHttpError(response: Response): Promise<SseHttpError> {
-    const detail = extractErrorDetailFromText(await response.text());
+    const { message, detail } = extractErrorPayload(await response.text());
     switch (response.status) {
       case 401:
         this.authConfig.onUnauthorized();
-        return new SseHttpError(401, 'Session expired. Please sign in again.');
+        return new SseHttpError(401, 'Session expired. Please sign in again.', detail);
       case 403:
-        return new SseHttpError(403, 'Access denied to this classroom session.');
+        return new SseHttpError(403, 'Access denied to this classroom session.', detail);
       case 409:
-        return new SseHttpError(409, detail || 'Turn conflict. Please retry.');
+        return new SseHttpError(409, message || 'Turn conflict. Please retry.', detail);
       case 429:
-        return new SseHttpError(429, 'Too many requests. Please wait a moment and try again.');
+        return new SseHttpError(
+          429,
+          'Too many requests. Please wait a moment and try again.',
+          detail,
+        );
       default:
-        return new SseHttpError(response.status, detail || 'Stream request failed.');
+        return new SseHttpError(response.status, message || 'Stream request failed.', detail);
     }
   }
 

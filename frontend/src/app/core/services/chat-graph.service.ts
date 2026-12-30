@@ -11,9 +11,11 @@ import {
   SseTurnEvent,
   SummaryFeedbackResponse,
 } from '@core/models/chat-graph.model';
+import { WhiteboardTurnPayload } from '@core/models/whiteboard.model';
 import { ClassroomAudioService } from '@core/services/classroom-audio.service';
 import { DEFAULT_PCM_SAMPLE_RATE } from '@core/services/pcm-audio-player.service';
-import { SseClient, SseEvent } from '@core/services/sse-client.service';
+import { SseClient, SseEvent, SseHttpError } from '@core/services/sse-client.service';
+import { WhiteboardService } from '@core/services/whiteboard.service';
 import { base64ToUint8Array, blobToBase64 } from '@core/utils/base64.util';
 import {
   applyStudentResponseToMessages,
@@ -29,6 +31,7 @@ import {
   writeStorageJson,
   writeStorageString,
 } from '@core/utils/chat-graph.util';
+import { isWhiteboardConflictDetail } from '@core/utils/whiteboard.util';
 import { Observable, catchError, finalize, from, map, of, switchMap, tap, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 
@@ -41,6 +44,7 @@ export class ChatGraphService {
   private readonly httpClient = inject(HttpClient);
   private readonly sseClient = inject(SseClient);
   private readonly classroomAudio = inject(ClassroomAudioService);
+  private readonly whiteboardService = inject(WhiteboardService);
 
   private readonly GRAPH_MESSAGES_KEY = 'chat_graph_messages';
   private readonly INLINE_FEEDBACK_KEY = 'chat_inline_feedback';
@@ -94,6 +98,7 @@ export class ChatGraphService {
     teacherText: string,
     targetAgentId: string | null = null,
     scenarioId?: number,
+    whiteboardPayload?: WhiteboardTurnPayload,
   ): Observable<SseEvent> {
     const trimmed = teacherText.trim();
     if (!trimmed) {
@@ -105,6 +110,7 @@ export class ChatGraphService {
           teacher_text: trimmed,
           target_agent_id: targetAgentId,
           include_audio: true,
+          ...(whiteboardPayload ?? {}),
         }),
       ),
     );
@@ -114,6 +120,7 @@ export class ChatGraphService {
     audioBlob: Blob,
     targetAgentId: string | null = null,
     scenarioId?: number,
+    whiteboardPayload?: WhiteboardTurnPayload,
   ): Observable<SseEvent> {
     if (audioBlob.size === 0) {
       return throwError(() => new Error('Audio recording is empty.'));
@@ -132,6 +139,7 @@ export class ChatGraphService {
                 audio_mime_type: normalizedMime,
                 target_agent_id: targetAgentId,
                 include_audio: true,
+                ...(whiteboardPayload ?? {}),
               },
               audioBlob,
             ),
@@ -160,6 +168,7 @@ export class ChatGraphService {
   resetGraphMessages(): void {
     this.pendingInitialPrompt = null;
     this.classroomAudio.clearCache();
+    this.whiteboardService.reset();
     this.activeRunId.set(null);
     this.graphMessages.set([]);
     this.inlineFeedback.set([]);
@@ -230,6 +239,13 @@ export class ChatGraphService {
         }
       }),
       catchError((err: unknown) => {
+        if (
+          err instanceof SseHttpError &&
+          err.status === 409 &&
+          isWhiteboardConflictDetail(err.detail)
+        ) {
+          this.whiteboardService.reconcileConflict(err.detail);
+        }
         this.clearUnresolvedPlaceholder(turnId);
         return throwError(() => err);
       }),
@@ -259,6 +275,12 @@ export class ChatGraphService {
           applyStudentResponseToMessages(messages, event.data),
         );
         break;
+      case SSE_EVENT_TYPES.WHITEBOARD_UPDATE:
+        this.whiteboardService.applyServerUpdate(event.data);
+        break;
+      case SSE_EVENT_TYPES.WHITEBOARD_CONFLICT:
+        this.whiteboardService.reconcileConflict(event.data);
+        break;
       case SSE_EVENT_TYPES.STUDENT_AUDIO_CHUNK:
         if (event.data.audio_base64) {
           this.classroomAudio.appendPcmChunk(
@@ -287,6 +309,7 @@ export class ChatGraphService {
         this.feedbackStatus.set('ready');
         break;
       case SSE_EVENT_TYPES.GUARDRAIL_BLOCKED:
+        this.whiteboardService.syncBoardVersion(event.data.board_version);
         this.classroomAudio.discardPendingPcm(event.data.turn_id);
         this.graphMessages.update((messages) => removeTurnMessages(messages, event.data.turn_id));
         this.feedbackStatus.set('failed');
@@ -296,12 +319,14 @@ export class ChatGraphService {
         this.warnings.update((items) => [...items, event.data.message]);
         break;
       case SSE_EVENT_TYPES.ERROR:
+        this.whiteboardService.syncBoardVersion(event.data.board_version);
         this.classroomAudio.discardPendingPcm(event.data.turn_id);
         this.clearUnresolvedPlaceholder(event.data.turn_id);
         this.feedbackStatus.set('failed');
         this.warnings.update((items) => [...items, event.data.message]);
         break;
       case SSE_EVENT_TYPES.DONE:
+        this.whiteboardService.syncBoardVersion(event.data.board_version);
         if (this.classroomAudio.commitPcmChunks(event.data.turn_id)) {
           this.graphMessages.update((messages) =>
             markMessageHasAudio(messages, event.data.turn_id),

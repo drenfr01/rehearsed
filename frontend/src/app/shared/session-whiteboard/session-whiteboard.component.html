@@ -1,0 +1,9 @@
+<app-whiteboard
+  [viewState]="viewState()"
+  [elements]="elements()"
+  [freehandStrokes]="freehandStrokes()"
+  [focusedElementId]="focusedElementId()"
+  [disabled]="disabled()"
+  [studentColors]="studentColorMap()"
+  (action)="onAction($event)"
+/>

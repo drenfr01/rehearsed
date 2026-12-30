@@ -5,6 +5,10 @@ import type {
   SimulationSessionResponse,
   SummaryFeedbackResponse,
 } from '@core/api';
+import type {
+  WhiteboardConflictDetail,
+  WhiteboardUpdateEventPayload,
+} from '@core/models/whiteboard.model';
 
 export type {
   SessionSummaryFeedbackResponse,
@@ -32,6 +36,8 @@ export const SSE_EVENT_TYPES = {
   UTTERANCE_TRANSCRIBED: 'utterance_transcribed',
   STUDENT_TEXT_DELTA: 'student_text_delta',
   STUDENT_RESPONSE: 'student_response',
+  WHITEBOARD_UPDATE: 'whiteboard_update',
+  WHITEBOARD_CONFLICT: 'whiteboard_conflict',
   STUDENT_AUDIO_CHUNK: 'student_audio_chunk',
   STUDENT_AUDIO: 'student_audio',
   INLINE_FEEDBACK: 'inline_feedback',
@@ -118,6 +124,8 @@ export type SseTurnEvent =
   | { event: typeof SSE_EVENT_TYPES.UTTERANCE_TRANSCRIBED; data: UtteranceTranscribedPayload }
   | { event: typeof SSE_EVENT_TYPES.STUDENT_TEXT_DELTA; data: StudentTextDeltaPayload }
   | { event: typeof SSE_EVENT_TYPES.STUDENT_RESPONSE; data: StudentResponsePayload }
+  | { event: typeof SSE_EVENT_TYPES.WHITEBOARD_UPDATE; data: WhiteboardUpdateEventPayload }
+  | { event: typeof SSE_EVENT_TYPES.WHITEBOARD_CONFLICT; data: WhiteboardConflictDetail }
   | { event: typeof SSE_EVENT_TYPES.STUDENT_AUDIO_CHUNK; data: StudentAudioChunkPayload }
   | { event: typeof SSE_EVENT_TYPES.STUDENT_AUDIO; data: StudentAudioPayload }
   | { event: typeof SSE_EVENT_TYPES.INLINE_FEEDBACK; data: InlineFeedbackPayload }

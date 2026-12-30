@@ -83,6 +83,16 @@
                 >
                   End
                 </button>
+                @if (activeRunId()) {
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    (click)="onExportZip()"
+                    [disabled]="isLoading()"
+                  >
+                    Export ZIP
+                  </button>
+                }
               </div>
             </div>
           </div>
@@ -173,38 +183,54 @@
           </div>
         </div>
 
+        <!-- Whiteboard Panel (feature-flagged per scenario) -->
+        @if (whiteboardEnabled()) {
+          <div class="whiteboard-column">
+            <app-session-whiteboard
+              [runId]="activeRunId()"
+              [students]="agents()"
+              [disabled]="isLoading()"
+              (loadFailed)="onWhiteboardLoadError($event)"
+            />
+          </div>
+        }
+
         <!-- Right Column: Immediate Feedback -->
-        <div class="feedback-column">
-          <div class="feedback-header">
-            <mat-icon class="feedback-icon">feedback</mat-icon>
-            <h3>Immediate Feedback</h3>
-          </div>
-          <div class="feedback-content" #feedbackContainer aria-live="polite">
-            @if (inlineFeedback().length > 0) {
-              @for (feedback of inlineFeedback(); track $index) {
-                <div class="feedback-item">
-                  <div class="feedback-text">{{ feedback }}</div>
+        @if (inlineFeedbackEnabled()) {
+          <div class="feedback-column">
+            <div class="feedback-header">
+              <mat-icon class="feedback-icon">feedback</mat-icon>
+              <h3>Immediate Feedback</h3>
+            </div>
+            <div class="feedback-content" #feedbackContainer aria-live="polite">
+              @if (inlineFeedback().length > 0) {
+                @for (feedback of inlineFeedback(); track $index) {
+                  <div class="feedback-item">
+                    <div class="feedback-text">{{ feedback }}</div>
+                  </div>
+                }
+                @if (isFeedbackPending()) {
+                  <div class="feedback-item feedback-pending-item" role="status">
+                    <mat-icon class="feedback-pending-icon hourglass-icon"
+                      >hourglass_empty</mat-icon
+                    >
+                    <span class="feedback-text">Generating feedback...</span>
+                  </div>
+                }
+              } @else if (isFeedbackPending()) {
+                <div class="no-feedback feedback-loading" role="status">
+                  <mat-icon class="empty-feedback-icon hourglass-icon">hourglass_empty</mat-icon>
+                  <p>Generating feedback...</p>
+                </div>
+              } @else {
+                <div class="no-feedback">
+                  <mat-icon class="empty-feedback-icon">info_outline</mat-icon>
+                  <p>Let's get started with opening up the discussion.</p>
                 </div>
               }
-              @if (isFeedbackPending()) {
-                <div class="feedback-item feedback-pending-item" role="status">
-                  <mat-icon class="feedback-pending-icon hourglass-icon">hourglass_empty</mat-icon>
-                  <span class="feedback-text">Generating feedback...</span>
-                </div>
-              }
-            } @else if (isFeedbackPending()) {
-              <div class="no-feedback feedback-loading" role="status">
-                <mat-icon class="empty-feedback-icon hourglass-icon">hourglass_empty</mat-icon>
-                <p>Generating feedback...</p>
-              </div>
-            } @else {
-              <div class="no-feedback">
-                <mat-icon class="empty-feedback-icon">info_outline</mat-icon>
-                <p>Let's get started with opening up the discussion.</p>
-              </div>
-            }
+            </div>
           </div>
-        </div>
+        }
       </div>
     </mat-card-content>
   </mat-card>

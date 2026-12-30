@@ -74,8 +74,8 @@ class VoicePreviewRequest(BaseModel):
         max_length=500,
     )
     style: str = Field(
-        default="Speak naturally as a curious middle school student in a classroom discussion.",
-        description="Delivery style metadata passed via speech_metadata.style",
+        default="",
+        description="Optional delivery style metadata passed via speech_metadata.style (blank preserves custom voice accent)",
         max_length=300,
     )
 

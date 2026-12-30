@@ -191,7 +191,7 @@ class Settings:
         self.TTS_MODEL = os.getenv("TTS_MODEL", "gemini-3.8-flash-lite-tts")
         self.TTS_VOICE_DESIGN_MODEL = os.getenv("TTS_VOICE_DESIGN_MODEL", "gemini-3.8-flash-tts")
         self.TTS_LOCATION = os.getenv("TTS_LOCATION", "global")
-        self.TTS_LANGUAGE_CODE = os.getenv("TTS_LANGUAGE_CODE", "en-US")
+        self.TTS_LANGUAGE_CODE = os.getenv("TTS_LANGUAGE_CODE", "")
 
         # ADK Orchestrator Configuration
         self.ORCHESTRATOR_BACKEND: OrchestratorBackend = OrchestratorBackend(

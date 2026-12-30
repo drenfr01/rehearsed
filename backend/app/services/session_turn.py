@@ -16,6 +16,7 @@ from app.schemas.simulation import SessionTurnRequest
 from app.services.database.base import DatabaseService
 from app.services.database.simulation_session import TurnLeaseResult, TurnLeaseState
 from app.services.gemini_text_to_speech import PCM_SAMPLE_RATE_HZ
+from app.services.voice_design import is_custom_voice_id
 
 SSE_HEARTBEAT = ": keep-alive\n\n"
 _TTS_VOICE_PROMPT = "Speak naturally as a curious middle school student in a classroom discussion."
@@ -148,9 +149,12 @@ class _StreamingTtsCoordinator:
             yield item
 
     async def _run_synthesis(self) -> None:
+        # Custom Voice Design personas already encode accent and cadence; the generic style
+        # prompt overrides them in Gemini 3.8 TTS, so omit it unless a per-turn style is set.
+        voice_prompt = "" if is_custom_voice_id(self._voice_name) else _TTS_VOICE_PROMPT
         try:
             async for chunk in self._tts_service.synthesize_stream(
-                prompt=_TTS_VOICE_PROMPT,
+                prompt=voice_prompt,
                 text_stream=self._iter_text(),
                 voice_name=self._voice_name,
                 model_name=self._model_name,

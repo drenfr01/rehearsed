@@ -2476,8 +2476,8 @@
         "description": "Request payload to audition an agent voice on a sample classroom utterance.",
         "properties": {
           "style": {
-            "default": "Speak naturally as a curious middle school student in a classroom discussion.",
-            "description": "Delivery style metadata passed via speech_metadata.style",
+            "default": "",
+            "description": "Optional delivery style metadata passed via speech_metadata.style (blank preserves custom voice accent)",
             "maxLength": 300,
             "title": "Style",
             "type": "string"

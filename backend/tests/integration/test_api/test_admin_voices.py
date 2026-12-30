@@ -118,6 +118,7 @@ class TestAdminVoicesAPI:
             assert decoded[8:12] == b"WAVE"
             fake_tts.synthesize.assert_awaited_once()
             assert fake_tts.synthesize.call_args.kwargs["voice_name"] == "voice_ash_persona_42"
+            assert fake_tts.synthesize.call_args.kwargs["prompt"] == ""
 
             delete_resp = await async_client.delete(
                 f"/api/v1/admin/voices/{created['id']}",

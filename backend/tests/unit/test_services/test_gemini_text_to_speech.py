@@ -44,6 +44,7 @@ class TestGeminiTextToSpeech:
     def test_defaults_target_gemini_38_flash_lite_tts_on_global(self):
         assert settings.TTS_MODEL == "gemini-3.8-flash-lite-tts"
         assert settings.TTS_LOCATION == "global"
+        assert settings.TTS_LANGUAGE_CODE == ""
 
     def test_initialization_and_injected_client(self):
         default_service = GeminiTextToSpeech()
@@ -85,8 +86,18 @@ class TestGeminiTextToSpeech:
         assert part.speech_metadata == types.SpeechMetadata(style="Speak naturally")
         config = call.kwargs["config"]
         assert config.response_modalities == ["AUDIO"]
-        assert config.speech_config.language_code == settings.TTS_LANGUAGE_CODE
+        assert config.speech_config.language_code is None
         assert config.speech_config.voice_config.prebuilt_voice_config.voice_name == "Aoede"
+
+    async def test_synthesize_async_respects_explicit_language_code(self, monkeypatch):
+        monkeypatch.setattr(settings, "TTS_LANGUAGE_CODE", "en-GB")
+        fake_client = _make_fake_genai_client(generate_content=lambda **_kw: _audio_chunk(b"pcm"))
+        service = GeminiTextToSpeech(genai_client=fake_client)
+
+        await service.synthesize_async(prompt="", text="Quite right.", voice_name="voice_custom_uk_01")
+
+        config = fake_client.aio.models.generate_content.call_args.kwargs["config"]
+        assert config.speech_config.language_code == "en-GB"
 
     async def test_synthesize_async_skips_rpc_on_blank_text_and_supports_custom_model(self):
         fake_client = _make_fake_genai_client(generate_content=lambda **_kw: _audio_chunk(b"pcm"))

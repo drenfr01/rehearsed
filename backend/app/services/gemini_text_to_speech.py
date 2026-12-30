@@ -76,12 +76,17 @@ def _build_voice_config(voice_name: str) -> types.VoiceConfig:
     )
 
 
-def _build_tts_config(voice_name: str, *, language_code: str) -> types.GenerateContentConfig:
-    """Build a ``GenerateContentConfig`` requesting 24 kHz mono PCM audio for ``voice_name``."""
+def _build_tts_config(voice_name: str, *, language_code: str | None = None) -> types.GenerateContentConfig:
+    """Build a ``GenerateContentConfig`` requesting 24 kHz mono PCM audio for ``voice_name``.
+
+    Omits ``language_code`` when blank so Gemini 3.8 TTS auto-detects language and
+    preserves custom Voice Design accents instead of pulling them toward a default locale.
+    """
+    resolved_language = language_code.strip() if language_code and language_code.strip() else None
     return types.GenerateContentConfig(
         response_modalities=["AUDIO"],
         speech_config=types.SpeechConfig(
-            language_code=language_code,
+            language_code=resolved_language,
             voice_config=_build_voice_config(voice_name),
         ),
     )

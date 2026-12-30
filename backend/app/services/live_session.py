@@ -28,7 +28,7 @@ from app.core.logging import logger
 from app.core.whiteboard.artifacts import save_whiteboard_snapshot
 from app.core.whiteboard.engine import simplify_freehand_strokes
 from app.core.whiteboard.schemas import FreehandStroke, WhiteboardAction
-from app.models.agent import Agent
+from app.models.agent import Agent, AgentVoice, VoiceType
 from app.models.agent_llm_config import AgentType
 from app.models.scenario import Scenario
 from app.models.simulation import OrchestratorBackend, SimulationMode, SimulationSession
@@ -37,6 +37,7 @@ from app.services.database.live_connection import LiveLeaseLimits, LiveLeaseStat
 from app.services.database.simulation_session import TeacherBoardUpdate
 from app.services.database.uow import UnitOfWork
 from app.services.simulation_session_service import build_scenario_snapshot
+from app.services.voice_design import is_custom_voice_id
 from app.services.whiteboard_service import (
     SnapshotDecodeError,
     commit_board_turn_with_payload,
@@ -127,6 +128,20 @@ async def _resolve_or_create_run(
     return created, None, None
 
 
+def _resolve_live_voice_name(agent_voice: AgentVoice | None) -> str:
+    """Resolve a Live-compatible prebuilt voice name, falling back for custom TTS personas."""
+    if agent_voice is None or not agent_voice.voice_name.strip():
+        return _DEFAULT_VOICE
+    voice_name = agent_voice.voice_name.strip()
+    is_custom = agent_voice.voice_type == VoiceType.PROMPTED.value or is_custom_voice_id(voice_name)
+    if not is_custom:
+        return voice_name
+    fallback = (agent_voice.live_fallback_voice_name or "").strip()
+    resolved = fallback if fallback and not is_custom_voice_id(fallback) else _DEFAULT_VOICE
+    logger.info("live_custom_voice_fallback_applied", custom_voice_id=voice_name, fallback_voice=resolved)
+    return resolved
+
+
 def _assemble_spec(
     run: SimulationSession,
     user_id: int,
@@ -137,7 +152,7 @@ def _assemble_spec(
 ) -> LiveSessionSpec:
     """Build an immutable ``LiveSessionSpec`` from validated ORM entities and Live LLM config."""
     personality_desc = agent.agent_personality.personality_description if agent.agent_personality else ""
-    voice_name = agent.voice.voice_name if agent.voice and agent.voice.voice_name else _DEFAULT_VOICE
+    voice_name = _resolve_live_voice_name(agent.voice)
     initial_prompt = (scenario.initial_prompt or "").strip() or _DEFAULT_INITIAL_PROMPT
     system_prompt = build_one_on_one_system_prompt(
         OneOnOnePromptParams(

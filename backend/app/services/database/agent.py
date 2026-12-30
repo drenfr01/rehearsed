@@ -3,7 +3,7 @@
 import uuid
 from typing import Any, cast
 
-from sqlalchemy import asc, or_
+from sqlalchemy import asc, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlmodel import col, select
@@ -11,7 +11,7 @@ from sqlmodel import col, select
 from app.core.logging import logger
 from app.models.agent import Agent, AgentPersonality, AgentVoice
 from app.services.database.exceptions import DuplicateEntityError, EntityNotFoundError
-from app.services.database.params import AgentCreateData, AgentUpdateData
+from app.services.database.params import AgentCreateData, AgentUpdateData, AgentVoiceCreateData
 
 
 def _agent_load_options() -> tuple[Any, Any]:
@@ -73,10 +73,54 @@ class AgentRepository:
         result = await self._session.execute(select(AgentVoice).order_by(asc(col(AgentVoice.voice_name))))
         return list(result.scalars().all())
 
+    async def get_agent_voice(self, voice_id: int) -> AgentVoice | None:
+        """Get an agent voice by primary key."""
+        return await self._session.get(AgentVoice, voice_id)
+
     async def get_agent_voice_by_name(self, voice_name: str) -> AgentVoice | None:
         """Get an agent voice by name."""
         result = await self._session.execute(select(AgentVoice).where(col(AgentVoice.voice_name) == voice_name))
         return result.scalars().first()
+
+    async def create_agent_voice(self, data: AgentVoiceCreateData) -> AgentVoice:
+        """Create a prebuilt or custom agent voice, rejecting duplicate voice identifiers."""
+        existing = await self.get_agent_voice_by_name(data.voice_name)
+        if existing is not None:
+            raise DuplicateEntityError(f"Agent voice '{data.voice_name}' already exists")
+
+        voice = AgentVoice(
+            voice_name=data.voice_name,
+            display_name=data.display_name,
+            voice_type=str(data.voice_type),
+            prompt=data.prompt,
+            base_voice=data.base_voice,
+            gender=data.gender,
+            pitch=str(data.pitch) if data.pitch is not None else None,
+            accent=data.accent,
+            live_fallback_voice_name=data.live_fallback_voice_name,
+        )
+        self._session.add(voice)
+        await self._session.flush()
+        await self._session.refresh(voice)
+        logger.info("agent_voice_created", voice_id=voice.id, voice_name=voice.voice_name, voice_type=voice.voice_type)
+        return voice
+
+    async def count_agents_using_voice(self, voice_id: int) -> int:
+        """Return the number of agents currently referencing ``voice_id``."""
+        statement = select(func.count()).select_from(Agent).where(col(Agent.voice_id) == voice_id)
+        result = await self._session.execute(statement)
+        return int(result.scalar_one())
+
+    async def delete_agent_voice(self, voice_id: int) -> bool:
+        """Delete an agent voice by ID, returning False if missing."""
+        voice = await self._session.get(AgentVoice, voice_id)
+        if voice is None:
+            return False
+
+        await self._session.delete(voice)
+        await self._session.flush()
+        logger.info("agent_voice_deleted", voice_id=voice_id, voice_name=voice.voice_name)
+        return True
 
     # ========== Agent Methods ==========
 

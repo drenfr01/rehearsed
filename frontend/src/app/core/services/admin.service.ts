@@ -8,9 +8,13 @@ import {
   AgentPersonalityUpdate,
   AgentResponse,
   AgentUpdate,
+  AgentVoiceResponse,
   AvatarResponse,
+  CustomVoiceCreateRequest,
+  CustomVoiceCreateResponse,
   DeleteAgentPersonalityResponse,
   DeleteAgentResponse,
+  DeleteAgentVoiceResponse,
   DeleteFeedbackResponse,
   DeleteScenarioResponse,
   DeleteUserResponse,
@@ -22,6 +26,8 @@ import {
   ScenarioUpdateRequest,
   UserCreateWritable,
   UserResponse,
+  VoicePreviewRequest,
+  VoicePreviewResponse,
 } from '@core/api';
 import { environment } from '../../../environments/environment';
 
@@ -203,5 +209,32 @@ export class AdminService {
   /** Delete a feedback configuration. */
   deleteFeedback(feedbackId: number): Observable<DeleteFeedbackResponse> {
     return this.httpClient.delete<DeleteFeedbackResponse>(`${this.baseUrl}/feedback/${feedbackId}`);
+  }
+
+  // ========== Voice Persona Methods ==========
+
+  /** Create a reactive resource for all prebuilt and custom agent voices. */
+  createVoicesResource(): HttpResourceRef<AgentVoiceResponse[]> {
+    return httpResource<AgentVoiceResponse[]>(() => `${this.baseUrl}/voices`, {
+      defaultValue: [],
+    });
+  }
+
+  /** Design or remix a persistent custom voice persona via Vertex AI. */
+  createCustomVoice(data: CustomVoiceCreateRequest): Observable<CustomVoiceCreateResponse> {
+    return this.httpClient.post<CustomVoiceCreateResponse>(`${this.baseUrl}/voices`, data);
+  }
+
+  /** Synthesize a short classroom audition clip for a prebuilt or custom voice. */
+  previewVoice(voiceId: number, data: VoicePreviewRequest): Observable<VoicePreviewResponse> {
+    return this.httpClient.post<VoicePreviewResponse>(
+      `${this.baseUrl}/voices/${voiceId}/preview`,
+      data,
+    );
+  }
+
+  /** Delete an unreferenced custom voice persona. */
+  deleteCustomVoice(voiceId: number): Observable<DeleteAgentVoiceResponse> {
+    return this.httpClient.delete<DeleteAgentVoiceResponse>(`${this.baseUrl}/voices/${voiceId}`);
   }
 }

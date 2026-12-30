@@ -30,7 +30,7 @@ from app.schemas.scenario import (
     ScenarioCreateRequest,
     ScenarioUpdateRequest,
 )
-from app.services.content_service import ContentActor, ContentService
+from app.services.content_service import ContentActor, ContentService, to_agent_voice_response
 from app.services.database.uow import UnitOfWork
 
 router = APIRouter()
@@ -48,7 +48,7 @@ async def get_agent_voices(
 ) -> list[AgentVoiceResponse]:
     """Get all available agent voices."""
     voices = await uow.agents.get_all_agent_voices()
-    return [AgentVoiceResponse(id=v.id, voice_name=v.voice_name) for v in voices if v.id is not None]
+    return [to_agent_voice_response(v) for v in voices if v.id is not None]
 
 
 # ========== Scenario Endpoints ==========

@@ -1,4 +1,4 @@
-"""Lean core protocols for orchestrator and text-to-speech boundaries."""
+"""Lean core protocols for orchestrator, text-to-speech, and voice-design boundaries."""
 
 from collections.abc import AsyncIterator
 from typing import Any, Protocol, runtime_checkable
@@ -27,7 +27,14 @@ class ClassroomOrchestrator(Protocol):
 class TextToSpeech(Protocol):
     """Boundary contract for buffered and streaming speech synthesis."""
 
-    async def synthesize(self, *, prompt: str, text: str, voice_name: str) -> bytes:
+    async def synthesize(
+        self,
+        *,
+        prompt: str,
+        text: str,
+        voice_name: str,
+        model_name: str | None = None,
+    ) -> bytes:
         """Synthesize a complete text utterance into audio bytes."""
         ...
 
@@ -37,6 +44,20 @@ class TextToSpeech(Protocol):
         prompt: str,
         text_stream: AsyncIterator[str],
         voice_name: str,
+        model_name: str | None = None,
     ) -> AsyncIterator[bytes]:
         """Stream synthesized audio bytes as text clauses arrive."""
+        ...
+
+
+@runtime_checkable
+class VoiceDesigner(Protocol):
+    """Boundary contract for creating and deleting persistent custom TTS voice personas."""
+
+    async def create_prompted_voice(self, spec: Any) -> Any:
+        """Create a stored custom voice persona from a natural-language specification."""
+        ...
+
+    async def delete_voice(self, voice_id: str) -> None:
+        """Delete a stored custom voice persona by its provider voice ID."""
         ...

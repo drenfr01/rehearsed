@@ -87,7 +87,12 @@
                   <mat-select formControlName="voice">
                     <mat-option value="">-- No Voice --</mat-option>
                     @for (voice of voices(); track voice.id) {
-                      <mat-option [value]="voice.voice_name">{{ voice.voice_name }}</mat-option>
+                      <mat-option [value]="voice.voice_name">
+                        {{ voice.display_name || voice.voice_name }}
+                        @if (voice.voice_type === 'prompted') {
+                          (Custom)
+                        }
+                      </mat-option>
                     }
                   </mat-select>
                 </mat-form-field>
@@ -167,7 +172,9 @@
 
             <ng-container matColumnDef="voice">
               <th mat-header-cell *matHeaderCellDef>Voice</th>
-              <td mat-cell *matCellDef="let agent">{{ agent.voice || '-' }}</td>
+              <td mat-cell *matCellDef="let agent">
+                {{ voiceLabels().get(agent.voice) || agent.voice || '-' }}
+              </td>
             </ng-container>
 
             <ng-container matColumnDef="created_at">

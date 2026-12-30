@@ -22,7 +22,7 @@ from app.core.adk.orchestrator import ADKClassroomOrchestrator, ADKOrchestratorD
 from app.core.adk.summary_feedback import generate_adk_summary_feedback
 from app.core.config import Environment, settings
 from app.core.logging import logger
-from app.core.protocols import ClassroomOrchestrator, TextToSpeech
+from app.core.protocols import ClassroomOrchestrator, TextToSpeech, VoiceDesigner
 from app.models.scenario import Scenario
 from app.models.session import Session
 from app.models.user import User
@@ -34,6 +34,7 @@ from app.services.database.session import SessionRepository
 from app.services.database.user import UserRepository
 from app.services.gemini_text_to_speech import GeminiTextToSpeech
 from app.services.simulation_session_service import SimulationSessionService
+from app.services.voice_design import GeminiVoiceDesignService
 from app.utils.auth import TokenType, verify_token, verify_token_any_type
 from app.utils.sanitization import sanitize_string
 
@@ -41,6 +42,7 @@ SummaryFeedbackGenerator = Callable[..., Awaitable[SummaryFeedbackResponse | str
 
 # Create singleton instances
 text_to_speech_service = GeminiTextToSpeech()
+voice_designer_service = GeminiVoiceDesignService()
 bearer_security = HTTPBearer()
 optional_bearer_security = HTTPBearer(auto_error=False)
 
@@ -131,9 +133,16 @@ def get_database_service() -> DatabaseService:
     return database_service
 
 
-def get_text_to_speech_service() -> GeminiTextToSpeech:
-    """Get the singleton text-to-speech service instance."""
-    return text_to_speech_service
+def get_text_to_speech_service(request: Request) -> TextToSpeech:
+    """Return the lifespan-managed text-to-speech service or module fallback."""
+    service: TextToSpeech | None = getattr(request.app.state, "tts_service", None)
+    return service if service is not None else text_to_speech_service
+
+
+def get_voice_designer_service(request: Request) -> VoiceDesigner:
+    """Return the lifespan-managed voice design service or module fallback."""
+    service: VoiceDesigner | None = getattr(request.app.state, "voice_designer_service", None)
+    return service if service is not None else voice_designer_service
 
 
 def create_artifact_service() -> BaseArtifactService:

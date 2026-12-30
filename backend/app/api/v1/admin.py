@@ -1,11 +1,24 @@
 """Admin endpoints for user and global content management."""
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+import base64
 
-from app.api.v1.deps import get_content_service, get_current_admin_user, get_uow
+from fastapi import APIRouter, Depends, HTTPException, Request
+from google.genai import _interactions_errors
+from google.genai.errors import APIError
+
+from app.api.v1.deps import (
+    get_content_service,
+    get_current_admin_user,
+    get_text_to_speech_service,
+    get_uow,
+    get_voice_designer_service,
+)
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import logger
+from app.core.protocols import TextToSpeech, VoiceDesigner
+from app.models.agent import VoiceType
+from app.models.agent_llm_config import AgentType
 from app.models.user import User
 from app.schemas.agent import (
     AgentCreate,
@@ -14,8 +27,14 @@ from app.schemas.agent import (
     AgentPersonalityUpdate,
     AgentResponse,
     AgentUpdate,
+    AgentVoiceResponse,
+    CustomVoiceCreateRequest,
+    CustomVoiceCreateResponse,
     DeleteAgentPersonalityResponse,
     DeleteAgentResponse,
+    DeleteAgentVoiceResponse,
+    VoicePreviewRequest,
+    VoicePreviewResponse,
 )
 from app.schemas.auth import DeleteUserResponse, UserCreate, UserResponse
 from app.schemas.feedback import (
@@ -30,8 +49,10 @@ from app.schemas.scenario import (
     ScenarioCreateRequest,
     ScenarioUpdateRequest,
 )
-from app.services.content_service import ContentActor, ContentService
+from app.services.content_service import ContentActor, ContentService, to_agent_voice_response
+from app.services.database.params import AgentVoiceCreateData
 from app.services.database.uow import UnitOfWork
+from app.services.voice_design import VoiceDesignSpec, ensure_wav_bytes, is_custom_voice_id
 from app.utils.auth import TokenType, create_access_token
 from app.utils.sanitization import sanitize_email, validate_password_strength
 
@@ -502,3 +523,179 @@ async def delete_feedback(
     await content.delete_feedback(feedback_id, actor=ContentActor.admin())
     logger.info("admin_deleted_feedback", admin_id=admin_user.id, feedback_id=feedback_id)
     return DeleteFeedbackResponse(message="Feedback deleted successfully")
+
+
+# ========== AgentVoice & Custom Voice Persona Endpoints ==========
+
+
+async def _validate_live_fallback_voice(uow: UnitOfWork, fallback_name: str | None) -> str | None:
+    """Validate that an optional 1-on-1 Live fallback refers to an existing prebuilt voice."""
+    if fallback_name is None or not fallback_name.strip():
+        return None
+    cleaned = fallback_name.strip()
+    voice = await uow.agents.get_agent_voice_by_name(cleaned)
+    if voice is None or voice.voice_type != VoiceType.PREBUILT.value or is_custom_voice_id(voice.voice_name):
+        raise HTTPException(
+            status_code=400, detail=f"Live fallback voice '{cleaned}' must be an existing prebuilt voice"
+        )
+    return voice.voice_name
+
+
+_VOICE_API_ERRORS = (APIError, _interactions_errors.APIError, RuntimeError)
+
+
+def _extract_voice_bad_request_detail(exc: _interactions_errors.BadRequestError) -> str:
+    """Return a clean human-readable message from a Vertex AI Voices 400 error."""
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        error_obj = body.get("error")
+        if isinstance(error_obj, dict) and isinstance(error_obj.get("message"), str):
+            return error_obj["message"]
+        if isinstance(body.get("message"), str):
+            return body["message"]
+    return "Voice generation request was rejected by Vertex AI. Try rephrasing the prompt."
+
+
+async def _cleanup_provider_voice_quietly(voice_designer: VoiceDesigner, voice_id: str) -> None:
+    """Best-effort delete of a freshly created provider voice if DB persistence fails."""
+    try:
+        await voice_designer.delete_voice(voice_id)
+    except _VOICE_API_ERRORS as cleanup_exc:
+        logger.warning("custom_voice_orphan_cleanup_failed", voice_id=voice_id, error=str(cleanup_exc))
+
+
+@router.get("/voices", response_model=list[AgentVoiceResponse])
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["get_all_agent_voices"][0])
+async def list_agent_voices(
+    request: Request,
+    admin_user: User = Depends(get_current_admin_user),
+    uow: UnitOfWork = Depends(get_uow),
+) -> list[AgentVoiceResponse]:
+    """List all prebuilt and custom Voice Design agent voices."""
+    voices = await uow.agents.get_all_agent_voices()
+    return [to_agent_voice_response(v) for v in voices if v.id is not None]
+
+
+@router.post("/voices", response_model=CustomVoiceCreateResponse)
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["create_custom_voice"][0])
+async def create_custom_voice(
+    request: Request,
+    body: CustomVoiceCreateRequest,
+    admin_user: User = Depends(get_current_admin_user),
+    uow: UnitOfWork = Depends(get_uow),
+    voice_designer: VoiceDesigner = Depends(get_voice_designer_service),
+) -> CustomVoiceCreateResponse:
+    """Design or remix a persistent custom voice persona via Vertex AI Voices API."""
+    fallback_voice = await _validate_live_fallback_voice(uow, body.live_fallback_voice_name)
+    spec = VoiceDesignSpec(
+        display_name=body.display_name,
+        prompt=body.prompt,
+        base_voice=body.base_voice,
+        gender=body.gender,
+        pitch=body.pitch,
+        accent=body.accent,
+    )
+    try:
+        designed = await voice_designer.create_prompted_voice(spec)
+    except _interactions_errors.BadRequestError as exc:
+        detail = _extract_voice_bad_request_detail(exc)
+        logger.warning("admin_create_custom_voice_rejected", admin_id=admin_user.id, error=detail)
+        raise HTTPException(status_code=400, detail=detail) from exc
+    except _VOICE_API_ERRORS as exc:
+        logger.error("admin_create_custom_voice_failed", admin_id=admin_user.id, error=str(exc))
+        raise HTTPException(status_code=502, detail="Failed to design custom voice with Vertex AI") from exc
+
+    try:
+        saved = await uow.agents.create_agent_voice(
+            AgentVoiceCreateData(
+                voice_name=designed.voice_id,
+                display_name=body.display_name.strip(),
+                voice_type=VoiceType.PROMPTED,
+                prompt=body.prompt.strip(),
+                base_voice=body.base_voice.strip() if body.base_voice and body.base_voice.strip() else None,
+                gender=body.gender.strip() if body.gender and body.gender.strip() else None,
+                pitch=body.pitch,
+                accent=body.accent.strip() if body.accent and body.accent.strip() else None,
+                live_fallback_voice_name=fallback_voice,
+            )
+        )
+    except Exception:
+        await _cleanup_provider_voice_quietly(voice_designer, designed.voice_id)
+        raise
+
+    logger.info(
+        "admin_created_custom_voice", admin_id=admin_user.id, voice_id=saved.id, provider_voice_id=saved.voice_name
+    )
+    base = to_agent_voice_response(saved)
+    return CustomVoiceCreateResponse(
+        **base.model_dump(),
+        sample_audio_base64=designed.sample_audio_base64,
+        sample_audio_mime_type=designed.sample_audio_mime_type,
+    )
+
+
+@router.post("/voices/{voice_id}/preview", response_model=VoicePreviewResponse)
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["preview_agent_voice"][0])
+async def preview_agent_voice(
+    request: Request,
+    voice_id: int,
+    body: VoicePreviewRequest,
+    admin_user: User = Depends(get_current_admin_user),
+    uow: UnitOfWork = Depends(get_uow),
+    tts_service: TextToSpeech = Depends(get_text_to_speech_service),
+) -> VoicePreviewResponse:
+    """Synthesize a short classroom audition sample for any prebuilt or custom voice."""
+    voice = await uow.agents.get_agent_voice(voice_id)
+    if voice is None:
+        raise HTTPException(status_code=404, detail="Agent voice not found")
+    tts_model_name = await uow.agent_llm_config.get_model_name_for_agent(AgentType.TTS)
+    try:
+        raw_audio = await tts_service.synthesize(
+            prompt=body.style,
+            text=body.text,
+            voice_name=voice.voice_name,
+            model_name=tts_model_name,
+        )
+    except (APIError, RuntimeError) as exc:
+        logger.error("admin_preview_voice_failed", admin_id=admin_user.id, voice_id=voice_id, error=str(exc))
+        raise HTTPException(status_code=502, detail="Failed to synthesize voice preview") from exc
+
+    wav_audio = ensure_wav_bytes(raw_audio)
+    return VoicePreviewResponse(
+        audio_base64=base64.b64encode(wav_audio).decode("ascii"),
+        mime_type="audio/wav",
+    )
+
+
+@router.delete("/voices/{voice_id}", response_model=DeleteAgentVoiceResponse)
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["delete_custom_voice"][0])
+async def delete_custom_voice(
+    request: Request,
+    voice_id: int,
+    admin_user: User = Depends(get_current_admin_user),
+    uow: UnitOfWork = Depends(get_uow),
+    voice_designer: VoiceDesigner = Depends(get_voice_designer_service),
+) -> DeleteAgentVoiceResponse:
+    """Delete an unreferenced custom voice persona from Vertex AI and the database."""
+    voice = await uow.agents.get_agent_voice(voice_id)
+    if voice is None:
+        raise HTTPException(status_code=404, detail="Agent voice not found")
+    if voice.voice_type != VoiceType.PROMPTED.value:
+        raise HTTPException(status_code=400, detail="Prebuilt system voices cannot be deleted")
+    assigned_count = await uow.agents.count_agents_using_voice(voice_id)
+    if assigned_count > 0:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Voice is currently assigned to {assigned_count} agent(s); reassign them before deleting",
+        )
+    try:
+        await voice_designer.delete_voice(voice.voice_name)
+    except _VOICE_API_ERRORS as exc:
+        logger.error("admin_delete_custom_voice_failed", admin_id=admin_user.id, voice_id=voice_id, error=str(exc))
+        raise HTTPException(status_code=502, detail="Failed to delete custom voice from Vertex AI") from exc
+
+    await uow.agents.delete_agent_voice(voice_id)
+    logger.info(
+        "admin_deleted_custom_voice", admin_id=admin_user.id, voice_id=voice_id, provider_voice_id=voice.voice_name
+    )
+    return DeleteAgentVoiceResponse(message="Custom voice deleted successfully")

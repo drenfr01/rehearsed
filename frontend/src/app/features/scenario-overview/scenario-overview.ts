@@ -18,6 +18,7 @@ import { ScenarioService } from '@core/services/scenario.service';
 import { extractHttpErrorMessage } from '@core/utils/http-error.util';
 import { safeResourceValue } from '@core/utils/resource.util';
 import { AvatarUrlPipe } from '@shared/pipes/avatar-url.pipe';
+import { MarkdownPipe } from '@shared/pipes/markdown.pipe';
 import { finalize } from 'rxjs';
 
 @Component({
@@ -30,6 +31,7 @@ import { finalize } from 'rxjs';
     MatIconModule,
     RouterModule,
     AvatarUrlPipe,
+    MarkdownPipe,
   ],
   templateUrl: './scenario-overview.html',
   styleUrl: './scenario-overview.css',

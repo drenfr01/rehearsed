@@ -177,9 +177,10 @@ def get_classroom_orchestrator(
 
 
 def get_live_orchestrator(websocket: WebSocket) -> ADKLiveOrchestrator:
-    """Provide an ADK Live orchestrator sharing the lifespan-managed session service."""
+    """Provide an ADK Live orchestrator sharing lifespan-managed session and GenAI singletons."""
     session_service = _get_adk_session_service(websocket.app.state)
-    return ADKLiveOrchestrator(session_service=session_service)
+    live_client = getattr(websocket.app.state, "live_genai_client", None)
+    return ADKLiveOrchestrator(session_service=session_service, live_client=live_client)
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,7 +222,7 @@ async def _lookup_auth_context_for_claim(db: DatabaseService, subject: str, toke
     return None
 
 
-async def _resolve_auth_context_from_token(db: DatabaseService, raw_token: str) -> AuthContext | None:
+async def resolve_auth_context_from_token(db: DatabaseService, raw_token: str) -> AuthContext | None:
     """Verify any supported JWT and resolve its AuthContext, returning None for invalid tokens."""
     try:
         token = sanitize_string(raw_token)
@@ -289,7 +290,7 @@ async def get_current_auth_context(
     db: DatabaseService = Depends(get_database_service),
 ) -> AuthContext:
     """Resolve an AuthContext from either a user token or a session token in a short-lived session."""
-    auth_context = await _resolve_auth_context_from_token(db, credentials.credentials)
+    auth_context = await resolve_auth_context_from_token(db, credentials.credentials)
     if auth_context is None:
         raise unauthorized_exception()
     return auth_context

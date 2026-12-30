@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from google import genai
 from google.adk.agents import LiveRequestQueue, LlmAgent
 from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.apps.app import App
@@ -16,11 +17,12 @@ from google.adk.runners import Runner
 from google.adk.sessions import BaseSessionService
 from google.genai import types
 
-from app.core.adk.models import ConfiguredGemini
+from app.core.adk.models import ConfiguredGemini, build_thinking_config
 from app.core.adk.orchestrator import ADK_APP_NAME
 from app.core.adk.telemetry import adk_trace_context
 from app.core.config import GeminiLiveBackend, settings
 from app.core.logging import logger
+from app.models.agent_llm_config import ThinkingLevel
 
 _NON_IDENT_RE = re.compile(r"[^a-zA-Z0-9_]+")
 LiveModelFactory = Callable[[], BaseLlm]
@@ -50,9 +52,10 @@ class LiveOutboundFrame:
     audio_bytes: bytes | None = None
     json_payload: dict[str, Any] | None = None
     resumption_handle: str | None = None
+    is_conversation_activity: bool = False
 
 
-def _safe_agent_name(raw_name: str) -> str:
+def safe_agent_name(raw_name: str) -> str:
     """Sanitize a student display name into a valid ADK agent identifier."""
     cleaned = _NON_IDENT_RE.sub("_", raw_name.strip()).strip("_").lower()
     if not cleaned:
@@ -62,9 +65,9 @@ def _safe_agent_name(raw_name: str) -> str:
     return cleaned
 
 
-def _default_live_model_factory() -> BaseLlm:
-    """Build the default ``ConfiguredGemini`` model for 1-on-1 Live sessions."""
-    return ConfiguredGemini.for_live()
+def _build_default_model_factory(live_client: genai.Client | None) -> LiveModelFactory:
+    """Return a model factory reusing a lifespan-shared ``genai.Client`` when available."""
+    return lambda: ConfiguredGemini.for_live(client=live_client)
 
 
 def build_live_run_config(
@@ -109,30 +112,60 @@ def _extract_content_frames(event: Event, *, has_output_tx: bool) -> list[LiveOu
     if event.content is None or not event.content.parts:
         return []
     frames: list[LiveOutboundFrame] = []
+    is_final = not bool(event.partial)
     for part in event.content.parts:
         inline_data = part.inline_data
         if inline_data is not None and inline_data.data:
-            frames.append(LiveOutboundFrame(audio_bytes=inline_data.data))
+            frames.append(LiveOutboundFrame(audio_bytes=inline_data.data, is_conversation_activity=True))
         if not has_output_tx and part.text and not getattr(part, "thought", False):
-            frames.append(LiveOutboundFrame(json_payload={"type": "transcript_agent", "text": part.text}))
+            frames.append(
+                LiveOutboundFrame(
+                    json_payload={"type": "transcript_agent", "text": part.text, "is_final": is_final},
+                    is_conversation_activity=True,
+                )
+            )
+    return frames
+
+
+def _extract_transcription_frames(event: Event) -> list[LiveOutboundFrame]:
+    """Translate input and output audio transcription events preserving ``is_final``."""
+    frames: list[LiveOutboundFrame] = []
+    input_tx = event.input_transcription
+    if input_tx and input_tx.text:
+        frames.append(
+            LiveOutboundFrame(
+                json_payload={
+                    "type": "transcript_user",
+                    "text": input_tx.text,
+                    "is_final": bool(input_tx.finished),
+                },
+                is_conversation_activity=True,
+            )
+        )
+    output_tx = event.output_transcription
+    if output_tx and output_tx.text:
+        frames.append(
+            LiveOutboundFrame(
+                json_payload={
+                    "type": "transcript_agent",
+                    "text": output_tx.text,
+                    "is_final": bool(output_tx.finished),
+                },
+                is_conversation_activity=True,
+            )
+        )
     return frames
 
 
 def _extract_control_frames(event: Event) -> list[LiveOutboundFrame]:
-    """Translate transcription, barge-in, turn-complete, resumption, and error metadata."""
-    frames: list[LiveOutboundFrame] = []
-    if event.input_transcription and event.input_transcription.text:
-        frames.append(
-            LiveOutboundFrame(json_payload={"type": "transcript_user", "text": event.input_transcription.text})
-        )
-    if event.output_transcription and event.output_transcription.text:
-        frames.append(
-            LiveOutboundFrame(json_payload={"type": "transcript_agent", "text": event.output_transcription.text})
-        )
+    """Translate transcription, barge-in, turn-complete, resumption, VAD, and error metadata."""
+    frames = _extract_transcription_frames(event)
     if event.interrupted:
-        frames.append(LiveOutboundFrame(json_payload={"type": "interrupted"}))
+        frames.append(LiveOutboundFrame(json_payload={"type": "interrupted"}, is_conversation_activity=True))
     if event.turn_complete:
-        frames.append(LiveOutboundFrame(json_payload={"type": "turn_complete"}))
+        frames.append(LiveOutboundFrame(json_payload={"type": "turn_complete"}, is_conversation_activity=True))
+    if event.voice_activity is not None:
+        frames.append(LiveOutboundFrame(is_conversation_activity=True))
     update = event.live_session_resumption_update
     if update is not None and update.new_handle:
         frames.append(
@@ -140,10 +173,6 @@ def _extract_control_frames(event: Event) -> list[LiveOutboundFrame]:
                 json_payload={"type": "resumption_update", "resumable": bool(update.resumable)},
                 resumption_handle=update.new_handle,
             )
-        )
-    if event.go_away is not None:
-        frames.append(
-            LiveOutboundFrame(json_payload={"type": "go_away", "time_left": str(event.go_away.time_left or "")})
         )
     if event.error_message:
         frames.append(LiveOutboundFrame(json_payload={"type": "error", "message": event.error_message}))
@@ -166,11 +195,12 @@ class ADKLiveOrchestrator:
         self,
         *,
         session_service: BaseSessionService,
+        live_client: genai.Client | None = None,
         model_factory: LiveModelFactory | None = None,
     ) -> None:
-        """Initialize the Live orchestrator with shared ADK session storage."""
+        """Initialize the Live orchestrator with shared ADK session storage and GenAI client."""
         self._session_service = session_service
-        self._model_factory = model_factory or _default_live_model_factory
+        self._model_factory = model_factory or _build_default_model_factory(live_client)
 
     async def _ensure_session(self, run_id: str, user_id: int) -> None:
         """Ensure an ADK session exists under ``ADK_APP_NAME`` so summary feedback reads it."""
@@ -196,11 +226,11 @@ class ADKLiveOrchestrator:
             else settings.GEMINI_LIVE_BACKEND == GeminiLiveBackend.VERTEXAI
         )
         agent = LlmAgent(
-            name=_safe_agent_name(spec.agent_name),
+            name=safe_agent_name(spec.agent_name),
             model=live_model,
             static_instruction=spec.system_prompt,
             generate_content_config=types.GenerateContentConfig(
-                thinking_config=types.ThinkingConfig(thinking_budget=0),
+                thinking_config=build_thinking_config(ThinkingLevel.MINIMAL),
             ),
         )
         return App(name=ADK_APP_NAME, root_agent=agent), is_vertexai

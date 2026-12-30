@@ -20,10 +20,10 @@ from slowapi.errors import RateLimitExceeded
 
 from app.api.v1.api import api_router
 from app.api.v1.deps import create_artifact_service, text_to_speech_service
-from app.core.adk.models import build_vertex_client
+from app.core.adk.models import build_live_client, build_vertex_client
 from app.core.adk.session_service import create_adk_session_service
 from app.core.adk.telemetry import setup_adk_telemetry
-from app.core.config import Environment, settings
+from app.core.config import Environment, GeminiLiveBackend, settings
 from app.core.limiter import limiter
 from app.core.logging import logger
 from app.core.metrics import setup_metrics
@@ -43,11 +43,19 @@ langfuse = Langfuse(
 )
 
 
+def _has_live_client_credentials() -> bool:
+    """Return True when the configured Gemini Live backend has credentials available."""
+    if settings.GEMINI_LIVE_BACKEND == GeminiLiveBackend.VERTEXAI:
+        return bool(settings.GOOGLE_CLOUD_PROJECT)
+    return bool(settings.GEMINI_LIVE_API_KEY)
+
+
 async def _init_lifespan_clients(app: FastAPI):
-    """Initialize ADK session service and shared GenAI client once."""
+    """Initialize ADK session service and shared GenAI clients once."""
     app.state.adk_session_service = None
     app.state.adk_engine = None
     app.state.genai_client = None
+    app.state.live_genai_client = None
     if settings.ENVIRONMENT == Environment.TEST:
         return None
     adk_engine = None
@@ -61,6 +69,8 @@ async def _init_lifespan_clients(app: FastAPI):
         app.state.adk_engine = adk_engine
     if settings.GOOGLE_CLOUD_PROJECT:
         app.state.genai_client = build_vertex_client()
+    if _has_live_client_credentials():
+        app.state.live_genai_client = build_live_client()
     return adk_engine
 
 
@@ -94,6 +104,7 @@ async def lifespan(app: FastAPI):
     yield
     await background_task_registry.drain()
     await _close_genai_client(app.state.genai_client)
+    await _close_genai_client(getattr(app.state, "live_genai_client", None))
     if adk_engine is not None:
         await adk_engine.dispose()
     await database_service.dispose_async()

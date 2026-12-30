@@ -183,8 +183,8 @@ describe('GeminiLiveService', () => {
   });
 
   describe('connect', () => {
-    it('sets error when no token exists in localStorage', async () => {
-      await service.connect(1, 'agent-1');
+    it('rejects and sets error when no token exists in localStorage', async () => {
+      await expectAsync(service.connect(1, 'agent-1')).toBeRejectedWithError('Not authenticated');
       expect(service.error()).toBe('Not authenticated');
       expect(service.connectionState()).toBe('error');
       expect(MockWebSocket.instances.length).toBe(0);
@@ -274,6 +274,59 @@ describe('GeminiLiveService', () => {
 
       await expectAsync(p).toBeRejectedWithError('Maximum concurrent live sessions reached');
       expect(service.connectionState()).toBe('error');
+    });
+
+    it('replaces streaming transcript deltas when is_final=true arrives instead of doubling text', async () => {
+      localStorage.setItem('token', 'tok');
+      const p = service.connect(1, 'agent-1');
+      const ws = MockWebSocket.instances[0];
+      ws.emitOpen();
+      ws.emitMessage({ type: 'setup_complete', run_id: 'r1' });
+      await p;
+
+      ws.emitMessage({ type: 'transcript_agent', text: 'Hi ', is_final: false });
+      ws.emitMessage({ type: 'transcript_agent', text: 'teacher!', is_final: false });
+      ws.emitMessage({ type: 'transcript_agent', text: 'Hi teacher!', is_final: true });
+      ws.emitMessage({ type: 'turn_complete' });
+
+      expect(service.transcript().map((e) => `${e.role}:${e.text}`)).toEqual(['agent:Hi teacher!']);
+
+      ws.emitMessage({ type: 'transcript_user', text: 'What is ', is_final: false });
+      ws.emitMessage({ type: 'transcript_user', text: '12 / 3?', is_final: false });
+      ws.emitMessage({ type: 'transcript_user', text: 'What is 12 / 3?', is_final: true });
+      ws.emitMessage({ type: 'turn_complete' });
+
+      expect(service.transcript().map((e) => `${e.role}:${e.text}`)).toEqual([
+        'agent:Hi teacher!',
+        'user:What is 12 / 3?',
+      ]);
+    });
+
+    it('ignores delayed onclose from a previous socket after reconnecting', async () => {
+      localStorage.setItem('token', 'tok');
+      const p1 = service.connect(1, 'agent-1');
+      const ws1 = MockWebSocket.instances[0];
+      // Simulate real browser behavior where close() fires onclose asynchronously.
+      ws1.close = () => {
+        ws1.closed = true;
+        ws1.readyState = MockWebSocket.CLOSED;
+      };
+      ws1.emitOpen();
+      ws1.emitMessage({ type: 'setup_complete', run_id: 'r1', initial_prompt: 'Hello' });
+      await p1;
+
+      const p2 = service.connect(1, 'agent-1', 'r1');
+      const ws2 = MockWebSocket.instances[1];
+      ws2.emitOpen();
+      ws2.emitMessage({ type: 'setup_complete', run_id: 'r1' });
+      await p2;
+
+      // Delayed close from stale ws1 must NOT clobber ws2 state or transcript.
+      ws1.onclose?.(new CloseEvent('close'));
+
+      expect(service.connectionState()).toBe('connected');
+      expect(service.runId()).toBe('r1');
+      expect(service.transcript().map((e) => e.text)).toEqual(['Hello']);
     });
   });
 

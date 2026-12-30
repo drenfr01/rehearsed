@@ -10,6 +10,7 @@ from google.adk.agents import LiveRequestQueue
 from google.adk.agents.run_config import StreamingMode
 from google.adk.events import Event
 from google.adk.models.base_llm import BaseLlm
+from google.adk.models.base_llm_connection import BaseLlmConnection
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.adk.sessions import InMemorySessionService
@@ -19,6 +20,7 @@ from app.core.adk.live_orchestrator import (
     ADKLiveOrchestrator,
     LiveSessionSpec,
     build_live_run_config,
+    safe_agent_name,
     translate_live_event,
 )
 from app.core.adk.models import ConfiguredGemini, build_live_client
@@ -144,7 +146,7 @@ class TestLiveClientAndRunConfig:
 class TestTranslateLiveEvent:
     """Verify ADK Live Event -> binary/JSON outbound frame translation."""
 
-    def test_translates_audio_transcriptions_interrupted_resumption_go_away_error(self) -> None:
+    def test_translates_audio_transcriptions_interrupted_resumption_and_error(self) -> None:
         event = Event(
             author="maya",
             content=types.Content(
@@ -154,8 +156,8 @@ class TestTranslateLiveEvent:
                     types.Part(text="duplicate text skipped"),
                 ],
             ),
-            input_transcription=types.Transcription(text="Hello Maya"),
-            output_transcription=types.Transcription(text="Hi teacher!"),
+            input_transcription=types.Transcription(text="Hello Maya", finished=True),
+            output_transcription=types.Transcription(text="Hi teacher!", finished=False),
             interrupted=True,
             turn_complete=True,
             live_session_resumption_update=types.LiveServerSessionResumptionUpdate(
@@ -167,17 +169,30 @@ class TestTranslateLiveEvent:
         )
         frames = translate_live_event(event)
         assert frames[0].audio_bytes == b"\x01\x02\x03\x04"
+        assert frames[0].is_conversation_activity is True
         payloads = [f.json_payload for f in frames if f.json_payload is not None]
         assert payloads == [
-            {"type": "transcript_user", "text": "Hello Maya"},
-            {"type": "transcript_agent", "text": "Hi teacher!"},
+            {"type": "transcript_user", "text": "Hello Maya", "is_final": True},
+            {"type": "transcript_agent", "text": "Hi teacher!", "is_final": False},
             {"type": "interrupted"},
             {"type": "turn_complete"},
             {"type": "resumption_update", "resumable": True},
-            {"type": "go_away", "time_left": "30s"},
             {"type": "error", "message": "minor warning"},
         ]
-        assert any(f.resumption_handle == "handle-2" for f in frames)
+        resumption_frames = [f for f in frames if f.resumption_handle == "handle-2"]
+        assert len(resumption_frames) == 1
+        assert resumption_frames[0].is_conversation_activity is False
+
+    def test_voice_activity_emits_activity_marker_without_ws_payload(self) -> None:
+        event = Event(
+            author="maya",
+            voice_activity=types.VoiceActivity(voice_activity_type=types.VoiceActivityType.ACTIVITY_START),
+        )
+        frames = translate_live_event(event)
+        assert len(frames) == 1
+        assert frames[0].audio_bytes is None
+        assert frames[0].json_payload is None
+        assert frames[0].is_conversation_activity is True
 
     def test_extracts_non_thought_text_when_no_output_transcription(self) -> None:
         event = Event(
@@ -192,7 +207,17 @@ class TestTranslateLiveEvent:
         )
         frames = translate_live_event(event)
         assert len(frames) == 1
-        assert frames[0].json_payload == {"type": "transcript_agent", "text": "Spoken fallback"}
+        assert frames[0].json_payload == {
+            "type": "transcript_agent",
+            "text": "Spoken fallback",
+            "is_final": True,
+        }
+        assert frames[0].is_conversation_activity is True
+
+    def test_safe_agent_name_normalizes_display_names(self) -> None:
+        assert safe_agent_name("Maya Chen!") == "maya_chen"
+        assert safe_agent_name("42nd Student") == "student_42nd_student"
+        assert safe_agent_name("!!!") == "student_live_agent"
 
     def test_extract_event_messages_skips_partial_and_reads_live_transcriptions(self) -> None:
         partial_ev = Event(
@@ -250,3 +275,81 @@ class TestADKLiveOrchestrator:
             session_id=spec.run_id,
         )
         assert stored is not None
+
+    def test_build_app_uses_thinking_level_minimal_and_reuses_injected_live_client(self) -> None:
+        fake_client = MagicMock(spec=genai.Client)
+        fake_client.vertexai = False
+        orchestrator = ADKLiveOrchestrator(
+            session_service=InMemorySessionService(),
+            live_client=fake_client,
+        )
+        app, is_vertexai = orchestrator._build_app(_sample_spec())
+        assert is_vertexai is False
+        root = app.root_agent
+        cfg = root.generate_content_config
+        assert cfg is not None and cfg.thinking_config is not None
+        assert cfg.thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
+        assert cfg.thinking_config.thinking_budget is None
+        assert root.model.client is fake_client
+
+    async def test_stream_contract_with_fake_llm_connection_preserves_partial_and_final_flags(self) -> None:
+        """Exercise real ADK Runner.run_live() over a fake BaseLlmConnection."""
+        import contextlib
+
+        class _FakeConn(BaseLlmConnection):
+            def __init__(self) -> None:
+                self._yielded = False
+
+            async def send_history(self, history: list[types.Content]) -> None:
+                del history
+
+            async def send_content(self, content: types.Content) -> None:
+                del content
+
+            async def send_realtime(self, input) -> None:
+                del input
+
+            async def receive(self) -> AsyncIterator[LlmResponse]:
+                if self._yielded:
+                    return
+                self._yielded = True
+                yield LlmResponse(
+                    output_transcription=types.Transcription(text="Hi ", finished=False),
+                    partial=True,
+                )
+                yield LlmResponse(
+                    output_transcription=types.Transcription(text="teacher!", finished=False),
+                    partial=True,
+                )
+                yield LlmResponse(
+                    output_transcription=types.Transcription(text="Hi teacher!", finished=True),
+                    partial=False,
+                )
+                yield LlmResponse(turn_complete=True)
+
+            async def close(self) -> None:
+                return
+
+        class _ConnLlm(_DummyLiveLlm):
+            @contextlib.asynccontextmanager
+            async def connect(self, llm_request: LlmRequest) -> AsyncIterator[BaseLlmConnection]:
+                del llm_request
+                yield _FakeConn()
+
+        session_service = InMemorySessionService()
+        orchestrator = ADKLiveOrchestrator(
+            session_service=session_service,
+            model_factory=lambda: _ConnLlm(client=SimpleNamespace(vertexai=False)),
+        )
+        spec = _sample_spec()
+        queue = LiveRequestQueue()
+        queue.close()
+
+        frames = [frame async for frame in orchestrator.open_live_stream(spec, queue)]
+        payloads = [f.json_payload for f in frames if f.json_payload is not None]
+        assert payloads == [
+            {"type": "transcript_agent", "text": "Hi ", "is_final": False},
+            {"type": "transcript_agent", "text": "teacher!", "is_final": False},
+            {"type": "transcript_agent", "text": "Hi teacher!", "is_final": True},
+            {"type": "turn_complete"},
+        ]

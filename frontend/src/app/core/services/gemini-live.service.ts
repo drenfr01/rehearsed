@@ -1,10 +1,10 @@
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import {
   DEFAULT_PCM_SAMPLE_RATE,
   PcmAudioPlayerService,
 } from '@core/services/pcm-audio-player.service';
-import { firstValueFrom } from 'rxjs';
+import { Observable, Subscription, firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { SummaryFeedbackResponse } from '../models/chat-graph.model';
 
@@ -18,13 +18,11 @@ export type LiveConnectionState = 'disconnected' | 'connecting' | 'connected' | 
 
 type GeminiLiveServerMessage =
   | { type: 'setup_complete'; run_id?: string; initial_prompt?: string }
-  | { type: 'audio'; data: string }
-  | { type: 'transcript_user'; text: string }
-  | { type: 'transcript_agent'; text: string }
+  | { type: 'transcript_user'; text: string; is_final?: boolean }
+  | { type: 'transcript_agent'; text: string; is_final?: boolean }
   | { type: 'interrupted' }
   | { type: 'turn_complete' }
   | { type: 'resumption_update'; resumable: boolean }
-  | { type: 'go_away'; time_left: string }
   | { type: 'session_ended'; reason: string }
   | { type: 'error'; message: string; code?: string };
 
@@ -33,13 +31,22 @@ interface SessionSummaryFeedbackApiResponse {
   summary_feedback: SummaryFeedbackResponse | string;
 }
 
+interface UtteranceBuffer {
+  committed: string;
+  pending: string;
+  hasActiveEntry: boolean;
+}
+
 @Injectable({
   providedIn: 'root',
 })
 export class GeminiLiveService {
   private readonly http = inject(HttpClient);
   private readonly pcmPlayer = inject(PcmAudioPlayerService);
+  private readonly destroyRef = inject(DestroyRef);
+
   private ws: WebSocket | null = null;
+  private activeConnectionSub: Subscription | null = null;
   private audioContext: AudioContext | null = null;
   private mediaStream: MediaStream | null = null;
   private audioWorkletNode: AudioWorkletNode | null = null;
@@ -62,30 +69,50 @@ export class GeminiLiveService {
   readonly error = this._error.asReadonly();
   readonly runId = this._runId.asReadonly();
 
-  private currentUserUtterance = '';
-  private currentAgentUtterance = '';
+  private readonly utteranceBuffers: Record<'user' | 'agent', UtteranceBuffer> = {
+    user: { committed: '', pending: '', hasActiveEntry: false },
+    agent: { committed: '', pending: '', hasActiveEntry: false },
+  };
+
+  constructor() {
+    this.destroyRef.onDestroy(() => this.disconnect());
+  }
 
   async connect(scenarioId: number, agentId: string, runId?: string): Promise<void> {
-    if (this.ws) {
+    if (this.activeConnectionSub || this.ws) {
       this.disconnect();
     }
     this._connectionState.set('connecting');
     this._error.set('');
-    this._transcript.set([]);
+    this.resetAllUtterances();
+    if (!runId) {
+      this._transcript.set([]);
+    }
     this._runId.set(runId ?? null);
 
     const token = localStorage.getItem('token');
     if (!token) {
       this._error.set('Not authenticated');
       this._connectionState.set('error');
-      return;
+      throw new Error('Not authenticated');
     }
 
     this.pcmPlayer.unlock(this.SAMPLE_RATE_OUTPUT);
 
     const wsBase = environment.baseUrl.replace(/^http/, 'ws');
     const wsUrl = `${wsBase}/api/v1/gemini-live/ws`;
+    const setupPayload = JSON.stringify({
+      type: 'setup',
+      token,
+      scenario_id: scenarioId,
+      agent_id: agentId,
+      ...(runId ? { run_id: runId } : {}),
+    });
 
+    return this.awaitSocketSetup(wsUrl, setupPayload);
+  }
+
+  private awaitSocketSetup(wsUrl: string, setupPayload: string): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       let settled = false;
       const resolveOnce = (): void => {
@@ -101,50 +128,76 @@ export class GeminiLiveService {
         }
       };
 
+      this.activeConnectionSub = this.openSocketStream(wsUrl, setupPayload).subscribe({
+        next: (event) => this.handleIncomingFrame(event.data, resolveOnce),
+        error: (err: unknown) => {
+          const message = err instanceof Error ? err.message : 'WebSocket connection failed';
+          this._error.set(message);
+          this._connectionState.set('error');
+          rejectOnce(new Error(message));
+        },
+        complete: () => {
+          this.stopRecording();
+          this.pcmPlayer.stop();
+          if (!settled) {
+            const message = this._error() || 'WebSocket connection closed before setup completed';
+            this._error.set(message);
+            this._connectionState.set('error');
+            rejectOnce(new Error(message));
+            return;
+          }
+          if (this._connectionState() !== 'error') {
+            this._connectionState.set('disconnected');
+          }
+        },
+      });
+    });
+  }
+
+  private openSocketStream(wsUrl: string, setupPayload: string): Observable<MessageEvent> {
+    return new Observable<MessageEvent>((subscriber) => {
       const socket = new WebSocket(wsUrl);
       socket.binaryType = 'arraybuffer';
       this.ws = socket;
 
       socket.onopen = () => {
-        socket.send(
-          JSON.stringify({
-            type: 'setup',
-            token,
-            scenario_id: scenarioId,
-            agent_id: agentId,
-            ...(runId ? { run_id: runId } : {}),
-          }),
-        );
+        socket.send(setupPayload);
       };
-
       socket.onmessage = (event: MessageEvent) => {
-        this.handleIncomingFrame(event.data, resolveOnce);
+        subscriber.next(event);
       };
-
       socket.onerror = () => {
-        this._error.set('WebSocket connection failed');
-        this._connectionState.set('error');
-        rejectOnce(new Error('WebSocket connection failed'));
+        subscriber.error(new Error('WebSocket connection failed'));
+      };
+      socket.onclose = () => {
+        subscriber.complete();
       };
 
-      socket.onclose = () => {
-        this.stopRecording();
-        this.pcmPlayer.stop();
-        if (!settled) {
-          const message = this._error() || 'WebSocket connection closed before setup completed';
-          this._error.set(message);
-          this._connectionState.set('error');
-          rejectOnce(new Error(message));
-          return;
+      return () => {
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onerror = null;
+        socket.onclose = null;
+        if (this.ws === socket) {
+          this.ws = null;
         }
-        if (this._connectionState() !== 'error') {
-          this._connectionState.set('disconnected');
-        }
+        this.closeSocketQuietly(socket);
       };
     });
   }
 
-  private handleIncomingFrame(data: unknown, setupResolve?: (value: void) => void): void {
+  private closeSocketQuietly(socket: WebSocket): void {
+    try {
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'end' }));
+      }
+      socket.close();
+    } catch {
+      // Ignore errors when closing an already-closed socket.
+    }
+  }
+
+  private handleIncomingFrame(data: unknown, setupResolve?: () => void): void {
     if (data instanceof ArrayBuffer) {
       this.pcmPlayer.enqueuePcmBytes(new Uint8Array(data), this.SAMPLE_RATE_OUTPUT);
       return;
@@ -168,10 +221,7 @@ export class GeminiLiveService {
     }
   }
 
-  private handleServerMessage(
-    msg: GeminiLiveServerMessage,
-    setupResolve?: (value: void) => void,
-  ): void {
+  private handleServerMessage(msg: GeminiLiveServerMessage, setupResolve?: () => void): void {
     switch (msg.type) {
       case 'setup_complete':
         if (msg.run_id) {
@@ -184,29 +234,21 @@ export class GeminiLiveService {
         setupResolve?.();
         break;
 
-      case 'audio':
-        this.pcmPlayer.enqueueBase64Pcm(msg.data, this.SAMPLE_RATE_OUTPUT);
-        break;
-
       case 'interrupted':
         this.pcmPlayer.stop();
-        this.currentAgentUtterance = '';
+        this.resetUtterance('agent');
         break;
 
       case 'transcript_user':
-        this.currentUserUtterance += msg.text;
-        this.flushUserUtterance();
+        this.applyTranscriptUpdate('user', msg.text, msg.is_final);
         break;
 
       case 'transcript_agent':
-        this.currentAgentUtterance += msg.text;
-        this.flushAgentUtterance();
+        this.applyTranscriptUpdate('agent', msg.text, msg.is_final);
         break;
 
       case 'turn_complete':
-        this.flushAgentUtterance();
-        this.currentAgentUtterance = '';
-        this.currentUserUtterance = '';
+        this.resetAllUtterances();
         break;
 
       case 'session_ended':
@@ -221,7 +263,6 @@ export class GeminiLiveService {
         break;
 
       case 'resumption_update':
-      case 'go_away':
         break;
 
       case 'error':
@@ -230,30 +271,43 @@ export class GeminiLiveService {
     }
   }
 
-  private flushUserUtterance(): void {
-    const text = this.currentUserUtterance.trim();
-    if (!text) return;
+  private applyTranscriptUpdate(role: 'user' | 'agent', text: string, isFinal?: boolean): void {
+    const buffer = this.utteranceBuffers[role];
+    if (isFinal) {
+      const trimmed = text.trim();
+      if (trimmed) {
+        buffer.committed = buffer.committed ? `${buffer.committed} ${trimmed}` : trimmed;
+      }
+      buffer.pending = '';
+    } else {
+      buffer.pending += text;
+    }
+
+    const combined = [buffer.committed, buffer.pending]
+      .filter((part) => part.trim().length > 0)
+      .join(' ')
+      .trim();
+    if (!combined) {
+      return;
+    }
 
     const entries = this._transcript();
     const last = entries[entries.length - 1];
-    if (last && last.role === 'user') {
-      this._transcript.set([...entries.slice(0, -1), { ...last, text }]);
+    if (buffer.hasActiveEntry && last && last.role === role) {
+      this._transcript.set([...entries.slice(0, -1), { ...last, text: combined }]);
     } else {
-      this.appendTranscript('user', text);
+      this.appendTranscript(role, combined);
+      buffer.hasActiveEntry = true;
     }
   }
 
-  private flushAgentUtterance(): void {
-    const text = this.currentAgentUtterance.trim();
-    if (!text) return;
+  private resetUtterance(role: 'user' | 'agent'): void {
+    this.utteranceBuffers[role] = { committed: '', pending: '', hasActiveEntry: false };
+  }
 
-    const entries = this._transcript();
-    const last = entries[entries.length - 1];
-    if (last && last.role === 'agent') {
-      this._transcript.set([...entries.slice(0, -1), { ...last, text }]);
-    } else {
-      this.appendTranscript('agent', text);
-    }
+  private resetAllUtterances(): void {
+    this.resetUtterance('user');
+    this.resetUtterance('agent');
   }
 
   private appendTranscript(role: 'user' | 'agent', text: string): void {
@@ -269,6 +323,7 @@ export class GeminiLiveService {
           channelCount: 1,
           echoCancellation: true,
           noiseSuppression: true,
+          autoGainControl: true,
         },
       });
 
@@ -297,7 +352,7 @@ export class GeminiLiveService {
       this.sourceNode.connect(this.audioWorkletNode);
       this.audioWorkletNode.connect(this.audioContext.destination);
 
-      this.currentUserUtterance = '';
+      this.resetUtterance('user');
       this._isRecording.set(true);
     } catch (err) {
       this.stopRecording();
@@ -329,20 +384,20 @@ export class GeminiLiveService {
   sendText(content: string): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'text', content }));
+      this.resetUtterance('user');
       this.appendTranscript('user', content);
     }
   }
 
   disconnect(): void {
     this.stopRecording();
-    if (this.ws) {
-      try {
-        this.ws.send(JSON.stringify({ type: 'end' }));
-      } catch {
-        // ignore if already closed
-      }
-      this.ws.close();
+    if (this.activeConnectionSub) {
+      this.activeConnectionSub.unsubscribe();
+      this.activeConnectionSub = null;
+    } else if (this.ws) {
+      const socket = this.ws;
       this.ws = null;
+      this.closeSocketQuietly(socket);
     }
     this.pcmPlayer.stop();
     this._connectionState.set('disconnected');

@@ -9,13 +9,17 @@ import pytest
 from google.adk.agents import LiveRequestQueue
 from google.adk.events import Event
 from google.adk.sessions import InMemorySessionService
+from google.genai import errors as genai_errors
 from google.genai import types
 from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import Session
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from websockets.exceptions import ConnectionClosedError
+from websockets.frames import Close
 
 from app.api.v1.deps import get_live_orchestrator, get_summary_feedback_generator
 from app.core.adk.live_orchestrator import LiveOutboundFrame, LiveSessionSpec
@@ -24,6 +28,7 @@ from app.core.config import Environment, settings
 from app.core.limiter import limiter
 from app.main import app
 from app.models.agent import Agent, AgentPersonality
+from app.models.feedback import Feedback, FeedbackType
 from app.models.scenario import Scenario
 from app.models.session import Session as ChatSession
 from app.models.simulation import ActiveLiveConnection, OrchestratorBackend, SimulationMode, SimulationSession
@@ -151,6 +156,7 @@ class TestRetiredLiveSummaryFeedback:
             user_id=test_user.id,
             scenario_id=test_scenario.id,
             mode=SimulationMode.ONE_ON_ONE,
+            scenario_snapshot={"agents": [{"id": "agent-alex", "name": "Alex Chen"}]},
             orchestrator_backend=OrchestratorBackend.ADK,
             research_subject_id="subj_live",
             app_version="test",
@@ -168,7 +174,7 @@ class TestRetiredLiveSummaryFeedback:
         await session_service.append_event(
             adk_sess,
             Event(
-                author="alex",
+                author="alex_chen",
                 input_transcription=types.Transcription(text="Explain equal groups", finished=True),
                 output_transcription=types.Transcription(text="Same number in each tank!", finished=True),
             ),
@@ -177,10 +183,12 @@ class TestRetiredLiveSummaryFeedback:
         app.state.adk_session_service = session_service
 
         captured_messages: list[dict] = []
+        captured_student_names: dict[str, str] = {}
 
         async def _fake_summary(req, *, database_service, client=None):
             del database_service, client
             captured_messages.extend(req.messages)
+            captured_student_names.update(req.student_names or {})
             return SummaryFeedbackResponse(
                 lesson_summary="Great 1-on-1!",
                 key_moments="Explained equal groups.",
@@ -203,8 +211,9 @@ class TestRetiredLiveSummaryFeedback:
             assert resp.json()["summary_feedback"]["lesson_summary"] == "Great 1-on-1!"
             assert captured_messages == [
                 {"author": "user", "text": "Explain equal groups", "metadata": {}},
-                {"author": "alex", "text": "Same number in each tank!", "metadata": {}},
+                {"author": "alex_chen", "text": "Same number in each tank!", "metadata": {}},
             ]
+            assert captured_student_names["alex_chen"] == "Alex Chen"
         finally:
             app.dependency_overrides.pop(get_summary_feedback_generator, None)
             app.state.adk_session_service = prev_ss
@@ -505,3 +514,284 @@ class TestGeminiLiveWebSocket:
             err2 = ws.receive_json()
             assert err2["type"] == "error"
             assert "Access denied" in err2["message"]
+
+    def test_ws_silent_pcm_frames_do_not_defeat_idle_timeout(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """Continuous silent PCM audio frames must not reset the idle-silence guardrail."""
+        fake = _FakeLiveOrchestrator(hold_open=True)
+        app.dependency_overrides[get_live_orchestrator] = lambda: fake
+        try:
+            with (
+                patch.object(settings, "GEMINI_LIVE_IDLE_TIMEOUT_SECONDS", 0.08),
+                patch.object(settings, "GEMINI_LIVE_HEARTBEAT_INTERVAL_SECONDS", 0.02),
+            ):
+                with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                    ws.send_json(
+                        {
+                            "type": "setup",
+                            "token": ws_seeded["token"],
+                            "scenario_id": ws_seeded["scenario"].id,
+                            "agent_id": ws_seeded["agent"].id,
+                        }
+                    )
+                    assert ws.receive_json()["type"] == "setup_complete"
+                    # Send continuous silent PCM frames while waiting for idle timeout
+                    ws.send_bytes(b"\x00\x00" * 160)
+                    ws.send_bytes(b"\x00\x00" * 160)
+                    ended = ws.receive_json()
+                    assert ended == {"type": "session_ended", "reason": "idle_timeout"}
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+    @pytest.mark.parametrize(
+        "exc_factory",
+        [
+            lambda: genai_errors.APIError(503, {"error": {"message": "upstream unavailable"}}),
+            lambda: ConnectionClosedError(Close(1011, "server crash"), None),
+        ],
+    )
+    def test_ws_closes_cleanly_and_releases_lease_on_live_stream_error(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+        exc_factory,
+    ) -> None:
+        """APIError / ConnectionClosed from ADK Live must notify client, close WS, and release lease."""
+
+        class _FailingOrchestrator:
+            async def open_live_stream(self, spec: LiveSessionSpec, queue: LiveRequestQueue):
+                del spec, queue
+                raise exc_factory()
+                yield  # pragma: no cover
+
+        app.dependency_overrides[get_live_orchestrator] = lambda: _FailingOrchestrator()
+        try:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "token": ws_seeded["token"],
+                        "scenario_id": ws_seeded["scenario"].id,
+                        "agent_id": ws_seeded["agent"].id,
+                    }
+                )
+                assert ws.receive_json()["type"] == "setup_complete"
+                err = ws.receive_json()
+                assert err["type"] == "error"
+                assert err["code"] == "live_stream_error"
+                with pytest.raises(WebSocketDisconnect):
+                    ws.receive_text()
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+        conns = ws_seeded["session"].execute(select(ActiveLiveConnection)).scalars().all()
+        assert len(conns) == 1
+        assert conns[0].disconnected_at is not None
+
+    def test_ws_closes_cleanly_when_live_stream_ends_normally(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """When ADK Live stream completes cleanly, the bridge must close WS instead of hanging."""
+
+        class _FiniteOrchestrator:
+            async def open_live_stream(self, spec: LiveSessionSpec, queue: LiveRequestQueue):
+                del spec, queue
+                yield LiveOutboundFrame(
+                    json_payload={"type": "transcript_agent", "text": "Bye!", "is_final": True},
+                    is_conversation_activity=True,
+                )
+
+        app.dependency_overrides[get_live_orchestrator] = lambda: _FiniteOrchestrator()
+        try:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "token": ws_seeded["token"],
+                        "scenario_id": ws_seeded["scenario"].id,
+                        "agent_id": ws_seeded["agent"].id,
+                    }
+                )
+                assert ws.receive_json()["type"] == "setup_complete"
+                assert ws.receive_json() == {
+                    "type": "transcript_agent",
+                    "text": "Bye!",
+                    "is_final": True,
+                }
+                with pytest.raises(WebSocketDisconnect) as exc_info:
+                    ws.receive_text()
+                assert exc_info.value.code == 1000
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+    def test_ws_resumed_session_skips_initial_prompt_and_rejects_classroom_run(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """Resuming a 1-on-1 run skips initial_prompt; attaching a classroom run_id is denied."""
+        sync_session: Session = ws_seeded["session"]
+        scenario: Scenario = ws_seeded["scenario"]
+        agent: Agent = ws_seeded["agent"]
+        user: User = ws_seeded["user"]
+        assert user.id is not None and scenario.id is not None
+
+        classroom_run = SimulationSession(
+            id=f"cls-run-{uuid.uuid4().hex[:8]}",
+            user_id=user.id,
+            scenario_id=scenario.id,
+            mode=SimulationMode.CLASSROOM,
+            orchestrator_backend=OrchestratorBackend.ADK,
+            research_subject_id="subj_cls",
+            app_version="test",
+            prompt_template_version="v1",
+        )
+        live_run = SimulationSession(
+            id=f"live-resume-{uuid.uuid4().hex[:8]}",
+            user_id=user.id,
+            scenario_id=scenario.id,
+            mode=SimulationMode.ONE_ON_ONE,
+            orchestrator_backend=OrchestratorBackend.ADK,
+            research_subject_id="subj_live",
+            app_version="test",
+            prompt_template_version="v1",
+        )
+        prev_conn = ActiveLiveConnection(
+            id=str(uuid.uuid4()),
+            user_id=user.id,
+            run_id=live_run.id,
+            resumption_handle="saved-handle-99",
+            expires_at=live_run.created_at,
+            disconnected_at=live_run.created_at,
+        )
+        sync_session.add_all([classroom_run, live_run, prev_conn])
+        sync_session.commit()
+
+        # Classroom run_id must be rejected
+        with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+            ws.send_json(
+                {
+                    "type": "setup",
+                    "token": ws_seeded["token"],
+                    "scenario_id": scenario.id,
+                    "agent_id": agent.id,
+                    "run_id": classroom_run.id,
+                }
+            )
+            err = ws.receive_json()
+            assert err["type"] == "error"
+
+        # Resumed 1-on-1 run must NOT re-send initial_prompt
+        fake = _FakeLiveOrchestrator(hold_open=True)
+        app.dependency_overrides[get_live_orchestrator] = lambda: fake
+        try:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "token": ws_seeded["token"],
+                        "scenario_id": scenario.id,
+                        "agent_id": agent.id,
+                        "run_id": live_run.id,
+                    }
+                )
+                setup_msg = ws.receive_json()
+                assert setup_msg["type"] == "setup_complete"
+                assert setup_msg["run_id"] == live_run.id
+                assert "initial_prompt" not in setup_msg
+                ws.send_json({"type": "end"})
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+        assert fake.received_specs[0].resumption_handle == "saved-handle-99"
+        assert scenario.initial_prompt not in fake.captured_texts
+
+    def test_ws_auto_created_run_freezes_full_snapshot_with_summary_feedback(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """Auto-created 1-on-1 SimulationSession freezes full scenario snapshot including feedback."""
+        sync_session: Session = ws_seeded["session"]
+        scenario: Scenario = ws_seeded["scenario"]
+        assert scenario.id is not None
+
+        summary_fb = Feedback(
+            scenario_id=scenario.id,
+            feedback_type=FeedbackType.SUMMARY,
+            objective="Evaluate questioning",
+            instructions="Highlight strengths",
+            constraints="Be concise",
+            context="Math 1-on-1",
+            output_format="JSON",
+        )
+        sync_session.add(summary_fb)
+        sync_session.commit()
+
+        fake = _FakeLiveOrchestrator(hold_open=True)
+        app.dependency_overrides[get_live_orchestrator] = lambda: fake
+        try:
+            with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                ws.send_json(
+                    {
+                        "type": "setup",
+                        "token": ws_seeded["token"],
+                        "scenario_id": scenario.id,
+                        "agent_id": ws_seeded["agent"].id,
+                    }
+                )
+                setup_msg = ws.receive_json()
+                run_id = setup_msg["run_id"]
+                ws.send_json({"type": "end"})
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)
+
+        run = sync_session.get(SimulationSession, run_id)
+        assert run is not None
+        assert run.scenario_snapshot["feedback"]["summary"]["objective"] == "Evaluate questioning"
+        assert run.scenario_snapshot["agents"][0]["objective"] == "Learn"
+
+    def test_ws_heartbeat_survives_transient_db_error(
+        self,
+        ws_client: TestClient,
+        ws_seeded: dict,
+    ) -> None:
+        """A transient SQLAlchemyError during renew_lease must not kill the live session."""
+        fake = _FakeLiveOrchestrator(hold_open=True)
+        app.dependency_overrides[get_live_orchestrator] = lambda: fake
+        calls = 0
+
+        async def _flaky_renew(self, connection_id: str, *, ttl_seconds: int, resumption_handle: str | None = None):
+            nonlocal calls
+            del self, connection_id, ttl_seconds, resumption_handle
+            calls += 1
+            if calls == 1:
+                raise SQLAlchemyError("transient db blip")
+            return True
+
+        try:
+            with (
+                patch.object(settings, "GEMINI_LIVE_HEARTBEAT_INTERVAL_SECONDS", 0.02),
+                patch.object(settings, "GEMINI_LIVE_IDLE_TIMEOUT_SECONDS", 0.12),
+                patch("app.services.database.live_connection.LiveConnectionRepository.renew_lease", _flaky_renew),
+            ):
+                with ws_client.websocket_connect("/api/v1/gemini-live/ws") as ws:
+                    ws.send_json(
+                        {
+                            "type": "setup",
+                            "token": ws_seeded["token"],
+                            "scenario_id": ws_seeded["scenario"].id,
+                            "agent_id": ws_seeded["agent"].id,
+                        }
+                    )
+                    assert ws.receive_json()["type"] == "setup_complete"
+                    ended = ws.receive_json()
+                    assert ended == {"type": "session_ended", "reason": "idle_timeout"}
+            assert calls >= 2
+        finally:
+            app.dependency_overrides.pop(get_live_orchestrator, None)

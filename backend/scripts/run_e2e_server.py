@@ -294,9 +294,16 @@ class E2EStubGenAiClient:
 class E2EStubTextToSpeech:
     """Protocol-compliant ``TextToSpeech`` stub emitting deterministic 24 kHz PCM audio."""
 
-    async def synthesize(self, *, prompt: str, text: str, voice_name: str) -> bytes:
+    async def synthesize(
+        self,
+        *,
+        prompt: str,
+        text: str,
+        voice_name: str,
+        model_name: str | None = None,
+    ) -> bytes:
         """Return non-empty deterministic audio bytes for buffered synthesis calls."""
-        del prompt, voice_name
+        del prompt, voice_name, model_name
         if FAIL_TTS_MARKER in text:
             raise RuntimeError("Simulated TTS failure")
         return _PCM_SILENCE_CHUNK
@@ -307,9 +314,10 @@ class E2EStubTextToSpeech:
         prompt: str,
         text_stream: AsyncIterator[str],
         voice_name: str,
+        model_name: str | None = None,
     ) -> AsyncIterator[bytes]:
         """Drain streamed student text and yield two valid 24 kHz PCM audio chunks."""
-        del prompt, voice_name
+        del prompt, voice_name, model_name
         full_text = "".join([chunk async for chunk in text_stream])
         if FAIL_TTS_MARKER in full_text:
             raise RuntimeError("Simulated TTS failure")

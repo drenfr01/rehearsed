@@ -16,6 +16,7 @@ from app.schemas.simulation import SessionTurnRequest
 from app.services.database.base import DatabaseService
 from app.services.database.simulation_session import TurnLeaseResult, TurnLeaseState
 from app.services.gemini_text_to_speech import PCM_SAMPLE_RATE_HZ
+from app.services.voice_design import is_custom_voice_id
 
 SSE_HEARTBEAT = ": keep-alive\n\n"
 _TTS_VOICE_PROMPT = "Speak naturally as a curious middle school student in a classroom discussion."
@@ -33,6 +34,17 @@ class SessionTurnParams:
     board_version: int
     lease: TurnLeaseResult
     audio_bytes: bytes | None = None
+    tts_model_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _TtsCoordinatorOptions:
+    """Per-turn options for ``_StreamingTtsCoordinator`` (satisfies PLR0913)."""
+
+    turn_id: str
+    turn_start: float
+    enabled: bool
+    model_name: str | None = None
 
 
 @dataclass(slots=True)
@@ -75,18 +87,17 @@ class _StreamingTtsCoordinator:
         self,
         *,
         tts_service: TextToSpeech,
-        turn_id: str,
-        turn_start: float,
+        options: _TtsCoordinatorOptions,
         out_queue: asyncio.Queue[TurnStreamEvent | Exception | object],
         capture: _ReplayCapture,
-        enabled: bool,
     ) -> None:
         self._tts_service = tts_service
-        self._turn_id = turn_id
-        self._turn_start = turn_start
+        self._turn_id = options.turn_id
+        self._turn_start = options.turn_start
         self._out_queue = out_queue
         self._capture = capture
-        self._enabled = enabled
+        self._enabled = options.enabled
+        self._model_name = options.model_name
         self._text_queue: asyncio.Queue[str | None] = asyncio.Queue()
         self._voice_name = ""
         self._student_id: str | None = None
@@ -138,11 +149,15 @@ class _StreamingTtsCoordinator:
             yield item
 
     async def _run_synthesis(self) -> None:
+        # Custom Voice Design personas already encode accent and cadence; the generic style
+        # prompt overrides them in Gemini 3.8 TTS, so omit it unless a per-turn style is set.
+        voice_prompt = "" if is_custom_voice_id(self._voice_name) else _TTS_VOICE_PROMPT
         try:
             async for chunk in self._tts_service.synthesize_stream(
-                prompt=_TTS_VOICE_PROMPT,
+                prompt=voice_prompt,
                 text_stream=self._iter_text(),
                 voice_name=self._voice_name,
+                model_name=self._model_name,
             ):
                 if not chunk:
                     continue
@@ -464,11 +479,14 @@ async def execute_session_turn_events(
     capture = _ReplayCapture()
     tts = _StreamingTtsCoordinator(
         tts_service=tts_service,
-        turn_id=params.body.turn_id,
-        turn_start=time.perf_counter(),
+        options=_TtsCoordinatorOptions(
+            turn_id=params.body.turn_id,
+            turn_start=time.perf_counter(),
+            enabled=params.body.include_audio,
+            model_name=params.tts_model_name,
+        ),
         out_queue=out_queue,
         capture=capture,
-        enabled=params.body.include_audio,
     )
     runner = _TurnStreamRunner(
         params=params,

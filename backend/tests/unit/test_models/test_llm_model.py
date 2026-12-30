@@ -143,7 +143,14 @@ class TestSeedLlmData:
 
         with Session(engine) as session:
             models = session.exec(select(LlmModel)).all()
-            expected_models = {"gemini-helium", "gemini-4-neon", "gemini-decision-2", "gemini-live-1"}
+            expected_models = {
+                "gemini-helium",
+                "gemini-4-neon",
+                "gemini-decision-2",
+                "gemini-live-1",
+                "gemini-3.8-flash-lite-tts",
+                "gemini-3.8-flash-tts",
+            }
             assert {m.name for m in models} == expected_models
             assert set(LLM_MODEL_NAMES) == expected_models
             models_by_id = {m.id: m.name for m in models}
@@ -199,6 +206,8 @@ class TestSeedLlmData:
                 "gemini-4-neon",
                 "gemini-decision-2",
                 "gemini-live-1",
+                "gemini-3.8-flash-lite-tts",
+                "gemini-3.8-flash-tts",
             }
             models_by_id = {m.id: m.name for m in models}
             configs = {c.agent_type: c for c in session.exec(select(AgentLlmConfig)).all()}

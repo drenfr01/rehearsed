@@ -513,3 +513,41 @@ class TestADKLiveOrchestrator:
             {"type": "transcript_agent", "text": "Hi teacher!", "is_final": True},
             {"type": "turn_complete"},
         ]
+
+
+@pytest.mark.unit
+def test_build_live_run_config_falls_back_from_custom_tts_voice_id() -> None:
+    """Custom TTS voice_... IDs fall back safely to a prebuilt voice for Gemini Live."""
+    from app.core.adk.live_orchestrator import DEFAULT_LIVE_FALLBACK_VOICE
+
+    cfg = build_live_run_config("voice_custom_ash_123", is_vertexai=False)
+    assert cfg.speech_config is not None
+    assert cfg.speech_config.voice_config is not None
+    assert cfg.speech_config.voice_config.prebuilt_voice_config is not None
+    assert cfg.speech_config.voice_config.prebuilt_voice_config.voice_name == DEFAULT_LIVE_FALLBACK_VOICE
+
+
+@pytest.mark.unit
+def test_resolve_live_voice_name_uses_configured_fallback_for_prompted_voice() -> None:
+    """Prompted custom voices resolve to live_fallback_voice_name or default for 1-on-1 Live."""
+    from app.models.agent import AgentVoice, VoiceType
+    from app.services.live_session import _DEFAULT_VOICE, _resolve_live_voice_name
+
+    prebuilt = AgentVoice(voice_name="Fenrir", voice_type=VoiceType.PREBUILT.value)
+    assert _resolve_live_voice_name(prebuilt) == "Fenrir"
+
+    custom_with_fallback = AgentVoice(
+        voice_name="voice_ash_99",
+        display_name="Ash (8th Grader)",
+        voice_type=VoiceType.PROMPTED.value,
+        live_fallback_voice_name="Puck",
+    )
+    assert _resolve_live_voice_name(custom_with_fallback) == "Puck"
+
+    custom_without_fallback = AgentVoice(
+        voice_name="voice_sage_99",
+        display_name="Sage",
+        voice_type=VoiceType.PROMPTED.value,
+    )
+    assert _resolve_live_voice_name(custom_without_fallback) == _DEFAULT_VOICE
+    assert _resolve_live_voice_name(None) == _DEFAULT_VOICE

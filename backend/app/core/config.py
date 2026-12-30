@@ -188,7 +188,10 @@ class Settings:
         self.GEMINI_LIVE_CONNECT_RATE_LIMIT_WINDOW_SECONDS = int(
             os.getenv("GEMINI_LIVE_CONNECT_RATE_LIMIT_WINDOW_SECONDS", "60")
         )
-        self.TTS_MODEL = os.getenv("TTS_MODEL", "gemini-3.1-flash-tts-preview")
+        self.TTS_MODEL = os.getenv("TTS_MODEL", "gemini-3.8-flash-lite-tts")
+        self.TTS_VOICE_DESIGN_MODEL = os.getenv("TTS_VOICE_DESIGN_MODEL", "gemini-3.8-flash-tts")
+        self.TTS_LOCATION = os.getenv("TTS_LOCATION", "global")
+        self.TTS_LANGUAGE_CODE = os.getenv("TTS_LANGUAGE_CODE", "")
 
         # ADK Orchestrator Configuration
         self.ORCHESTRATOR_BACKEND: OrchestratorBackend = OrchestratorBackend(
@@ -249,6 +252,9 @@ class Settings:
             "get_session_messages": ["60 per minute"],
             "create_session_summary_feedback": ["15 per minute"],
             "get_all_agent_voices": ["10 per minute"],
+            "create_custom_voice": ["5 per minute"],
+            "preview_agent_voice": ["15 per minute"],
+            "delete_custom_voice": ["10 per minute"],
             "get_all_agent_personalities": ["10 per minute"],
             "get_agent_personality_by_id": ["10 per minute"],
             "create_agent_personality": ["10 per minute"],

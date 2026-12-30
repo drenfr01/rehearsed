@@ -17,14 +17,17 @@ from app.services.database import database_service
 LLM_MODEL_NAMES = [
     "gemini-helium",
     "gemini-4-neon",
+    "gemini-decision-2",
+    "gemini-live-1",
 ]
 
 DEFAULT_AGENT_LLM_MAP: dict[AgentType, tuple[str, ThinkingLevel]] = {
     AgentType.STUDENT_AGENT: ("gemini-helium", ThinkingLevel.LOW),
-    AgentType.STUDENT_CHOICE_AGENT: ("gemini-helium", ThinkingLevel.MINIMAL),
+    AgentType.STUDENT_CHOICE_AGENT: ("gemini-decision-2", ThinkingLevel.MINIMAL),
     AgentType.VOICE_INGRESS: ("gemini-helium", ThinkingLevel.MINIMAL),
     AgentType.INLINE_FEEDBACK: ("gemini-helium", ThinkingLevel.LOW),
     AgentType.SUMMARY_FEEDBACK: ("gemini-helium", ThinkingLevel.MEDIUM),
+    AgentType.GEMINI_LIVE: ("gemini-live-1", ThinkingLevel.MINIMAL),
 }
 
 

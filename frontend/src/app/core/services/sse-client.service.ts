@@ -1,7 +1,7 @@
-import { Injectable, InjectionToken, Injector, inject } from '@angular/core';
+import { Injectable, InjectionToken, inject } from '@angular/core';
+import { readStorageString } from '@core/utils/chat-graph.util';
+import { extractErrorDetailFromText } from '@core/utils/http-error.util';
 import { Observable } from 'rxjs';
-import { AuthService } from './auth.service';
-import { PcmAudioPlayerService } from './pcm-audio-player.service';
 
 export interface SseEvent<T = Record<string, unknown>> {
   event: string;
@@ -19,6 +19,19 @@ export class SseHttpError extends Error {
   }
 }
 
+export interface SseAuthConfig {
+  getToken: () => string | null;
+  onUnauthorized: () => void;
+}
+
+export const SSE_AUTH_CONFIG = new InjectionToken<SseAuthConfig>('SSE_AUTH_CONFIG', {
+  providedIn: 'root',
+  factory: () => ({
+    getToken: () => readStorageString('token'),
+    onUnauthorized: () => undefined,
+  }),
+});
+
 export const FETCH_FN = new InjectionToken<typeof fetch>('FETCH_FN', {
   providedIn: 'root',
   factory:
@@ -32,6 +45,10 @@ interface ParsedBlockResult {
   remainder: string;
 }
 
+function stripSingleLeadingSpace(value: string): string {
+  return value.startsWith(' ') ? value.slice(1) : value;
+}
+
 function parseSseBlock(rawBlock: string): SseEvent | null {
   const lines = rawBlock.split(/\r?\n/);
   let eventName = 'message';
@@ -42,9 +59,10 @@ function parseSseBlock(rawBlock: string): SseEvent | null {
       continue;
     }
     if (line.startsWith('event:')) {
-      eventName = line.slice(6).trim();
+      eventName = stripSingleLeadingSpace(line.slice(6));
     } else if (line.startsWith('data:')) {
-      dataLines.push(line.slice(5).trim());
+      // Per WHATWG EventSource spec, strip only a single optional leading space.
+      dataLines.push(stripSingleLeadingSpace(line.slice(5)));
     }
   }
 
@@ -55,8 +73,9 @@ function parseSseBlock(rawBlock: string): SseEvent | null {
   const joined = dataLines.join('\n');
   try {
     return { event: eventName, data: JSON.parse(joined) as Record<string, unknown> };
-  } catch {
-    return { event: eventName, data: { raw: joined } };
+  } catch (err) {
+    console.warn('Failed to parse SSE JSON payload:', err);
+    return null;
   }
 }
 
@@ -76,47 +95,37 @@ function extractSseBlocks(buffer: string, flush: boolean): ParsedBlockResult {
 }
 
 function extractErrorPayload(bodyText: string): { message: string; detail?: unknown } {
+  const message = extractErrorDetailFromText(bodyText);
   if (!bodyText) return { message: '' };
   try {
     const parsed = JSON.parse(bodyText) as { detail?: unknown };
-    if (typeof parsed.detail === 'string') {
-      return { message: parsed.detail, detail: parsed.detail };
-    }
-    if (parsed.detail && typeof parsed.detail === 'object') {
+    if (parsed.detail && typeof parsed.detail === 'object' && !Array.isArray(parsed.detail)) {
       const nested = parsed.detail as { message?: unknown };
       return {
-        message: typeof nested.message === 'string' ? nested.message : '',
+        message: typeof nested.message === 'string' ? nested.message : message,
         detail: parsed.detail,
       };
     }
-    return { message: '' };
+    return { message, detail: parsed.detail };
   } catch {
-    return { message: '' };
+    return { message };
   }
 }
-
 @Injectable({
   providedIn: 'root',
 })
 export class SseClient {
   private readonly fetchFn = inject(FETCH_FN);
-  private readonly injector = inject(Injector);
-  private readonly pcmPlayer = inject(PcmAudioPlayerService);
+  private readonly authConfig = inject(SSE_AUTH_CONFIG);
 
   postStream<TBody>(url: string, body: TBody): Observable<SseEvent> {
     return new Observable<SseEvent>((subscriber) => {
       const controller = new AbortController();
-
       void this.consumeStream(url, body, controller.signal, subscriber);
-
       return () => {
         controller.abort();
       };
     });
-  }
-
-  unlockAudioPlayback(): void {
-    this.pcmPlayer.unlock();
   }
 
   private async consumeStream<TBody>(
@@ -138,8 +147,7 @@ export class SseClient {
       });
 
       if (!response.ok) {
-        const error = await this.mapHttpError(response);
-        subscriber.error(error);
+        subscriber.error(await this.mapHttpError(response));
         return;
       }
 
@@ -149,7 +157,9 @@ export class SseClient {
       }
 
       await this.readResponseBody(response.body, signal, subscriber);
-      subscriber.complete();
+      if (!signal.aborted) {
+        subscriber.complete();
+      }
     } catch (err: unknown) {
       if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
         return;
@@ -163,7 +173,7 @@ export class SseClient {
       Accept: 'text/event-stream',
       'Content-Type': 'application/json',
     };
-    const token = localStorage.getItem('token');
+    const token = this.authConfig.getToken();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -174,7 +184,7 @@ export class SseClient {
     const { message, detail } = extractErrorPayload(await response.text());
     switch (response.status) {
       case 401:
-        this.injector.get(AuthService).logout();
+        this.authConfig.onUnauthorized();
         return new SseHttpError(401, 'Session expired. Please sign in again.', detail);
       case 403:
         return new SseHttpError(403, 'Access denied to this classroom session.', detail);
@@ -203,7 +213,7 @@ export class SseClient {
     try {
       while (!signal.aborted) {
         const { done, value } = await reader.read();
-        if (done) {
+        if (done || signal.aborted) {
           break;
         }
         buffer += decoder.decode(value, { stream: true });
@@ -212,6 +222,11 @@ export class SseClient {
         for (const event of extracted.events) {
           subscriber.next(event);
         }
+      }
+
+      if (signal.aborted) {
+        void reader.cancel().catch(() => undefined);
+        return;
       }
 
       buffer += decoder.decode();

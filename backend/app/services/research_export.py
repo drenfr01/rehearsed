@@ -6,6 +6,7 @@ import json
 import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from google.adk.artifacts import BaseArtifactService
@@ -242,5 +243,5 @@ async def build_export_zip(
                 filename=filename,
             )
             if loaded is not None:
-                zf.writestr(f"artifacts/{filename}", loaded[0])
+                zf.writestr(f"artifacts/{Path(filename).name}", loaded[0])
     return out.getvalue()

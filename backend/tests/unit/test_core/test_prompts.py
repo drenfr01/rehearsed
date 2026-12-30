@@ -6,11 +6,7 @@ from app.core.prompts.feedback import (
     FEEDBACK_SYSTEM_INSTRUCTIONS_TEMPLATE,
     format_feedback_instructions,
 )
-from app.core.prompts.students import (
-    APPROPRIATE_RESPONSE_INSTRUCTIONS,
-    STUDENT_PROFILES,
-    STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE,
-)
+from app.core.prompts.students import STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE
 
 
 @pytest.mark.unit
@@ -96,14 +92,6 @@ class TestFeedbackTemplate:
 @pytest.mark.unit
 class TestStudentPrompts:
     """Test student prompt templates."""
-
-    def test_appropriate_response_instructions_exists(self):
-        assert len(APPROPRIATE_RESPONSE_INSTRUCTIONS) > 0
-        assert "appropriate" in APPROPRIATE_RESPONSE_INSTRUCTIONS.lower()
-
-    def test_student_profiles_exists(self):
-        assert len(STUDENT_PROFILES) > 0
-        assert "Student1" in STUDENT_PROFILES or "student" in STUDENT_PROFILES.lower()
 
     def test_student_system_instructions_template_has_placeholders(self):
         assert "{objective_and_persona}" in STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE

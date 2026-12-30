@@ -1,7 +1,8 @@
 import {
+  ChangeDetectionStrategy,
+  Component,
   DestroyRef,
   ElementRef,
-  Component,
   afterNextRender,
   computed,
   effect,
@@ -40,6 +41,7 @@ const PEN_COLORS = ['#1e293b', '#0d9488', '#e11d48'] as const;
 
 @Component({
   selector: 'app-whiteboard',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [MatButtonModule, MatIconModule, MatTooltipModule],
   templateUrl: './whiteboard.component.html',
   styleUrl: './whiteboard.component.css',
@@ -92,6 +94,7 @@ export class WhiteboardComponent {
   private isDrawing = false;
   private resizeObserver: ResizeObserver | null = null;
   private strokeSeq = 0;
+  private bgRenderSeq = 0;
 
   constructor() {
     afterNextRender(() => {
@@ -118,10 +121,14 @@ export class WhiteboardComponent {
     });
 
     this.destroyRef.onDestroy(() => {
+      this.bgRenderSeq++;
       this.resizeObserver?.disconnect();
       this.resizeObserver = null;
       this.stage?.destroy();
       this.stage = null;
+      this.bgLayer = null;
+      this.elementsLayer = null;
+      this.inkLayer = null;
     });
   }
 
@@ -173,10 +180,11 @@ export class WhiteboardComponent {
       return null;
     }
     try {
+      const scale = this.stage.scaleX() || 1;
       const source = this.stage.toCanvas({
-        pixelRatio: 1,
-        width: WHITEBOARD_LOGICAL_WIDTH,
-        height: WHITEBOARD_LOGICAL_HEIGHT,
+        pixelRatio: 1 / scale,
+        width: this.stage.width(),
+        height: this.stage.height(),
       });
       const offscreen = document.createElement('canvas');
       offscreen.width = SNAPSHOT_WIDTH;
@@ -247,12 +255,13 @@ export class WhiteboardComponent {
       }),
     );
 
+    const seq = ++this.bgRenderSeq;
     const url = this.backgroundImageUrl();
     if (url) {
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.onload = () => {
-        if (!this.bgLayer) return;
+        if (!this.bgLayer || seq !== this.bgRenderSeq) return;
         this.bgLayer.add(
           new Konva.Image({
             image: img,
@@ -343,8 +352,7 @@ export class WhiteboardComponent {
     const group = new Konva.Group({ id: el.id });
 
     if (isStudentElement(el)) {
-      group.add(this.buildRoughGroupImage(box.width, box.height, el, color, unequal));
-      group.position({ x: box.x, y: box.y });
+      group.add(this.buildRoughGroupImage(box, el, color, unequal));
     } else {
       group.add(
         new Konva.Rect({
@@ -409,12 +417,12 @@ export class WhiteboardComponent {
   }
 
   private buildRoughGroupImage(
-    width: number,
-    height: number,
+    box: { x: number; y: number; width: number; height: number },
     el: WhiteboardElement,
     color: string,
     unequal: boolean,
   ): Konva.Image {
+    const { width, height } = box;
     const offscreen = document.createElement('canvas');
     offscreen.width = width;
     offscreen.height = height;
@@ -436,7 +444,7 @@ export class WhiteboardComponent {
         roughness: 1.6,
       });
     }
-    return new Konva.Image({ image: offscreen, x: 0, y: 0, width, height });
+    return new Konva.Image({ image: offscreen, x: box.x, y: box.y, width, height });
   }
 
   private renderLinearEquation(

@@ -1,7 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom, toArray } from 'rxjs';
-import { AuthService } from './auth.service';
-import { FETCH_FN, SseClient, SseHttpError } from './sse-client.service';
+import { FETCH_FN, SSE_AUTH_CONFIG, SseClient, SseHttpError } from './sse-client.service';
 
 function makeStreamResponse(chunks: string[], status = 200): Response {
   const encoder = new TextEncoder();
@@ -20,28 +19,30 @@ function makeStreamResponse(chunks: string[], status = 200): Response {
 }
 
 describe('SseClient', () => {
-  let authSpy: jasmine.SpyObj<AuthService>;
+  let onUnauthorizedSpy: jasmine.Spy<() => void>;
   let fetchSpy: jasmine.Spy<typeof fetch>;
   let service: SseClient;
 
   beforeEach(() => {
-    localStorage.clear();
-    localStorage.setItem('token', 'bearer-jwt-token');
-    authSpy = jasmine.createSpyObj<AuthService>('AuthService', ['logout']);
+    onUnauthorizedSpy = jasmine.createSpy('onUnauthorized');
     fetchSpy = jasmine.createSpy<typeof fetch>('fetch');
 
     TestBed.configureTestingModule({
       providers: [
-        { provide: AuthService, useValue: authSpy },
+        {
+          provide: SSE_AUTH_CONFIG,
+          useValue: {
+            getToken: () => 'bearer-jwt-token',
+            onUnauthorized: onUnauthorizedSpy,
+          },
+        },
         { provide: FETCH_FN, useValue: fetchSpy },
       ],
     });
     service = TestBed.inject(SseClient);
   });
 
-  afterEach(() => localStorage.clear());
-
-  it('parses chunked SSE frames across split boundaries and ignores keep-alive comments', async () => {
+  it('parses chunked SSE frames across split boundaries and preserves trailing whitespace per spec', async () => {
     fetchSpy.and.resolveTo(
       makeStreamResponse([
         ': keep-alive\n\n',
@@ -67,7 +68,7 @@ describe('SseClient', () => {
     expect(headers['Accept']).toBe('text/event-stream');
   });
 
-  it('triggers AuthService.logout() on 401 responses', async () => {
+  it('invokes onUnauthorized callback on 401 responses', async () => {
     fetchSpy.and.resolveTo(
       new Response(JSON.stringify({ detail: 'Unauthorized' }), { status: 401 }),
     );
@@ -76,7 +77,19 @@ describe('SseClient', () => {
       firstValueFrom(service.postStream('http://localhost/turn', {})),
     ).toBeRejectedWithError(SseHttpError, /Session expired/);
 
-    expect(authSpy.logout).toHaveBeenCalledTimes(1);
+    expect(onUnauthorizedSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('extracts FastAPI 422 validation array detail messages', async () => {
+    fetchSpy.and.resolveTo(
+      new Response(JSON.stringify({ detail: [{ msg: 'teacher_text must not be empty' }] }), {
+        status: 422,
+      }),
+    );
+
+    await expectAsync(
+      firstValueFrom(service.postStream('http://localhost/turn', {})),
+    ).toBeRejectedWithError(SseHttpError, /teacher_text must not be empty/);
   });
 
   it('maps 403, 409, and 429 statuses to typed SseHttpError instances', async () => {
@@ -100,7 +113,7 @@ describe('SseClient', () => {
     }
   });
 
-  it('aborts the underlying fetch when unsubscribed', () => {
+  it('aborts the underlying fetch when unsubscribed and does not flush after abort', () => {
     let capturedSignal: AbortSignal | undefined;
     fetchSpy.and.callFake((_url, init) => {
       capturedSignal = init?.signal ?? undefined;
@@ -113,22 +126,5 @@ describe('SseClient', () => {
 
     sub.unsubscribe();
     expect(capturedSignal?.aborted).toBeTrue();
-  });
-
-  it('unlocks suspended AudioContext safely during submit gesture', () => {
-    const resumeSpy = jasmine.createSpy('resume').and.resolveTo();
-    class FakeAudioContext {
-      state = 'suspended';
-      resume = resumeSpy;
-    }
-
-    const orig = window.AudioContext;
-    (window as unknown as { AudioContext: unknown }).AudioContext = FakeAudioContext;
-    try {
-      service.unlockAudioPlayback();
-      expect(resumeSpy).toHaveBeenCalledTimes(1);
-    } finally {
-      (window as unknown as { AudioContext: unknown }).AudioContext = orig;
-    }
   });
 });

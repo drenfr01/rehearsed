@@ -1,28 +1,30 @@
 import {
   Component,
   DestroyRef,
+  ElementRef,
+  OnDestroy,
+  OnInit,
+  computed,
+  effect,
   inject,
   signal,
-  computed,
-  OnInit,
-  OnDestroy,
-  ElementRef,
-  effect,
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
-import { GeminiLiveService } from '../../core/services/gemini-live.service';
-import { ScenarioService } from '../../core/services/scenario.service';
-import { WhiteboardService } from '../../core/services/whiteboard.service';
-import { SummaryFeedbackResponse } from '../../core/models/chat-graph.model';
-import { FreehandStroke } from '../../core/models/whiteboard.model';
-import { Agent } from '../../core/models/agent.model';
-import { Scenario } from '../../core/models/scenario.model';
-import { gcsUriToHttpUrl } from '../../core/utils/gcs-uri.util';
-import { WhiteboardComponent } from '../../shared/whiteboard/whiteboard.component';
-import { OneOnOneFeedbackDialog } from './one-on-one-feedback-dialog';
+import { AgentResponse, ScenarioWithOwnerResponse, SummaryFeedbackResponse } from '@core/api';
+import { FreehandStroke } from '@core/models/whiteboard.model';
+import { GeminiLiveService } from '@core/services/gemini-live.service';
+import { ScenarioService } from '@core/services/scenario.service';
+import { WhiteboardService } from '@core/services/whiteboard.service';
+import { resolveAvatarUrl } from '@core/utils/gcs-uri.util';
+import { safeResourceValue } from '@core/utils/resource.util';
+import {
+  SessionFeedbackDialog,
+  SessionFeedbackDialogData,
+} from '@shared/dialogs/session-feedback-dialog/session-feedback-dialog';
+import { WhiteboardComponent } from '@shared/whiteboard/whiteboard.component';
 import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -30,7 +32,6 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-
 import { FormsModule } from '@angular/forms';
 
 @Component({
@@ -50,13 +51,14 @@ import { FormsModule } from '@angular/forms';
   styleUrl: './one-on-one-conversation.css',
 })
 export class OneOnOneConversation implements OnInit, OnDestroy {
-  readonly transcriptContainer = viewChild.required<ElementRef>('transcriptContainer');
+  private readonly transcriptContainer = viewChild<ElementRef<HTMLElement>>('transcriptContainer');
   private readonly whiteboardRef = viewChild(WhiteboardComponent);
+
+  private readonly destroyRef = inject(DestroyRef);
 
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private dialog = inject(MatDialog);
-  private destroyRef = inject(DestroyRef);
   private geminiLive = inject(GeminiLiveService);
   private scenarioService = inject(ScenarioService);
   private readonly whiteboardService = inject(WhiteboardService);
@@ -67,8 +69,20 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   protected error = this.geminiLive.error;
   protected readonly runId = this.geminiLive.runId;
 
-  protected agent = signal<Agent | null>(null);
-  protected scenario = signal<Scenario | null>(null);
+  private readonly scenarioId = signal<number | null>(null);
+  private readonly agentId = signal<string | null>(null);
+  private readonly agentsResource = this.scenarioService.createAgentsByScenarioResource(
+    this.scenarioId,
+  );
+  protected readonly agent = computed<AgentResponse | null>(() => {
+    const targetId = this.agentId();
+    if (!targetId) return null;
+    return safeResourceValue(this.agentsResource, []).find((a) => a.id === targetId) ?? null;
+  });
+  protected readonly agentAvatarUrl = computed(() =>
+    resolveAvatarUrl(this.agent()?.avatar_gcs_uri),
+  );
+  protected scenario = signal<ScenarioWithOwnerResponse | null>(null);
   protected textInput = signal('');
   protected isConnecting = signal(false);
   protected isGeneratingFeedback = signal(false);
@@ -94,9 +108,8 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     return map;
   });
 
-  private scenarioId: number | null = null;
-  private agentId: string | null = null;
   private lastLoadedBoardRunId: string | null = null;
+  private scrollTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     effect(() => {
@@ -117,39 +130,35 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
 
   ngOnInit() {
     const params = this.route.snapshot.queryParams;
-    this.scenarioId = params['scenarioId'] ? Number(params['scenarioId']) : null;
-    this.agentId = params['agentId'] || null;
+    const scenarioId = params['scenarioId'] ? Number(params['scenarioId']) : null;
+    const agentId = params['agentId'] || null;
 
-    if (!this.scenarioId || !this.agentId) {
+    if (!scenarioId || !agentId) {
       this.router.navigate(['/app/one-on-one-setup']);
       return;
     }
 
+    this.scenarioId.set(scenarioId);
+    this.agentId.set(agentId);
     this.scenario.set(this.scenarioService.loadedCurrentScenario());
-    this.loadAgent();
     this.connectToGemini();
   }
 
   ngOnDestroy() {
+    if (this.scrollTimeoutId !== null) {
+      clearTimeout(this.scrollTimeoutId);
+      this.scrollTimeoutId = null;
+    }
     this.geminiLive.disconnect();
   }
 
-  private loadAgent() {
-    if (!this.scenarioId || !this.agentId) return;
-    const sub = this.scenarioService.getAgentsByScenario(this.scenarioId).subscribe({
-      next: (agents) => {
-        const found = agents.find((a) => a.id === this.agentId);
-        if (found) this.agent.set(found);
-      },
-    });
-    this.destroyRef.onDestroy(() => sub.unsubscribe());
-  }
-
   private async connectToGemini() {
-    if (!this.scenarioId || !this.agentId) return;
+    const scenarioId = this.scenarioId();
+    const agentId = this.agentId();
+    if (!scenarioId || !agentId) return;
     this.isConnecting.set(true);
     try {
-      await this.geminiLive.connect(this.scenarioId, this.agentId);
+      await this.geminiLive.connect(scenarioId, agentId);
     } catch {
       // errors are surfaced via geminiLive.error signal
     } finally {
@@ -157,18 +166,15 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
     }
   }
 
-  getAgentAvatarUrl(): string {
-    const a = this.agent();
-    if (!a?.avatar_gcs_uri) return '';
-    if (a.avatar_gcs_uri.startsWith('gs://')) return gcsUriToHttpUrl(a.avatar_gcs_uri);
-    return `/${a.avatar_gcs_uri}`;
-  }
-
-  toggleMic() {
+  async toggleMic() {
     if (this.isRecording()) {
       this.geminiLive.stopRecording();
-    } else {
-      this.geminiLive.startRecording();
+      return;
+    }
+    try {
+      await this.geminiLive.startRecording();
+    } catch {
+      // errors are surfaced via geminiLive.error signal
     }
   }
 
@@ -206,8 +212,12 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   }
 
   private openFeedbackDialog(feedback: SummaryFeedbackResponse | string) {
-    const dialogRef = this.dialog.open(OneOnOneFeedbackDialog, {
-      data: { feedback },
+    const data: SessionFeedbackDialogData = {
+      feedback,
+      newSessionRoute: '/app/one-on-one-setup',
+    };
+    const dialogRef = this.dialog.open(SessionFeedbackDialog, {
+      data,
       width: '90vw',
       maxWidth: '1200px',
       height: '90vh',
@@ -222,7 +232,11 @@ export class OneOnOneConversation implements OnInit, OnDestroy {
   }
 
   private scrollToBottom() {
-    setTimeout(() => {
+    if (this.scrollTimeoutId !== null) {
+      clearTimeout(this.scrollTimeoutId);
+    }
+    this.scrollTimeoutId = setTimeout(() => {
+      this.scrollTimeoutId = null;
       const el = this.transcriptContainer()?.nativeElement;
       if (el) el.scrollTop = el.scrollHeight;
     }, 50);

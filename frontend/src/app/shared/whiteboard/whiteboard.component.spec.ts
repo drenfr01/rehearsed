@@ -1,12 +1,10 @@
 import { TestBed } from '@angular/core/testing';
-import { provideAnimations } from '@angular/platform-browser/animations';
 import { WhiteboardComponent } from './whiteboard.component';
 
 describe('WhiteboardComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [WhiteboardComponent],
-      providers: [provideAnimations()],
     }).compileComponents();
   });
 
@@ -54,6 +52,17 @@ describe('WhiteboardComponent', () => {
     const snap = fixture.componentInstance.captureSnapshot();
     expect(snap).not.toBeNull();
     expect(snap?.base64.length).toBeGreaterThan(0);
+
+    // Regression check: student equal-group Konva.Group stays at origin (0,0) so overlays align.
+    const stage = (
+      fixture.componentInstance as unknown as {
+        stage: { findOne: (s: string) => { x: () => number; y: () => number } | null } | null;
+      }
+    ).stage;
+    const studentGroup = stage?.findOne('#el_s1');
+    expect(studentGroup).toBeTruthy();
+    expect(studentGroup?.x()).toBe(0);
+    expect(studentGroup?.y()).toBe(0);
 
     fixture.destroy();
   });

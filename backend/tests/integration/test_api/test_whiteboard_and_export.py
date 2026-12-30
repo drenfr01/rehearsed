@@ -21,7 +21,8 @@ from app.api.v1.deps import (
     get_classroom_orchestrator,
 )
 from app.core.adk.orchestrator import ADK_APP_NAME, ADKClassroomOrchestrator, ADKOrchestratorDeps
-from app.core.domain import TurnRequest, TurnStreamEvent
+from app.core.adk.snapshot import load_turn_snapshot
+from app.core.domain import TurnRequest, TurnStreamEvent, TurnStreamEventType
 from app.models.agent import Agent, AgentPersonality
 from app.models.feedback import Feedback, FeedbackType
 from app.models.scenario import Scenario
@@ -59,15 +60,17 @@ class _StubWhiteboardOrchestrator:
         self.requests.append(request)
         if self.blocked:
             yield TurnStreamEvent(
-                type="guardrail_blocked",
+                type=TurnStreamEventType.GUARDRAIL_BLOCKED,
                 turn_id=request.turn_id,
                 payload={"message": "Blocked by safety policy."},
             )
-            yield TurnStreamEvent(type="done", turn_id=request.turn_id, payload={"status": "blocked"})
+            yield TurnStreamEvent(
+                type=TurnStreamEventType.DONE, turn_id=request.turn_id, payload={"status": "blocked"}
+            )
             return
 
         yield TurnStreamEvent(
-            type="student_response",
+            type=TurnStreamEventType.STUDENT_RESPONSE,
             turn_id=request.turn_id,
             payload={
                 "student_id": "wb-student",
@@ -80,8 +83,10 @@ class _StubWhiteboardOrchestrator:
                 "pedagogical_flags": [],
             },
         )
-        yield TurnStreamEvent(type="inline_feedback", turn_id=request.turn_id, payload={"items": ["Great prompt!"]})
-        yield TurnStreamEvent(type="done", turn_id=request.turn_id, payload={"status": "completed"})
+        yield TurnStreamEvent(
+            type=TurnStreamEventType.INLINE_FEEDBACK, turn_id=request.turn_id, payload={"items": ["Great prompt!"]}
+        )
+        yield TurnStreamEvent(type=TurnStreamEventType.DONE, turn_id=request.turn_id, payload={"status": "completed"})
 
     async def get_session_snapshot(self, run_id: str, user_id: int) -> dict:
         del run_id, user_id
@@ -384,16 +389,14 @@ class TestWhiteboardTurnProxyAndExport:
                 database_service=database_service,
                 session_service=InMemorySessionService(),
                 genai_client=fake_client,
-                model_armor_template="",
             )
         )
         assert scenario.id is not None
-        snapshot = await orchestrator._load_turn_snapshot(
-            TurnRequest(run_id="r-fb", user_id=test_user.id, scenario_id=scenario.id, turn_id="t-fb")
-        )
+        turn_req = TurnRequest(run_id="r-fb", user_id=test_user.id, scenario_id=scenario.id, turn_id="t-fb")
+        snapshot = await load_turn_snapshot(database_service, turn_req)
         dialogue, meta = await orchestrator._finalize_whiteboard_reply(
             raw_reply='{"dialogue": "I tried drawing it!", "whiteboard_actions": [{"action": "erase", "element_id": "missing"}]}',
-            request=TurnRequest(run_id="r-fb", user_id=test_user.id, scenario_id=scenario.id, turn_id="t-fb"),
+            request=turn_req,
             snapshot=snapshot,
             client=fake_client,
         )

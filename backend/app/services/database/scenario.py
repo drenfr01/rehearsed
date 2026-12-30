@@ -2,8 +2,7 @@
 
 import uuid
 
-from fastapi import HTTPException
-from sqlalchemy import asc, or_
+from sqlalchemy import asc, delete, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -11,13 +10,9 @@ from app.core.logging import logger
 from app.models.agent import Agent
 from app.models.feedback import Feedback
 from app.models.scenario import Scenario
+from app.models.simulation import SimulationSession
+from app.services.database.exceptions import EntityNotFoundError
 from app.services.database.params import ScenarioCreateData, ScenarioUpdateData
-
-
-def _check_owner(owner_id: int | None, resource_owner_id: int | None, action: str) -> None:
-    """Raise 403 when an owner-scoped operation targets another user's scenario."""
-    if owner_id is not None and resource_owner_id != owner_id:
-        raise HTTPException(status_code=403, detail=f"You don't have permission to {action} this scenario")
 
 
 class ScenarioRepository:
@@ -63,18 +58,11 @@ class ScenarioRepository:
         """Get a scenario by ID."""
         return await self._session.get(Scenario, scenario_id)
 
-    async def update_scenario(
-        self,
-        scenario_id: int,
-        data: ScenarioUpdateData,
-        *,
-        owner_id: int | None = None,
-    ) -> Scenario:
-        """Update a scenario with optional ownership enforcement."""
+    async def update_scenario(self, scenario_id: int, data: ScenarioUpdateData) -> Scenario:
+        """Update an existing scenario."""
         scenario = await self._session.get(Scenario, scenario_id)
         if not scenario:
-            raise HTTPException(status_code=404, detail="Scenario not found")
-        _check_owner(owner_id, scenario.owner_id, "edit")
+            raise EntityNotFoundError("Scenario not found")
 
         for field_name in (
             "name",
@@ -92,24 +80,24 @@ class ScenarioRepository:
             if value is not None:
                 setattr(scenario, field_name, value)
 
-        self._session.add(scenario)
         await self._session.flush()
-        await self._session.refresh(scenario)
-        logger.info("scenario_updated", scenario_id=scenario_id, owner_id=owner_id)
+        logger.info("scenario_updated", scenario_id=scenario_id)
         return scenario
 
-    async def delete_scenario(self, scenario_id: int, *, owner_id: int | None = None) -> bool:
-        """Delete a scenario with optional ownership enforcement."""
+    async def delete_scenario(self, scenario_id: int) -> bool:
+        """Delete a scenario and its child agents/feedback atomically, returning False if missing."""
         scenario = await self._session.get(Scenario, scenario_id)
         if not scenario:
-            if owner_id is not None:
-                raise HTTPException(status_code=404, detail="Scenario not found")
             return False
-        _check_owner(owner_id, scenario.owner_id, "delete")
 
-        await self._session.delete(scenario)
+        await self._session.execute(
+            update(SimulationSession).where(col(SimulationSession.scenario_id) == scenario_id).values(scenario_id=None)
+        )
+        await self._session.execute(delete(Agent).where(col(Agent.scenario_id) == scenario_id))
+        await self._session.execute(delete(Feedback).where(col(Feedback.scenario_id) == scenario_id))
+        await self._session.execute(delete(Scenario).where(col(Scenario.id) == scenario_id))
         await self._session.flush()
-        logger.info("scenario_deleted", scenario_id=scenario_id, owner_id=owner_id)
+        logger.info("scenario_deleted", scenario_id=scenario_id)
         return True
 
     async def get_scenarios_for_user(self, user_id: int) -> list[Scenario]:
@@ -177,12 +165,10 @@ class ScenarioRepository:
         copy_agents: bool = True,
         copy_feedback: bool = True,
     ) -> Scenario:
-        """Atomically copy an accessible scenario (and optional children) to a user."""
+        """Atomically copy a scenario (and optional children) to a user."""
         original = await self._session.get(Scenario, scenario_id)
         if not original:
-            raise HTTPException(status_code=404, detail="Scenario not found")
-        if original.owner_id is not None and original.owner_id != user_id:
-            raise HTTPException(status_code=403, detail="Access denied to this scenario")
+            raise EntityNotFoundError("Scenario not found")
 
         new_scenario = Scenario(
             name=f"{original.name} (Copy)",
@@ -199,7 +185,8 @@ class ScenarioRepository:
         )
         self._session.add(new_scenario)
         await self._session.flush()
-        assert new_scenario.id is not None  # noqa: S101
+        if new_scenario.id is None:
+            raise RuntimeError("Flushed scenario missing primary key")
 
         agent_count = await self._copy_child_agents(scenario_id, new_scenario.id, user_id) if copy_agents else 0
         feedback_count = await self._copy_child_feedback(scenario_id, new_scenario.id, user_id) if copy_feedback else 0

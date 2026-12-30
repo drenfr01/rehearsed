@@ -110,7 +110,7 @@
     <mat-card-content>
       @if (isLoading()) {
         <div class="loading-container">
-          <app-loading-spinner></app-loading-spinner>
+          <app-loading-spinner />
           <p>Loading agent personalities...</p>
         </div>
       } @else {
@@ -132,7 +132,10 @@
             <ng-container matColumnDef="personality_description">
               <th mat-header-cell *matHeaderCellDef>Description</th>
               <td mat-cell *matCellDef="let personality" class="description-cell">
-                <div class="description-content">{{ personality.personality_description }}</div>
+                <div
+                  class="description-content"
+                  [innerHTML]="personality.personality_description | markdown"
+                ></div>
               </td>
             </ng-container>
 
@@ -140,7 +143,7 @@
             <ng-container matColumnDef="created_at">
               <th mat-header-cell *matHeaderCellDef>Created At</th>
               <td mat-cell *matCellDef="let personality">
-                {{ formatDate(personality.created_at) }}
+                {{ personality.created_at | displayDate }}
               </td>
             </ng-container>
 
@@ -153,6 +156,7 @@
                   color="primary"
                   (click)="openEditDialog(personality)"
                   matTooltip="Edit personality"
+                  aria-label="Edit personality"
                 >
                   <mat-icon>edit</mat-icon>
                 </button>
@@ -161,6 +165,7 @@
                   color="warn"
                   (click)="deletePersonality(personality.id, personality.name)"
                   matTooltip="Delete personality"
+                  aria-label="Delete personality"
                 >
                   <mat-icon>delete</mat-icon>
                 </button>

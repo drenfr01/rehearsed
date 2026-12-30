@@ -1,6 +1,13 @@
 """Google ADK classroom orchestration package."""
 
-from app.core.adk.classroom_agent import ClassroomTurnAgent
+from app.core.adk.classroom_agent import (
+    CLASSROOM_STUDENT_AGENT_NAME,
+    StudentAgentBuildRequest,
+    build_student_agent,
+    build_student_display_name_map,
+    extract_non_thought_text,
+    extract_recent_history,
+)
 from app.core.adk.inline_feedback import (
     InlineFeedbackPayload,
     InlineFeedbackRequest,
@@ -11,6 +18,7 @@ from app.core.adk.live_orchestrator import (
     LiveOutboundFrame,
     LiveSessionSpec,
     build_live_run_config,
+    safe_agent_name,
     translate_live_event,
 )
 from app.core.adk.live_whiteboard import (
@@ -18,44 +26,83 @@ from app.core.adk.live_whiteboard import (
     NonBlockingFunctionTool,
     build_live_whiteboard_tool,
 )
-from app.core.adk.models import ConfiguredGemini, build_live_client, build_thinking_config, build_vertex_client
+from app.core.adk.models import (
+    ConfiguredGemini,
+    build_live_client,
+    build_thinking_config,
+    build_vertex_client,
+    parse_structured_json,
+    strip_markdown_json_fence,
+)
 from app.core.adk.orchestrator import ADK_APP_NAME, ADKClassroomOrchestrator, ADKOrchestratorDeps
 from app.core.adk.prompts import (
+    ClassroomHistoryCallbackConfig,
     OneOnOnePromptParams,
+    build_classroom_contents,
+    build_classroom_contents_callback,
     build_inline_feedback_prompt,
     build_one_on_one_system_prompt,
     build_student_system_instruction,
+    extract_visible_text,
+    format_conversation_history,
+    resolve_event_speaker,
     strip_historical_images_callback,
 )
-from app.core.adk.routing import build_router_prompt, fast_path_select_student, route_student_with_llm
+from app.core.adk.routing import (
+    GEMINI_DECISION_2_MODEL,
+    ROUTER_RULES_INSTRUCTIONS,
+    build_decision_routing_criteria,
+    build_decision_routing_input,
+    build_router_prompt,
+    fast_path_select_student,
+    format_routing_context,
+    format_student_routing_profile,
+    is_decision_model,
+    route_student_with_llm,
+    summarize_line,
+)
 from app.core.adk.session_service import create_adk_session_service
+from app.core.adk.snapshot import load_turn_snapshot
 from app.core.adk.summary_feedback import SessionSummaryRequest, generate_adk_summary_feedback
 from app.core.adk.telemetry import adk_trace_context, setup_adk_telemetry
 from app.core.adk.types import (
+    DEFAULT_THINKING_LEVELS,
     AgentRuntimeConfig,
     HistorySummary,
     InlineFeedbackConfig,
+    InlineFeedbackEntry,
     RoutingDecision,
     ScenarioTurnSnapshot,
+    SessionMessageEntry,
+    SessionSnapshot,
     StudentProfile,
+    resolve_agent_config,
 )
 from app.core.adk.voice_ingress import (
+    ALLOWED_AUDIO_MIME_TYPES,
     VoiceIngressOutput,
     VoiceIngressRequest,
     VoiceIngressResult,
+    normalize_audio_mime_type,
     transcribe_and_route_audio,
 )
 
 __all__ = [
     "ADK_APP_NAME",
+    "ALLOWED_AUDIO_MIME_TYPES",
+    "CLASSROOM_STUDENT_AGENT_NAME",
+    "DEFAULT_THINKING_LEVELS",
+    "GEMINI_DECISION_2_MODEL",
+    "ROUTER_RULES_INSTRUCTIONS",
     "ADKClassroomOrchestrator",
     "ADKLiveOrchestrator",
     "ADKOrchestratorDeps",
     "AgentRuntimeConfig",
-    "ClassroomTurnAgent",
+    "ClassroomHistoryCallbackConfig",
     "ConfiguredGemini",
     "HistorySummary",
     "InlineFeedbackConfig",
+    "InlineFeedbackEntry",
     "InlineFeedbackPayload",
     "InlineFeedbackRequest",
     "LiveOutboundFrame",
@@ -65,28 +112,52 @@ __all__ = [
     "OneOnOnePromptParams",
     "RoutingDecision",
     "ScenarioTurnSnapshot",
+    "SessionMessageEntry",
+    "SessionSnapshot",
     "SessionSummaryRequest",
+    "StudentAgentBuildRequest",
     "StudentProfile",
     "VoiceIngressOutput",
     "VoiceIngressRequest",
     "VoiceIngressResult",
     "adk_trace_context",
+    "build_classroom_contents",
+    "build_classroom_contents_callback",
+    "build_decision_routing_criteria",
+    "build_decision_routing_input",
     "build_inline_feedback_prompt",
     "build_live_client",
     "build_live_run_config",
     "build_live_whiteboard_tool",
     "build_one_on_one_system_prompt",
     "build_router_prompt",
+    "build_student_agent",
+    "build_student_display_name_map",
     "build_student_system_instruction",
     "build_thinking_config",
     "build_vertex_client",
     "create_adk_session_service",
+    "extract_non_thought_text",
+    "extract_recent_history",
+    "extract_visible_text",
     "fast_path_select_student",
+    "format_conversation_history",
+    "format_routing_context",
+    "format_student_routing_profile",
     "generate_adk_summary_feedback",
     "generate_and_persist_inline_feedback",
+    "is_decision_model",
+    "load_turn_snapshot",
+    "normalize_audio_mime_type",
+    "parse_structured_json",
+    "resolve_agent_config",
+    "resolve_event_speaker",
     "route_student_with_llm",
+    "safe_agent_name",
     "setup_adk_telemetry",
     "strip_historical_images_callback",
+    "strip_markdown_json_fence",
+    "summarize_line",
     "transcribe_and_route_audio",
     "translate_live_event",
 ]

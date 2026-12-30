@@ -7,20 +7,17 @@ configuration value parsing.
 
 import hashlib
 import hmac
-import json
 import logging
 import os
 from enum import StrEnum
 from pathlib import Path
-from typing import (
-    Any,
-    Optional,
-    Union,
-)
 
 from dotenv import load_dotenv
 
+from app.models.simulation import OrchestratorBackend
+
 _config_logger = logging.getLogger(__name__)
+_DEV_RESEARCH_SUBJECT_SALT = "dev-only-research-subject-salt"
 
 
 # Define environment types
@@ -98,13 +95,10 @@ def parse_list_from_env(env_key, default=None):
     if not value:
         return default or []
 
-    # Remove quotes if they exist
-    value = value.strip("\"'")
-    # Handle single value case
-    if "," not in value:
-        return [value]
-    # Split comma-separated values
-    return [item.strip() for item in value.split(",") if item.strip()]
+    # Remove surrounding whitespace and quotes if they exist
+    value = value.strip().strip("\"'")
+    items = [item.strip() for item in value.split(",") if item.strip()]
+    return items if items else (default or [])
 
 
 # Parse dict of lists from environment variables with prefix
@@ -143,9 +137,7 @@ class Settings:
         # Application Settings
         self.PROJECT_NAME = os.getenv("PROJECT_NAME", "Rehearsed")
         self.VERSION = os.getenv("VERSION", "1.0.0")
-        self.DESCRIPTION = os.getenv(
-            "DESCRIPTION", "A production-ready FastAPI template with LangGraph and Langfuse integration"
-        )
+        self.DESCRIPTION = os.getenv("DESCRIPTION", "Teacher simulation platform powered by FastAPI and Google ADK")
         self.API_V1_STR = os.getenv("API_V1_STR", "/api/v1")
         self.DEBUG = os.getenv("DEBUG", "false").lower() in ("true", "1", "t", "yes")
 
@@ -159,25 +151,24 @@ class Settings:
         self.LANGFUSE_SECRET_KEY = os.getenv("LANGFUSE_SECRET_KEY", "")
         self.LANGFUSE_BASE_URL = os.getenv("LANGFUSE_BASE_URL", "https://us.cloud.langfuse.com")
 
-        # LangGraph Configuration
+        # LLM & Google Cloud Configuration
         self.GOOGLE_CLOUD_PROJECT = os.getenv("GOOGLE_CLOUD_PROJECT", "")
         self.GOOGLE_CLOUD_LOCATION = os.getenv("GOOGLE_CLOUD_LOCATION", "")
         self.LLM_API_KEY = os.getenv("LLM_API_KEY", "")
         self.LLM_MODEL = os.getenv("LLM_MODEL", "gemini-helium")
-        self.LLM_ANSWERING_STUDENT_MODEL = os.getenv("LLM_ANSWERING_STUDENT_MODEL", "gemini-helium")
+        self.LLM_ANSWERING_STUDENT_MODEL = os.getenv("LLM_ANSWERING_STUDENT_MODEL", "gemini-decision-2")
         self.DEFAULT_LLM_TEMPERATURE = float(os.getenv("DEFAULT_LLM_TEMPERATURE", "0.2"))
-        self.MAX_TOKENS = int(os.getenv("MAX_TOKENS", "2048"))
-        self.MAX_OUTPUT_TOKENS_VOICE_INGRESS = int(os.getenv("MAX_OUTPUT_TOKENS_VOICE_INGRESS", "256"))
-        self.MAX_OUTPUT_TOKENS_ROUTER = int(os.getenv("MAX_OUTPUT_TOKENS_ROUTER", "16"))
-        self.MAX_OUTPUT_TOKENS_STUDENT = int(os.getenv("MAX_OUTPUT_TOKENS_STUDENT", "512"))
-        self.MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD = int(os.getenv("MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD", "1024"))
-        self.MAX_OUTPUT_TOKENS_INLINE_FEEDBACK = int(os.getenv("MAX_OUTPUT_TOKENS_INLINE_FEEDBACK", "512"))
-        self.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK = int(os.getenv("MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK", "2048"))
-        self.MAX_LLM_CALL_RETRIES = int(os.getenv("MAX_LLM_CALL_RETRIES", "3"))
-        self.LLM_FALLBACK_MODEL = os.getenv("LLM_FALLBACK_MODEL", "gemini-helium")
+        self.MAX_OUTPUT_TOKENS_VOICE_INGRESS = int(os.getenv("MAX_OUTPUT_TOKENS_VOICE_INGRESS", "512"))
+        self.MAX_OUTPUT_TOKENS_ROUTER = int(os.getenv("MAX_OUTPUT_TOKENS_ROUTER", "64"))
+        self.MAX_OUTPUT_TOKENS_STUDENT = int(os.getenv("MAX_OUTPUT_TOKENS_STUDENT", "1024"))
+        self.MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD = int(os.getenv("MAX_OUTPUT_TOKENS_STUDENT_WHITEBOARD", "1536"))
+        self.MAX_OUTPUT_TOKENS_INLINE_FEEDBACK = int(os.getenv("MAX_OUTPUT_TOKENS_INLINE_FEEDBACK", "1024"))
+        self.MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK = int(os.getenv("MAX_OUTPUT_TOKENS_SUMMARY_FEEDBACK", "16384"))
+        self.LLM_HTTP_TIMEOUT_MS = int(os.getenv("LLM_HTTP_TIMEOUT_MS", "30000"))
+        self.LLM_HTTP_RETRY_ATTEMPTS = int(os.getenv("LLM_HTTP_RETRY_ATTEMPTS", "2"))
         self.GEMINI_LIVE_MODEL = os.getenv("GEMINI_LIVE_MODEL", "gemini-live-1")
         self.GEMINI_LIVE_BACKEND = GeminiLiveBackend(
-            os.getenv("GEMINI_LIVE_BACKEND", GeminiLiveBackend.AI_STUDIO.value).strip().lower()
+            os.getenv("GEMINI_LIVE_BACKEND", GeminiLiveBackend.VERTEXAI.value).strip().lower()
         )
         self.GEMINI_LIVE_API_KEY = os.getenv("GEMINI_LIVE_API_KEY", self.LLM_API_KEY)
         self.GEMINI_LIVE_LOCATION = os.getenv("GEMINI_LIVE_LOCATION", "us-central1")
@@ -202,11 +193,11 @@ class Settings:
         )
         self.TTS_MODEL = os.getenv("TTS_MODEL", "gemini-3.1-flash-tts-preview")
 
-        # ADK Orchestrator & Model Armor Configuration
-        self.ORCHESTRATOR_BACKEND = os.getenv("ORCHESTRATOR_BACKEND", "adk").lower()
-        self.MODEL_ARMOR_TEMPLATE = os.getenv("MODEL_ARMOR_TEMPLATE", "")
-        self.ADK_COMPACTION_INTERVAL = int(os.getenv("ADK_COMPACTION_INTERVAL", "12"))
-        self.ADK_COMPACTION_OVERLAP = int(os.getenv("ADK_COMPACTION_OVERLAP", "2"))
+        # ADK Orchestrator Configuration
+        self.ORCHESTRATOR_BACKEND: OrchestratorBackend = OrchestratorBackend(
+            os.getenv("ORCHESTRATOR_BACKEND", OrchestratorBackend.ADK.value).lower()
+        )
+        self.ADK_MAX_HISTORY_EVENTS = int(os.getenv("ADK_MAX_HISTORY_EVENTS", "80"))
         self.ADK_POSTGRES_POOL_SIZE = int(os.getenv("ADK_POSTGRES_POOL_SIZE", "5"))
         self.ADK_POSTGRES_MAX_OVERFLOW = int(os.getenv("ADK_POSTGRES_MAX_OVERFLOW", "5"))
         self.TURN_LEASE_TTL_SECONDS = int(os.getenv("TURN_LEASE_TTL_SECONDS", "120"))
@@ -217,6 +208,7 @@ class Settings:
         self.PROMPT_TEMPLATE_VERSION = os.getenv("PROMPT_TEMPLATE_VERSION", "v1")
         self.GCS_ARTIFACTS_BUCKET = os.getenv("GCS_ARTIFACTS_BUCKET", "")
         self.RESEARCH_SUBJECT_SALT = os.getenv("RESEARCH_SUBJECT_SALT", "")
+        self.ALLOW_ADK_ORCHESTRATOR = os.getenv("ALLOW_ADK_ORCHESTRATOR", "true").lower() in ("true", "1", "t", "yes")
 
         # JWT Configuration
         self.JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
@@ -237,6 +229,8 @@ class Settings:
         self.POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "postgres")
         self.POSTGRES_POOL_SIZE = int(os.getenv("POSTGRES_POOL_SIZE", "5"))
         self.POSTGRES_MAX_OVERFLOW = int(os.getenv("POSTGRES_MAX_OVERFLOW", "5"))
+        self.POSTGRES_POOL_TIMEOUT = int(os.getenv("POSTGRES_POOL_TIMEOUT", "30"))
+        self.POSTGRES_POOL_RECYCLE = int(os.getenv("POSTGRES_POOL_RECYCLE", "1800"))
 
         # Rate Limiting Configuration
         self.RATE_LIMIT_DEFAULT = parse_list_from_env("RATE_LIMIT_DEFAULT", ["200 per day", "50 per hour"])
@@ -250,7 +244,13 @@ class Settings:
             "delete_user": ["10 per minute"],
             "get_all_scenarios": ["10 per minute"],
             "get_scenario_by_id": ["10 per minute"],
-            "set_scenario_by_id": ["10 per minute"],
+            "create_simulation_session": ["20 per minute"],
+            "list_simulation_sessions": ["60 per minute"],
+            "get_simulation_session": ["60 per minute"],
+            "delete_simulation_session": ["20 per minute"],
+            "stream_session_turn": ["30 per minute"],
+            "get_session_messages": ["60 per minute"],
+            "create_session_summary_feedback": ["15 per minute"],
             "get_all_agent_voices": ["10 per minute"],
             "get_all_agent_personalities": ["10 per minute"],
             "get_agent_personality_by_id": ["10 per minute"],
@@ -270,10 +270,6 @@ class Settings:
             "create_scenario": ["10 per minute"],
             "update_scenario": ["10 per minute"],
             "delete_scenario": ["10 per minute"],
-            "chat": ["30 per minute"],
-            "chat_stream": ["20 per minute"],
-            "summary_feedback": ["10 per minute"],
-            "messages": ["50 per minute"],
             "login": ["20 per minute"],
             "register": ["5 per minute"],
             "get_pending_users": ["10 per minute"],
@@ -304,6 +300,12 @@ class Settings:
             if not self.JWT_SECRET_KEY or len(self.JWT_SECRET_KEY) < 32:
                 raise ValueError(
                     "JWT_SECRET_KEY must be set to a value of at least 32 characters in non-test environments"
+                )
+
+        if self.ENVIRONMENT in (Environment.STAGING, Environment.PRODUCTION):
+            if not self.RESEARCH_SUBJECT_SALT or len(self.RESEARCH_SUBJECT_SALT) < 32:
+                raise ValueError(
+                    "RESEARCH_SUBJECT_SALT must be set to a value of at least 32 characters in staging and production"
                 )
 
     def apply_environment_settings(self):
@@ -350,6 +352,10 @@ settings = Settings()
 
 def compute_research_subject_id(user_id: int) -> str:
     """Compute a deterministic, opaque HMAC pseudonym for IRB-safe telemetry."""
-    secret = settings.RESEARCH_SUBJECT_SALT or settings.JWT_SECRET_KEY or "dev-research-salt"
+    secret = settings.RESEARCH_SUBJECT_SALT
+    if not secret:
+        if settings.ENVIRONMENT in (Environment.STAGING, Environment.PRODUCTION):
+            raise RuntimeError("RESEARCH_SUBJECT_SALT must be configured in staging and production")
+        secret = _DEV_RESEARCH_SUBJECT_SALT
     digest = hmac.new(secret.encode("utf-8"), f"user:{user_id}".encode(), hashlib.sha256).hexdigest()
     return f"subj_{digest[:16]}"

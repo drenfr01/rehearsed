@@ -1,21 +1,24 @@
 """Framework-free domain and SSE streaming event data structures."""
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from enum import StrEnum
+from typing import Any
 
-TurnStreamEventType = Literal[
-    "utterance_transcribed",
-    "guardrail_blocked",
-    "student_text_delta",
-    "student_response",
-    "whiteboard_update",
-    "student_audio_chunk",
-    "student_audio",
-    "inline_feedback",
-    "warning",
-    "error",
-    "done",
-]
+
+class TurnStreamEventType(StrEnum):
+    """Event types emitted over SSE on ``POST /api/v1/sessions/{run_id}/turn``."""
+
+    UTTERANCE_TRANSCRIBED = "utterance_transcribed"
+    GUARDRAIL_BLOCKED = "guardrail_blocked"
+    STUDENT_TEXT_DELTA = "student_text_delta"
+    STUDENT_RESPONSE = "student_response"
+    WHITEBOARD_UPDATE = "whiteboard_update"
+    STUDENT_AUDIO_CHUNK = "student_audio_chunk"
+    STUDENT_AUDIO = "student_audio"
+    INLINE_FEEDBACK = "inline_feedback"
+    WARNING = "warning"
+    ERROR = "error"
+    DONE = "done"
 
 
 @dataclass(frozen=True, slots=True)

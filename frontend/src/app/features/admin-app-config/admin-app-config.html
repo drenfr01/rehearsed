@@ -54,12 +54,12 @@
 
   @if (isLoading()) {
     <div class="loading-container">
-      <app-loading-spinner></app-loading-spinner>
+      <app-loading-spinner />
       <p>Loading configuration...</p>
     </div>
   } @else {
     <div class="config-grid">
-      @for (row of agentRows(); track row.agent_type) {
+      @for (row of displayRows(); track row.agent_type) {
         <mat-card class="config-card">
           <div class="config-card-header">
             <div class="config-icon-wrapper">
@@ -71,7 +71,7 @@
             </div>
           </div>
 
-          <mat-divider></mat-divider>
+          <mat-divider />
 
           <div class="config-card-body">
             <span class="field-label">Active Model</span>
@@ -80,9 +80,9 @@
               <mat-select
                 [value]="row.selectedModelId"
                 (selectionChange)="onModelChange(row, $event.value)"
-                [disabled]="savingAgentType() === row.agent_type"
+                [disabled]="savingAgentTypes().has(row.agent_type)"
               >
-                @for (model of llmModels(); track model.id) {
+                @for (model of row.availableModels; track model.id) {
                   <mat-option [value]="model.id">{{ model.name }}</mat-option>
                 }
               </mat-select>
@@ -94,15 +94,15 @@
               <mat-select
                 [value]="row.selectedThinkingLevel"
                 (selectionChange)="onThinkingLevelChange(row, $event.value)"
-                [disabled]="savingAgentType() === row.agent_type || row.selectedModelId === null"
+                [disabled]="savingAgentTypes().has(row.agent_type) || row.selectedModelId === null"
               >
-                @for (level of getAllowedThinkingLevels(row.selectedModelId); track level) {
+                @for (level of row.allowedThinkingLevels; track level) {
                   <mat-option [value]="level">{{ level }}</mat-option>
                 }
               </mat-select>
             </mat-form-field>
 
-            @if (savingAgentType() === row.agent_type) {
+            @if (savingAgentTypes().has(row.agent_type)) {
               <p class="saving-indicator">
                 <mat-icon class="saving-icon">sync</mat-icon>
                 Saving...

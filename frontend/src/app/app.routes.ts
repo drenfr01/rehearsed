@@ -87,6 +87,11 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'admin/voices',
+        loadComponent: () =>
+          import('./features/admin-voices/admin-voices').then((m) => m.AdminVoices),
+      },
+      {
         path: 'admin/agents',
         loadComponent: () =>
           import('./features/admin-agents/admin-agents').then((m) => m.AdminAgents),

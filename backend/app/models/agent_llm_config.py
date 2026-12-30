@@ -22,6 +22,7 @@ class AgentType(StrEnum):
     INLINE_FEEDBACK = "inline_feedback"
     SUMMARY_FEEDBACK = "summary_feedback"
     GEMINI_LIVE = "gemini_live"
+    TTS = "tts"
 
 
 class ThinkingLevel(StrEnum):
@@ -33,6 +34,11 @@ class ThinkingLevel(StrEnum):
     HIGH = "high"
     XHIGH = "xhigh"
 
+
+TTS_MODEL_NAMES: tuple[str, ...] = (
+    "gemini-3.8-flash-lite-tts",
+    "gemini-3.8-flash-tts",
+)
 
 _CLASSROOM_AGENT_TYPES: tuple[AgentType, ...] = (
     AgentType.STUDENT_AGENT,
@@ -62,6 +68,8 @@ MODEL_ALLOWED_THINKING_LEVELS: dict[str, tuple[ThinkingLevel, ...]] = {
         ThinkingLevel.MEDIUM,
         ThinkingLevel.HIGH,
     ),
+    "gemini-3.8-flash-lite-tts": (ThinkingLevel.MINIMAL,),
+    "gemini-3.8-flash-tts": (ThinkingLevel.MINIMAL,),
 }
 
 MODEL_ALLOWED_AGENT_TYPES: dict[str, tuple[AgentType, ...]] = {
@@ -69,6 +77,8 @@ MODEL_ALLOWED_AGENT_TYPES: dict[str, tuple[AgentType, ...]] = {
     "gemini-4-neon": _CLASSROOM_AGENT_TYPES,
     "gemini-decision-2": (AgentType.STUDENT_CHOICE_AGENT,),
     "gemini-live-1": (AgentType.GEMINI_LIVE,),
+    "gemini-3.8-flash-lite-tts": (AgentType.TTS,),
+    "gemini-3.8-flash-tts": (AgentType.TTS,),
 }
 
 DEFAULT_ALLOWED_THINKING_LEVELS: tuple[ThinkingLevel, ...] = (
@@ -97,6 +107,8 @@ def get_allowed_agent_types(model_name: str) -> tuple[AgentType, ...]:
         return (AgentType.STUDENT_CHOICE_AGENT,)
     if "-live" in normalized:
         return (AgentType.GEMINI_LIVE,)
+    if normalized.endswith("-tts") or "-tts-" in normalized:
+        return (AgentType.TTS,)
     return _CLASSROOM_AGENT_TYPES
 
 

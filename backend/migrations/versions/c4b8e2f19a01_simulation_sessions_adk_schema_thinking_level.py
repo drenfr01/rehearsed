@@ -18,9 +18,7 @@ down_revision: str | Sequence[str] | None = "d7519b05b6c8"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-_AGENT_TYPES = (
-    "'student_agent', 'student_choice_agent', 'voice_ingress', 'inline_feedback', 'summary_feedback'"
-)
+_AGENT_TYPES = "'student_agent', 'student_choice_agent', 'voice_ingress', 'inline_feedback', 'summary_feedback'"
 _THINKING_LEVELS = "'minimal', 'low', 'medium', 'high', 'xhigh'"
 
 

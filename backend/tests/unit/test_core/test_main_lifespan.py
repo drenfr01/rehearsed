@@ -119,10 +119,12 @@ class TestMainLifespanHelpers:
         fake_engine = MagicMock()
         fake_engine.dispose = AsyncMock()
         fake_genai = SimpleNamespace(aio=SimpleNamespace(aclose=AsyncMock()), close=MagicMock())
+        fake_tts_genai = SimpleNamespace(aio=SimpleNamespace(aclose=AsyncMock()), close=MagicMock())
         fake_artifact = MagicMock()
 
         async def _fake_init(a: FastAPI):
             a.state.genai_client = fake_genai
+            a.state.tts_genai_client = fake_tts_genai
             return fake_engine
 
         with (
@@ -131,7 +133,6 @@ class TestMainLifespanHelpers:
             patch.object(settings, "LANGFUSE_PUBLIC_KEY", "pk-test"),
             patch.object(settings, "LANGFUSE_SECRET_KEY", "sk-test"),
             patch("app.main.create_artifact_service", return_value=fake_artifact),
-            patch("app.main.text_to_speech_service.warmup") as mock_warmup,
             patch("app.main.setup_adk_telemetry") as mock_telemetry,
             patch("app.main._init_lifespan_clients", new=_fake_init),
             patch("app.main.background_task_registry.drain", new=AsyncMock()) as mock_drain,
@@ -140,10 +141,11 @@ class TestMainLifespanHelpers:
         ):
             async with lifespan(test_app):
                 assert test_app.state.artifact_service is fake_artifact
-                mock_warmup.assert_called_once()
                 mock_telemetry.assert_called_once()
 
         mock_drain.assert_awaited_once()
+        fake_tts_genai.aio.aclose.assert_awaited_once()
+        fake_tts_genai.close.assert_called_once()
         fake_genai.aio.aclose.assert_awaited_once()
         fake_genai.close.assert_called_once()
         fake_engine.dispose.assert_awaited_once()

@@ -1,0 +1,332 @@
+<div class="admin-container">
+  <mat-card class="header-card">
+    <mat-card-header>
+      <mat-card-title>Admin Dashboard</mat-card-title>
+      <mat-card-subtitle
+        >Manage system users, scenarios, agents, personalities, voices, feedback, and app
+        configuration</mat-card-subtitle
+      >
+    </mat-card-header>
+    <mat-card-content>
+      <div class="admin-nav">
+        <a mat-raised-button routerLink="/app/admin">
+          <mat-icon>people</mat-icon>
+          Users
+        </a>
+        <a mat-raised-button routerLink="/app/admin/scenarios">
+          <mat-icon>theater_comedy</mat-icon>
+          Scenarios
+        </a>
+        <a mat-raised-button routerLink="/app/admin/agents">
+          <mat-icon>smart_toy</mat-icon>
+          Agents
+        </a>
+        <a mat-raised-button routerLink="/app/admin/agent-personalities">
+          <mat-icon>psychology</mat-icon>
+          Personalities
+        </a>
+        <a mat-raised-button routerLink="/app/admin/voices" routerLinkActive="active">
+          <mat-icon>record_voice_over</mat-icon>
+          Voices
+        </a>
+        <a mat-raised-button routerLink="/app/admin/feedback">
+          <mat-icon>feedback</mat-icon>
+          Feedback
+        </a>
+        <a mat-raised-button routerLink="/app/admin/app-config">
+          <mat-icon>settings</mat-icon>
+          App Config
+        </a>
+      </div>
+    </mat-card-content>
+  </mat-card>
+
+  <mat-card class="header-card">
+    <mat-card-header>
+      <mat-card-title>Voice Personas</mat-card-title>
+      <mat-card-subtitle
+        >Audition prebuilt catalog voices or design persistent custom student voices with Gemini 3.8
+        TTS</mat-card-subtitle
+      >
+    </mat-card-header>
+    <mat-card-content>
+      <div class="toolbar-row">
+        <button
+          mat-raised-button
+          color="primary"
+          type="button"
+          (click)="toggleCreateForm()"
+          class="create-button"
+        >
+          <mat-icon>{{ showCreateForm() ? 'close' : 'add' }}</mat-icon>
+          {{ showCreateForm() ? 'Cancel' : 'Design Custom Voice' }}
+        </button>
+
+        <mat-form-field appearance="outline" class="preview-line-field">
+          <mat-label>Audition Sample Line</mat-label>
+          <input
+            matInput
+            [value]="previewText()"
+            (input)="updatePreviewText($any($event.target).value)"
+            placeholder="Enter a classroom sentence to audition any voice"
+          />
+        </mat-form-field>
+      </div>
+
+      @if (showCreateForm()) {
+        <mat-card class="create-form-card">
+          <mat-card-content>
+            <form class="create-form" (submit)="$event.preventDefault(); createCustomVoice()">
+              <h3>Design Custom Voice Persona</h3>
+
+              <mat-form-field appearance="outline" class="full-width">
+                <mat-label>Display Name</mat-label>
+                <input
+                  matInput
+                  [formField]="voiceForm.display_name"
+                  placeholder="e.g., Ash (8th Grader)"
+                />
+                @for (err of voiceForm.display_name().errors(); track err.kind) {
+                  <mat-error>{{ err.message }}</mat-error>
+                }
+              </mat-form-field>
+
+              <mat-form-field appearance="outline" class="full-width">
+                <mat-label>Voice Description Prompt</mat-label>
+                <textarea
+                  #promptInput
+                  matInput
+                  [formField]="voiceForm.prompt"
+                  rows="3"
+                  [placeholder]="promptPlaceholder"
+                  (keydown)="onPromptKeydown($event)"
+                ></textarea>
+                <mat-hint>
+                  Include gender, vocal register, accent, and cadence directly in this prompt (avoid
+                  explicit minor ages like "13-year-old", which Vertex AI filters may reject).
+                  @if (isPromptEmpty()) {
+                    Press Tab or use the example to start editing.
+                  }
+                </mat-hint>
+                @for (err of voiceForm.prompt().errors(); track err.kind) {
+                  <mat-error>{{ err.message }}</mat-error>
+                }
+              </mat-form-field>
+
+              @if (isPromptEmpty()) {
+                <div class="prompt-helper-row">
+                  <button
+                    mat-stroked-button
+                    type="button"
+                    data-testid="use-example-prompt"
+                    (click)="usePromptExample(promptInput)"
+                  >
+                    <mat-icon>edit_note</mat-icon>
+                    Use example
+                  </button>
+                </div>
+              }
+
+              <div class="form-grid">
+                <mat-form-field appearance="outline">
+                  <mat-label>Remix Base Voice (Optional)</mat-label>
+                  <mat-select [formField]="voiceForm.base_voice">
+                    <mat-option value="">-- Design from scratch --</mat-option>
+                    @for (voice of voices(); track voice.id) {
+                      <mat-option [value]="voice.voice_name">
+                        {{ voice.display_name || voice.voice_name }}
+                        @if (voice.voice_type === 'prompted') {
+                          (Custom)
+                        }
+                      </mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+
+                <mat-form-field appearance="outline">
+                  <mat-label>1-on-1 Live Fallback Voice</mat-label>
+                  <mat-select [formField]="voiceForm.live_fallback_voice_name">
+                    <mat-option value="">-- Default (Aoede) --</mat-option>
+                    @for (voice of prebuiltVoices(); track voice.id) {
+                      <mat-option [value]="voice.voice_name">{{ voice.voice_name }}</mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+              </div>
+
+              <div class="form-actions">
+                <button
+                  mat-raised-button
+                  color="primary"
+                  type="submit"
+                  [disabled]="voiceForm().invalid() || isCreating()"
+                >
+                  <mat-icon>{{ isCreating() ? 'hourglass_top' : 'auto_awesome' }}</mat-icon>
+                  {{ isCreating() ? 'Designing Voice...' : 'Create & Audition Voice' }}
+                </button>
+              </div>
+
+              @if (isCreating()) {
+                <div class="design-progress" role="status" aria-live="polite">
+                  <mat-progress-bar mode="indeterminate" />
+                  <span class="progress-label">
+                    Generating custom voice persona with Vertex AI. This can take several seconds...
+                  </span>
+                </div>
+              }
+            </form>
+          </mat-card-content>
+        </mat-card>
+      }
+    </mat-card-content>
+  </mat-card>
+
+  <mat-card class="table-card">
+    <mat-card-content>
+      @if (isLoading()) {
+        <div class="loading-container">
+          <app-loading-spinner />
+          <p>Loading voices...</p>
+        </div>
+      } @else {
+        @if (previewingVoiceId() !== null || deletingVoiceId() !== null) {
+          <div class="table-progress" role="status" aria-live="polite">
+            <mat-progress-bar mode="indeterminate" />
+            <span class="progress-label">
+              {{
+                deletingVoiceId() !== null
+                  ? 'Deleting custom voice...'
+                  : 'Synthesizing voice preview...'
+              }}
+            </span>
+          </div>
+        }
+        <div class="table-container">
+          <table mat-table [dataSource]="voices()" class="voices-table">
+            <ng-container matColumnDef="label">
+              <th mat-header-cell *matHeaderCellDef>Voice</th>
+              <td mat-cell *matCellDef="let voice">
+                <div class="voice-title">{{ voice.display_name || voice.voice_name }}</div>
+                @if (voice.display_name) {
+                  <div class="voice-id">{{ voice.voice_name }}</div>
+                }
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="voice_type">
+              <th mat-header-cell *matHeaderCellDef>Type</th>
+              <td mat-cell *matCellDef="let voice">
+                <span
+                  class="type-badge"
+                  [class.type-custom]="voice.voice_type === 'prompted'"
+                  [class.type-prebuilt]="voice.voice_type !== 'prompted'"
+                >
+                  {{ voice.voice_type === 'prompted' ? 'Custom' : 'Prebuilt' }}
+                </span>
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="details">
+              <th mat-header-cell *matHeaderCellDef>Description / Remix</th>
+              <td mat-cell *matCellDef="let voice">
+                @if (voice.prompt) {
+                  <div class="voice-prompt">{{ voice.prompt }}</div>
+                  @if (voice.base_voice || voice.accent || voice.pitch || voice.gender) {
+                    <div class="voice-meta">
+                      @if (voice.base_voice) {
+                        <span>Base: {{ voice.base_voice }}</span>
+                      }
+                      @if (voice.gender) {
+                        <span>Gender: {{ voice.gender }}</span>
+                      }
+                      @if (voice.pitch) {
+                        <span>Pitch: {{ voice.pitch }}</span>
+                      }
+                      @if (voice.accent) {
+                        <span>Accent: {{ voice.accent }}</span>
+                      }
+                    </div>
+                  }
+                } @else {
+                  <span class="muted">Prebuilt Gemini studio voice</span>
+                }
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="live_fallback">
+              <th mat-header-cell *matHeaderCellDef>Live Fallback</th>
+              <td mat-cell *matCellDef="let voice">
+                @if (voice.voice_type === 'prompted') {
+                  {{ voice.live_fallback_voice_name || 'Aoede (default)' }}
+                } @else {
+                  <span class="muted">Native</span>
+                }
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="actions">
+              <th mat-header-cell *matHeaderCellDef>Actions</th>
+              <td mat-cell *matCellDef="let voice">
+                <button
+                  mat-icon-button
+                  color="primary"
+                  type="button"
+                  (click)="previewVoice(voice)"
+                  [disabled]="previewingVoiceId() === voice.id"
+                  [matTooltip]="
+                    playingKey() === 'voice-' + voice.id ? 'Stop audition' : 'Audition voice'
+                  "
+                  [attr.aria-label]="
+                    playingKey() === 'voice-' + voice.id ? 'Stop audition' : 'Audition voice'
+                  "
+                >
+                  <mat-icon>{{
+                    previewingVoiceId() === voice.id
+                      ? 'hourglass_top'
+                      : playingKey() === 'voice-' + voice.id
+                        ? 'stop'
+                        : 'play_arrow'
+                  }}</mat-icon>
+                </button>
+
+                <button
+                  mat-icon-button
+                  type="button"
+                  (click)="startRemix(voice)"
+                  matTooltip="Remix into new custom voice"
+                  aria-label="Remix into new custom voice"
+                >
+                  <mat-icon>tune</mat-icon>
+                </button>
+
+                @if (voice.voice_type === 'prompted') {
+                  <button
+                    mat-icon-button
+                    color="warn"
+                    type="button"
+                    (click)="deleteCustomVoice(voice)"
+                    [disabled]="deletingVoiceId() === voice.id"
+                    matTooltip="Delete custom voice"
+                    aria-label="Delete custom voice"
+                  >
+                    <mat-icon>delete</mat-icon>
+                  </button>
+                }
+              </td>
+            </ng-container>
+
+            <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+            <tr mat-row *matRowDef="let row; columns: displayedColumns"></tr>
+          </table>
+
+          @if (voices().length === 0) {
+            <div class="no-data">
+              <mat-icon>record_voice_over</mat-icon>
+              <p>No voices found</p>
+            </div>
+          }
+        </div>
+      }
+    </mat-card-content>
+  </mat-card>
+</div>

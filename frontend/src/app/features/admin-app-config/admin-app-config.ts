@@ -28,6 +28,7 @@ interface AgentConfigDisplayRow {
   selectedThinkingLevel: ThinkingLevel;
   availableModels: readonly LlmModelResponse[];
   allowedThinkingLevels: readonly ThinkingLevel[];
+  supportsThinking: boolean;
 }
 
 const DEFAULT_THINKING_LEVELS: readonly ThinkingLevel[] = ['low'];
@@ -39,6 +40,7 @@ const AGENT_TYPES: readonly AgentType[] = [
   'inline_feedback',
   'summary_feedback',
   'gemini_live',
+  'tts',
 ];
 
 const AGENT_LABELS: Record<AgentType, { label: string; description: string; icon: string }> = {
@@ -71,6 +73,12 @@ const AGENT_LABELS: Record<AgentType, { label: string; description: string; icon
     label: '1-on-1 Live Voice',
     description: 'Powers real-time bidirectional voice conversations with a single student',
     icon: 'record_voice_over',
+  },
+  tts: {
+    label: 'Classroom TTS',
+    description:
+      'Synthesizes student speech (Flash Lite for lowest latency, Flash for richer acting)',
+    icon: 'graphic_eq',
   },
 };
 
@@ -131,6 +139,7 @@ export class AdminAppConfig {
           selectedModelId === null
             ? DEFAULT_THINKING_LEVELS
             : (levelsByModel.get(selectedModelId) ?? DEFAULT_THINKING_LEVELS),
+        supportsThinking: agentType !== 'tts',
       };
     });
   });
@@ -201,10 +210,13 @@ export class AdminAppConfig {
       .subscribe({
         next: (updated) => {
           this.upsertConfig(updated);
+          const suffix = row.supportsThinking ? ` (${updated.thinking_level})` : '';
           this.snackBar.open(
-            `${row.label} updated to ${updated.llm_model_name} (${updated.thinking_level})`,
+            `${row.label} updated to ${updated.llm_model_name}${suffix}`,
             'Close',
-            { duration: 3000 },
+            {
+              duration: 3000,
+            },
           );
           this.setSaving(row.agent_type, false);
         },

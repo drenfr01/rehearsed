@@ -32,6 +32,7 @@ from app.core.whiteboard.artifacts import load_whiteboard_snapshot
 from app.core.whiteboard.engine import apply_board_ops, simplify_freehand_strokes
 from app.core.whiteboard.narrator import narrate_board
 from app.core.whiteboard.schemas import FreehandStroke, WhiteboardElement
+from app.models.agent_llm_config import AgentType
 from app.models.simulation import OrchestratorBackend, SimulationSession
 from app.models.user import User
 from app.schemas.simulation import (
@@ -192,7 +193,7 @@ def _decode_turn_audio(body: SessionTurnRequest) -> bytes | None:
 
 @dataclass(frozen=True, slots=True)
 class _PreparedTurn:
-    """Output of short pre-LLM Tx 1 lease acquisition and whiteboard preview."""
+    """Output of short pre-LLM Tx 1 lease acquisition, TTS model lookup, and whiteboard preview."""
 
     run: SimulationSession
     board_version: int
@@ -200,6 +201,7 @@ class _PreparedTurn:
     audio_bytes: bytes | None
     snapshot_bytes: bytes | None
     whiteboard_context: WhiteboardContext | None
+    tts_model_name: str | None = None
 
 
 def _decode_snapshot_bytes(body: SessionTurnRequest) -> bytes | None:
@@ -266,7 +268,7 @@ async def _prepare_turn_lease(
     user_id: int,
     body: SessionTurnRequest,
 ) -> _PreparedTurn:
-    """Run short Tx 1 validating input, ownership, backend pinning, version, and lease."""
+    """Run short Tx 1 validating input, ownership, backend pinning, version, lease, and TTS model."""
     audio_bytes = _decode_turn_audio(body)
     snapshot_bytes = _decode_snapshot_bytes(body)
 
@@ -301,6 +303,7 @@ async def _prepare_turn_lease(
                     "freehand_strokes": strokes,
                 },
             )
+        tts_model_name = await uow.agent_llm_config.get_model_name_for_agent(AgentType.TTS)
 
     if lease.state == TurnLeaseState.IN_PROGRESS:
         raise HTTPException(status_code=409, detail="Turn is already in progress.")
@@ -323,6 +326,7 @@ async def _prepare_turn_lease(
         audio_bytes=audio_bytes,
         snapshot_bytes=snapshot_bytes,
         whiteboard_context=whiteboard_ctx,
+        tts_model_name=tts_model_name,
     )
 
 
@@ -357,6 +361,7 @@ async def stream_session_turn(
         snapshot_bytes=prepared.snapshot_bytes,
         whiteboard_context=prepared.whiteboard_context,
         artifact_service=deps.artifact_service,
+        tts_model_name=prepared.tts_model_name,
     )
     event_source = execute_session_turn_events(
         params,

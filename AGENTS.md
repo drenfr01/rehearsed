@@ -18,6 +18,7 @@
 - Avoid deeply nested conditions, exception handling, etc. Use helper functions
 - Use modern Python 3.12+ features whenever possible (`list[str]`, `X | None`, `StrEnum`, `type` aliases, `pathlib.Path` over `os.path`)
 - Use strong typing with dataclasses or pydantic models, avoid large untyped dicts
+- Enforce data invariants at the boundary with Pydantic v2 ("parse, don't validate"): prefer `Field(...)` bounds, `ConfigDict(allow_inf_nan=False)`, `Base64Bytes`, `BeforeValidator` / `@field_validator` / `@model_validator`, and discriminated unions over imperative validation guards or bags of optional fields in routes and services
 - Prefer `StrEnum` over bare string literals for finite config values, modes, roles, statuses, and event types—especially in Pydantic request/response DTOs so FastAPI's OpenAPI schema and Hey API generate strict TypeScript enums/unions rather than plain `string` (persist them in Postgres as `VARCHAR` + `CHECK` constraints rather than native Postgres `ENUM` types to keep Alembic migrations simple)
 - Avoid long parameter lists (> 5–6 args, enforced via `ruff` `PLR0913`); group related, repeated parameters passed across functions into frozen `slots=True` dataclasses (packing flat public CLI/API kwargs into internal bundles at the boundary)
 - Utilize protocols and ABCs to have layers of abstraction and extensibility

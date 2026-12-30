@@ -308,6 +308,7 @@ class TestSimplifiedAdkRuntimeWithDatabaseSessionService:
                             target_agent_id="student_1_ash",
                             whiteboard=WhiteboardContext(
                                 image_bytes=b"\x89PNG-fake-board-image",
+                                freehand_changed=True,
                                 narrated_board="Line y = 2/5 x + 1 plotted.",
                             ),
                         )
@@ -323,6 +324,11 @@ class TestSimplifiedAdkRuntimeWithDatabaseSessionService:
                             turn_id="wb-2",
                             teacher_text="Ash, what about a parallel line?",
                             target_agent_id="student_1_ash",
+                            whiteboard=WhiteboardContext(
+                                image_bytes=b"\x89PNG-ignored-when-no-freehand-change",
+                                freehand_changed=False,
+                                narrated_board="Line y = 2/5 x + 1 plotted.",
+                            ),
                         )
                     )
                 ]

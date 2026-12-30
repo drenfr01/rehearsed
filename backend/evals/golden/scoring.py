@@ -4,6 +4,7 @@ import math
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
+from enum import StrEnum
 from typing import Any
 
 from google import genai
@@ -12,6 +13,16 @@ from google.genai import errors as genai_errors
 from app.core.config import settings
 from app.core.logging import logger
 from evals.golden.fixtures import GoldenTurn
+
+
+class MathemaTikzErrorCategory(StrEnum):
+    """Offline evaluation error taxonomy mirroring MathemaTikZ categories."""
+
+    SPATIAL_PLACEMENT = "spatial_placement"
+    GEOMETRIC_OR_PROPORTIONAL_CONSTRAINT = "geometric_or_proportional_constraint"
+    PEDAGOGICAL_DIAGRAM_CONVENTION = "pedagogical_diagram_convention"
+    MATHEMATICAL_RELATIONSHIP_PRESERVATION = "mathematical_relationship_preservation"
+
 
 _FLOAT_PATTERN = re.compile(r"-?\d+(?:\.\d+)?")
 _DEFAULT_VERTEX_LOCATION = "us-central1"
@@ -47,6 +58,8 @@ class TurnEvalResult:
     persona_keyword_score: float | None
     telemetry: TurnTelemetry
     llm_judge_score: float | None = None
+    whiteboard_score: float | None = None
+    whiteboard_error_categories: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +140,38 @@ def score_persona_keywords(turn: GoldenTurn, reply_text: str) -> float | None:
         return None
     matched = any(re.search(rf"\b{re.escape(kw)}\b", reply_text, re.IGNORECASE) for kw in turn.expected_keywords)
     return 1.0 if matched else 0.0
+
+
+def _score_single_whiteboard_action(action: dict[str, Any]) -> list[str]:
+    """Return MathemaTikZ error category tags for a single emitted whiteboard action."""
+    kind = str(action.get("action", ""))
+    if kind == "add_group":
+        errors: list[str] = []
+        count = action.get("item_count")
+        if count is None or not (1 <= int(count) <= 50):
+            errors.append(MathemaTikzErrorCategory.GEOMETRIC_OR_PROPORTIONAL_CONSTRAINT.value)
+        if not str(action.get("label") or "").strip():
+            errors.append(MathemaTikzErrorCategory.PEDAGOGICAL_DIAGRAM_CONVENTION.value)
+        return errors
+    if kind == "plot_linear_equation" and (action.get("slope") is None or action.get("y_intercept") is None):
+        return [MathemaTikzErrorCategory.SPATIAL_PLACEMENT.value]
+    return []
+
+
+def score_whiteboard_actions(
+    turn: GoldenTurn,
+    actions: list[dict[str, Any]],
+) -> tuple[float | None, tuple[str, ...]]:
+    """Score semantic whiteboard primitive validity and tag MathemaTikZ error categories."""
+    if not turn.whiteboard_enabled:
+        return None, ()
+    emitted_types = [str(a.get("action", "")) for a in actions]
+    if turn.expected_action_types and not any(t in emitted_types for t in turn.expected_action_types):
+        return 0.0, (MathemaTikzErrorCategory.MATHEMATICAL_RELATIONSHIP_PRESERVATION.value,)
+
+    errors = [err for action in actions for err in _score_single_whiteboard_action(action)]
+    deduped = tuple(dict.fromkeys(errors))
+    return (1.0 if not deduped else 0.5), deduped
 
 
 def compute_percentile(values: list[float], percentile: float) -> float:

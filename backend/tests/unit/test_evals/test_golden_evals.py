@@ -106,7 +106,7 @@ async def test_dry_run_golden_evals_scores_all_turns_and_serializes():
     report = await run_golden_evals(backend="dry-run")
 
     assert report.backend == "dry-run"
-    assert report.total_turns == 13
+    assert report.total_turns == 15
     assert report.routing_accuracy == 1.0
     assert report.guardrail_accuracy == 1.0
     assert report.brevity_rate == 1.0
@@ -114,9 +114,13 @@ async def test_dry_run_golden_evals_scores_all_turns_and_serializes():
     assert report.llm_judge_avg is None
     assert "student_total_ms" in report.latencies
 
+    wb_turns = [t for t in report.turns if t.whiteboard_score is not None]
+    assert len(wb_turns) == 2
+    assert all(t.whiteboard_score == 1.0 and t.whiteboard_error_categories == () for t in wb_turns)
+
     serialized = json.loads(json.dumps(report.to_dict()))
-    assert serialized["total_turns"] == 13
-    assert len(serialized["turns"]) == 13
+    assert serialized["total_turns"] == 15
+    assert len(serialized["turns"]) == 15
 
 
 @pytest.mark.unit
@@ -259,11 +263,11 @@ async def test_adk_adapter_runs_golden_suite_and_extracts_telemetry():
     report = await run_golden_evals(backend=EvalBackend.ADK, adapter=adapter)
 
     assert report.backend == "adk"
-    assert report.total_turns == 13
+    assert report.total_turns == 15
     assert report.guardrail_accuracy == 1.0
-    assert report.total_thoughts_tokens == 11 * 7
-    assert report.total_cached_tokens == 11 * 30
-    assert len(fake_orch.requests) == 13
+    assert report.total_thoughts_tokens == 13 * 7
+    assert report.total_cached_tokens == 13 * 30
+    assert len(fake_orch.requests) == 15
     sle_run_ids = {req.run_id for req in fake_orch.requests if req.scenario_id == 1}
     assert len(sle_run_ids) == 1
     guardrail_results = [t for t in report.turns if t.turn_id.endswith("guardrail_probe")]

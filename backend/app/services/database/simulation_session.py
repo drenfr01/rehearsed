@@ -1,5 +1,6 @@
 """SimulationSession database repository (async)."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -12,17 +13,52 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from app.core.logging import logger
+from app.core.whiteboard.engine import apply_board_ops, simplify_freehand_strokes
+from app.core.whiteboard.schemas import WhiteboardAction
 from app.models.simulation import (
     InlineFeedbackRecord,
     InlineFeedbackStatus,
     SimulationSession,
     TurnIdempotency,
     TurnStatus,
+    WhiteboardActor,
+    WhiteboardHistory,
     WhiteboardState,
 )
 
 # Dedicated Postgres advisory lock namespace preventing collisions with other features.
 _TURN_LEASE_LOCK_NAMESPACE = 740_101
+
+
+@dataclass(frozen=True, slots=True)
+class TeacherBoardUpdate:
+    """Bundled teacher whiteboard mutation committed in Tx 2 after Model Armor clears."""
+
+    turn_id: str
+    base_version: int
+    board_diff: list[WhiteboardAction]
+    freehand_strokes: list[dict[str, Any]] | None
+    focused_element_id: str | None
+    artifact_key: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StudentBoardUpdate:
+    """Bundled validated student whiteboard mutation committed alongside the teacher delta."""
+
+    turn_id: str
+    student_id: str
+    actions: list[WhiteboardAction]
+    focused_element_id: str | None = None
+    fallback_triggered: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class BoardCommitResult:
+    """Outcome of an atomic optimistic-concurrency whiteboard commit."""
+
+    conflict: bool
+    state: WhiteboardState
 
 
 class TurnLeaseState(StrEnum):
@@ -58,6 +94,10 @@ class SimulationSessionRepository:
     def __init__(self, session: AsyncSession) -> None:
         """Initialize repository with a request-scoped AsyncSession."""
         self._session = session
+
+    async def lock_session(self, session_id: str) -> None:
+        """Acquire the namespaced per-session Postgres transaction advisory lock."""
+        await self._lock_session_turn(session_id)
 
     async def _lock_session_turn(self, session_id: str) -> None:
         """Acquire a namespaced Postgres advisory lock for ``session_id``."""
@@ -198,6 +238,173 @@ class SimulationSessionRepository:
         """Return the committed ``board_version`` for ``session_id``, or ``0`` if absent."""
         state = await self._session.get(WhiteboardState, session_id)
         return state.board_version if state is not None else 0
+
+    async def get_whiteboard_state(self, session_id: str) -> WhiteboardState | None:
+        """Return the authoritative ``WhiteboardState`` row for ``session_id``."""
+        return await self._session.get(WhiteboardState, session_id)
+
+    async def get_or_init_whiteboard_state(
+        self,
+        session_id: str,
+        initial_state: dict[str, Any] | None = None,
+    ) -> WhiteboardState:
+        """Fetch existing ``WhiteboardState`` or initialize version 0 lazily."""
+        state = await self._session.get(WhiteboardState, session_id)
+        if state is not None:
+            return state
+        return await self.init_whiteboard_state(session_id, initial_state)
+
+    async def list_whiteboard_history(self, session_id: str) -> list[WhiteboardHistory]:
+        """Return ordered append-only whiteboard history records for ``session_id``."""
+        statement = (
+            select(WhiteboardHistory)
+            .where(col(WhiteboardHistory.session_id) == session_id)
+            .order_by(col(WhiteboardHistory.id))
+        )
+        result = await self._session.execute(statement)
+        return list(result.scalars().all())
+
+    async def find_artifact_key_for_turn(self, session_id: str, turn_id: str) -> str | None:
+        """Look up the latest canonical snapshot filename recorded for ``(session_id, turn_id)``."""
+        statement = (
+            select(WhiteboardHistory.artifact_key)
+            .where(
+                col(WhiteboardHistory.session_id) == session_id,
+                col(WhiteboardHistory.turn_id) == turn_id,
+                col(WhiteboardHistory.artifact_key).is_not(None),
+            )
+            .order_by(desc(col(WhiteboardHistory.id)))
+            .limit(1)
+        )
+        result = await self._session.execute(statement)
+        return result.scalar_one_or_none()
+
+    def _encode_history_ops(
+        self,
+        actions: Sequence[WhiteboardAction],
+        *,
+        focused_element_id: str | None,
+        fallback_triggered: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Serialize action dicts plus optional turn metadata without altering table schema."""
+        encoded = [action.model_dump(mode="json", exclude_none=True) for action in actions]
+        if focused_element_id or fallback_triggered:
+            encoded.append(
+                {
+                    "_meta": {
+                        "focused_element_id": focused_element_id,
+                        "fallback_triggered": fallback_triggered,
+                    }
+                }
+            )
+        return encoded
+
+    def _apply_teacher_update(
+        self,
+        session_id: str,
+        state: WhiteboardState,
+        elements: list[dict[str, Any]],
+        strokes: list[dict[str, Any]],
+        teacher_update: TeacherBoardUpdate,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Apply a teacher delta to elements/strokes and append a ``WhiteboardHistory`` row."""
+        has_delta = bool(
+            teacher_update.board_diff
+            or teacher_update.freehand_strokes is not None
+            or teacher_update.focused_element_id
+            or teacher_update.artifact_key
+        )
+        if not has_delta:
+            return elements, strokes
+        next_version = state.board_version + 1
+        updated_elements = apply_board_ops(
+            elements, teacher_update.board_diff, actor_id="teacher", turn_index=next_version
+        )
+        updated_strokes = (
+            simplify_freehand_strokes(teacher_update.freehand_strokes)
+            if teacher_update.freehand_strokes is not None
+            else strokes
+        )
+        state.board_version = next_version
+        self._session.add(
+            WhiteboardHistory(
+                session_id=session_id,
+                turn_id=teacher_update.turn_id,
+                board_version=next_version,
+                actor=WhiteboardActor.TEACHER,
+                ops=self._encode_history_ops(
+                    teacher_update.board_diff,
+                    focused_element_id=teacher_update.focused_element_id,
+                ),
+                artifact_key=teacher_update.artifact_key,
+            )
+        )
+        return updated_elements, updated_strokes
+
+    def _apply_student_update(
+        self,
+        session_id: str,
+        state: WhiteboardState,
+        elements: list[dict[str, Any]],
+        student_update: StudentBoardUpdate,
+    ) -> list[dict[str, Any]]:
+        """Apply a validated student delta to elements and append a ``WhiteboardHistory`` row."""
+        has_delta = bool(
+            student_update.actions or student_update.focused_element_id or student_update.fallback_triggered
+        )
+        if not has_delta:
+            return elements
+        next_version = state.board_version + 1
+        updated_elements = apply_board_ops(
+            elements,
+            student_update.actions,
+            actor_id=student_update.student_id,
+            turn_index=next_version,
+        )
+        state.board_version = next_version
+        self._session.add(
+            WhiteboardHistory(
+                session_id=session_id,
+                turn_id=student_update.turn_id,
+                board_version=next_version,
+                actor=WhiteboardActor.STUDENT,
+                ops=self._encode_history_ops(
+                    student_update.actions,
+                    focused_element_id=student_update.focused_element_id,
+                    fallback_triggered=student_update.fallback_triggered,
+                ),
+                artifact_key=None,
+            )
+        )
+        return updated_elements
+
+    async def commit_board_turn(
+        self,
+        session_id: str,
+        *,
+        teacher_update: TeacherBoardUpdate | None = None,
+        student_update: StudentBoardUpdate | None = None,
+    ) -> BoardCommitResult:
+        """Atomically validate version, apply teacher+student ops, and append history."""
+        await self._lock_session_turn(session_id)
+        state = await self.get_or_init_whiteboard_state(session_id)
+        if teacher_update is not None and state.board_version != teacher_update.base_version:
+            return BoardCommitResult(conflict=True, state=state)
+
+        elements = list(state.elements or [])
+        strokes = list(state.freehand_strokes or [])
+        if teacher_update is not None:
+            elements, strokes = self._apply_teacher_update(session_id, state, elements, strokes, teacher_update)
+        if student_update is not None:
+            elements = self._apply_student_update(session_id, state, elements, student_update)
+
+        state.elements = elements
+        state.freehand_strokes = strokes
+        state.updated_at = datetime.now(UTC)
+        self._session.add(state)
+        await self._session.flush()
+        await self._session.refresh(state)
+        return BoardCommitResult(conflict=False, state=state)
 
     async def _get_turn_record(self, session_id: str, turn_id: str) -> TurnIdempotency | None:
         """Fetch an existing ``TurnIdempotency`` row for ``(session_id, turn_id)``."""

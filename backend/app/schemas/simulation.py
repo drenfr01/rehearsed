@@ -1,15 +1,39 @@
 """Pydantic DTOs for simulation practice run endpoints and snapshots."""
 
 from datetime import datetime
-from typing import Any
+from enum import StrEnum
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Base64Bytes, BaseModel, BeforeValidator, Field, model_validator
 
 from app.core.adk.voice_ingress import normalize_audio_mime_type
+from app.core.whiteboard.schemas import (
+    FreehandStroke,
+    NormalizedSnapshotMimeType,
+    OptionalSnapshotBytes,
+    WhiteboardAction,
+    WhiteboardElement,
+    WhiteboardSnapshotMimeType,
+)
 from app.models.simulation import InlineFeedbackStatus, OrchestratorBackend, SimulationMode
 from app.schemas.feedback import SummaryFeedbackResponse
 
+MAX_TURN_AUDIO_BYTES = 10 * 1024 * 1024
 MAX_TURN_AUDIO_BASE64_LENGTH = 14_000_000
+
+
+def _empty_str_to_none(value: Any) -> Any:
+    """Coerce blank/whitespace-only strings to ``None`` before base64 decoding."""
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    return value
+
+
+OptionalAudioBytes = Annotated[
+    Annotated[Base64Bytes, Field(min_length=1, max_length=MAX_TURN_AUDIO_BYTES)] | None,
+    BeforeValidator(_empty_str_to_none),
+]
 
 
 class ScenarioSnapshotData(BaseModel):
@@ -103,9 +127,8 @@ class SessionTurnRequest(BaseModel):
 
     turn_id: str = Field(..., min_length=1, max_length=64, description="Client-generated idempotency turn ID")
     teacher_text: str | None = Field(default=None, max_length=8000, description="Optional teacher utterance text")
-    audio_base64: str | None = Field(
+    audio_base64: OptionalAudioBytes = Field(
         default=None,
-        max_length=MAX_TURN_AUDIO_BASE64_LENGTH,
         description="Optional base64-encoded teacher audio clip (<= 10 MB decoded)",
     )
     audio_mime_type: str = Field(
@@ -115,12 +138,29 @@ class SessionTurnRequest(BaseModel):
     )
     target_agent_id: str | None = Field(default=None, description="Optional explicit student ID click target")
     include_audio: bool = Field(default=True, description="Whether to synthesize student TTS audio")
+    base_version: int | None = Field(default=None, ge=0, description="Optimistic concurrency whiteboard version")
+    board_diff: list[WhiteboardAction] = Field(
+        default_factory=list, description="Teacher semantic whiteboard mutations for this turn"
+    )
+    freehand_strokes: list[FreehandStroke] | None = Field(
+        default=None, description="Optional updated teacher freehand stroke vectors"
+    )
+    freehand_changed: bool = Field(default=False, description="True only when freehand ink changed since last turn")
+    focused_element_id: str | None = Field(
+        default=None, max_length=64, description="Pinned or highlighted element ID for this turn"
+    )
+    snapshot_base64: OptionalSnapshotBytes = Field(
+        default=None, description="Optional downscaled base64 JPEG/WebP/PNG snapshot (<= 2 MB)"
+    )
+    snapshot_mime_type: NormalizedSnapshotMimeType = Field(
+        default=WhiteboardSnapshotMimeType.WEBP, description="MIME type of snapshot_base64"
+    )
 
     @model_validator(mode="after")
     def _validate_text_or_audio(self) -> "SessionTurnRequest":
         """Require exactly one of non-blank ``teacher_text`` or ``audio_base64`` and normalize MIME."""
         has_text = bool(self.teacher_text and self.teacher_text.strip())
-        has_audio = bool(self.audio_base64 and self.audio_base64.strip())
+        has_audio = self.audio_base64 is not None
         if has_text and has_audio:
             raise ValueError("Provide either teacher_text or audio_base64, not both")
         if not has_text and not has_audio:
@@ -164,3 +204,52 @@ class SessionSummaryFeedbackResponse(BaseModel):
     summary_feedback: SummaryFeedbackResponse | str = Field(
         ..., description="Structured summary feedback or fallback message"
     )
+
+
+class WhiteboardStateResponse(BaseModel):
+    """Authoritative whiteboard state restored on page load or 409 conflict sync."""
+
+    run_id: str = Field(..., description="Simulation run UUID")
+    board_version: int = Field(..., ge=0, description="Authoritative board version")
+    elements: list[WhiteboardElement] = Field(default_factory=list, description="Structured primitives")
+    freehand_strokes: list[FreehandStroke] = Field(default_factory=list, description="Simplified freehand strokes")
+    narrated_board: str = Field(default="", description="Deterministic BoardNarrator accessibility summary")
+
+
+class ExportFormat(StrEnum):
+    """Supported paired research export formats."""
+
+    JSON = "json"
+    CSV = "csv"
+    ZIP = "zip"
+
+
+class ResearchExportTurnRecord(BaseModel):
+    """Single paired turn record combining ADK dialogue, board diff, artifact, and feedback."""
+
+    turn_index: int = Field(..., ge=0)
+    turn_id: str
+    actor: str
+    utterance_text: str
+    focused_element_id: str | None = None
+    board_diff: list[dict[str, Any]] = Field(default_factory=list)
+    board_version: int = 0
+    snapshot_file: str | None = None
+    feedback_text: str = ""
+    fallback_triggered: bool = False
+
+
+class ResearchExportResponse(BaseModel):
+    """Pseudonymized research export payload (never contains raw user_id or email)."""
+
+    run_id: str
+    research_subject_id: str
+    mode: SimulationMode
+    app_version: str
+    prompt_template_version: str
+    whiteboard_enabled: bool
+    in_the_moment_feedback_enabled: bool
+    scenario_snapshot: dict[str, Any]
+    resolved_llm_config: dict[str, Any]
+    created_at: datetime
+    turns: list[ResearchExportTurnRecord] = Field(default_factory=list)

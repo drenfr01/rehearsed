@@ -8,15 +8,25 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.core.domain import TurnRequest, TurnStreamEvent, TurnStreamEventType
+from google.adk.artifacts import BaseArtifactService
+
+from app.core.domain import TurnRequest, TurnStreamEvent, TurnStreamEventType, WhiteboardContext
 from app.core.logging import logger
 from app.core.protocols import ClassroomOrchestrator, TextToSpeech
+from app.core.whiteboard.artifacts import save_whiteboard_snapshot
+from app.core.whiteboard.schemas import WhiteboardAction
 from app.models.simulation import TurnStatus
 from app.schemas.simulation import SessionTurnRequest
 from app.services.database.base import DatabaseService
-from app.services.database.simulation_session import TurnLeaseResult, TurnLeaseState
+from app.services.database.simulation_session import (
+    StudentBoardUpdate,
+    TeacherBoardUpdate,
+    TurnLeaseResult,
+    TurnLeaseState,
+)
 from app.services.gemini_text_to_speech import PCM_SAMPLE_RATE_HZ
 from app.services.voice_design import is_custom_voice_id
+from app.services.whiteboard_service import WhiteboardCommitOutcome, commit_board_turn_with_payload
 
 SSE_HEARTBEAT = ": keep-alive\n\n"
 _TTS_VOICE_PROMPT = "Speak naturally as a curious middle school student in a classroom discussion."
@@ -34,6 +44,9 @@ class SessionTurnParams:
     board_version: int
     lease: TurnLeaseResult
     audio_bytes: bytes | None = None
+    snapshot_bytes: bytes | None = None
+    whiteboard_context: WhiteboardContext | None = None
+    artifact_service: BaseArtifactService | None = None
     tts_model_name: str | None = None
 
 
@@ -56,15 +69,18 @@ class _ReplayCapture:
     """
 
     student_response: dict[str, Any] | None = None
+    whiteboard_update: dict[str, Any] | None = None
     inline_feedback: list[str] | None = None
     warnings: list[dict[str, Any]] = field(default_factory=list)
     tts_ttfa_ms: float | None = None
+    committed_board_version: int = 0
 
     def to_payload(self, board_version: int) -> dict[str, Any]:
         """Serialize captured fields into a compact JSON-safe replay dictionary."""
         payload: dict[str, Any] = {
             "board_version": board_version,
             "student_response": self.student_response,
+            "whiteboard_update": self.whiteboard_update,
             "inline_feedback": self.inline_feedback,
             "warnings": self.warnings,
         }
@@ -281,6 +297,14 @@ def _build_replay_events(params: SessionTurnParams) -> list[TurnStreamEvent]:
                 payload=payload["student_response"],
             )
         )
+    if payload.get("whiteboard_update") is not None:
+        events.append(
+            TurnStreamEvent(
+                type=TurnStreamEventType.WHITEBOARD_UPDATE,
+                turn_id=turn_id,
+                payload=payload["whiteboard_update"],
+            )
+        )
     if payload.get("inline_feedback") is not None:
         events.append(
             TurnStreamEvent(
@@ -319,9 +343,100 @@ async def _close_stream_if_supported(stream: AsyncIterator[TurnStreamEvent]) -> 
         await aclose()
 
 
+def _has_teacher_board_delta(body: SessionTurnRequest) -> bool:
+    """Return True when the teacher submitted any whiteboard mutation this turn."""
+    return bool(
+        body.board_diff or body.freehand_strokes is not None or body.focused_element_id or body.snapshot_base64
+    )
+
+
+def _spawn_artifact_upload(params: SessionTurnParams) -> asyncio.Task[str | None] | None:
+    """Upload downscaled snapshot bytes concurrently when freehand or primitives changed."""
+    should_upload = bool(
+        params.snapshot_bytes
+        and params.artifact_service is not None
+        and (params.body.freehand_changed or params.body.board_diff)
+    )
+    if not should_upload or params.artifact_service is None or params.snapshot_bytes is None:
+        return None
+    return asyncio.create_task(
+        save_whiteboard_snapshot(
+            params.artifact_service,
+            user_id=params.user_id,
+            run_id=params.run_id,
+            turn_id=params.body.turn_id,
+            image_bytes=params.snapshot_bytes,
+            mime_type=params.body.snapshot_mime_type,
+        )
+    )
+
+
+async def _cancel_upload_task(upload_task: asyncio.Task[str | None] | None) -> None:
+    """Cancel an in-flight artifact upload task safely."""
+    if upload_task is not None and not upload_task.done():
+        upload_task.cancel()
+        await asyncio.gather(upload_task, return_exceptions=True)
+
+
+async def _await_artifact_upload(
+    upload_task: asyncio.Task[str | None] | None,
+    *,
+    turn_id: str,
+    capture: _ReplayCapture,
+    out_queue: asyncio.Queue[TurnStreamEvent | Exception | object],
+) -> str | None:
+    """Await optional snapshot upload, emitting a non-fatal warning on failure."""
+    if upload_task is None:
+        return None
+    artifact_key = await upload_task
+    if artifact_key is None:
+        warn_payload = {
+            "code": "artifact_upload_unavailable",
+            "message": "Whiteboard snapshot could not be archived; continuing with narrated state.",
+        }
+        capture.warnings.append(warn_payload)
+        await out_queue.put(TurnStreamEvent(type=TurnStreamEventType.WARNING, turn_id=turn_id, payload=warn_payload))
+    return artifact_key
+
+
+def _build_teacher_board_update(
+    params: SessionTurnParams,
+    artifact_key: str | None,
+) -> TeacherBoardUpdate | None:
+    """Build a ``TeacherBoardUpdate`` bundle when the teacher changed board state or ink."""
+    if not _has_teacher_board_delta(params.body) and not artifact_key:
+        return None
+    base_ver = params.body.base_version if params.body.base_version is not None else params.board_version
+    strokes = (
+        [s.model_dump(mode="json") for s in params.body.freehand_strokes]
+        if params.body.freehand_strokes is not None
+        else None
+    )
+    return TeacherBoardUpdate(
+        turn_id=params.body.turn_id,
+        base_version=base_ver,
+        board_diff=list(params.body.board_diff),
+        freehand_strokes=strokes,
+        focused_element_id=params.body.focused_element_id,
+        artifact_key=artifact_key,
+    )
+
+
+def _build_student_board_update(turn_id: str, student_payload: dict[str, Any]) -> StudentBoardUpdate:
+    """Build a ``StudentBoardUpdate`` bundle from a validated ``student_response`` payload."""
+    raw_actions = student_payload.get("whiteboard_actions") or []
+    return StudentBoardUpdate(
+        turn_id=turn_id,
+        student_id=str(student_payload.get("student_id") or "student"),
+        actions=[WhiteboardAction.model_validate(item) for item in raw_actions],
+        focused_element_id=student_payload.get("focused_element_id"),
+        fallback_triggered=bool(student_payload.get("fallback_triggered", False)),
+    )
+
+
 @dataclass(slots=True)
 class _TurnStreamRunner:
-    """Coordinates orchestrator events, lazy streaming TTS, and lease finalization."""
+    """Coordinates orchestrator events, whiteboard commits, lazy TTS, and lease finalization."""
 
     params: SessionTurnParams
     orchestrator: ClassroomOrchestrator
@@ -329,9 +444,11 @@ class _TurnStreamRunner:
     tts: _StreamingTtsCoordinator
     capture: _ReplayCapture
     out_queue: asyncio.Queue[TurnStreamEvent | Exception | object]
+    upload_task: asyncio.Task[str | None] | None = None
     finalized: bool = False
 
     async def _handle_blocked(self, event: TurnStreamEvent) -> None:
+        await _cancel_upload_task(self.upload_task)
         await self.tts.abort()
         self.finalized = True
         await _finalize_turn(self.database_service, self.params, TurnStatus.BLOCKED)
@@ -358,8 +475,50 @@ class _TurnStreamRunner:
         self.tts.feed(str(event.payload.get("delta", "")))
         await self.out_queue.put(event)
 
+    async def _emit_whiteboard_outcome(self, outcome: WhiteboardCommitOutcome) -> None:
+        """Emit the appropriate whiteboard SSE event from a post-LLM Tx 2 commit outcome."""
+        self.capture.committed_board_version = outcome.board_version
+        turn_id = self.params.body.turn_id
+        if outcome.conflict_payload is not None:
+            event = TurnStreamEvent(
+                type=TurnStreamEventType.WHITEBOARD_CONFLICT,
+                turn_id=turn_id,
+                payload=outcome.conflict_payload.model_dump(mode="json"),
+            )
+            await self.out_queue.put(event)
+        elif outcome.update_payload is not None:
+            update_dict = outcome.update_payload.model_dump(mode="json")
+            self.capture.whiteboard_update = update_dict
+            await self.out_queue.put(
+                TurnStreamEvent(type=TurnStreamEventType.WHITEBOARD_UPDATE, turn_id=turn_id, payload=update_dict)
+            )
+
+    async def _commit_whiteboard_post_llm(self, student_payload: dict[str, Any]) -> None:
+        """Await optional artifact upload and run short Tx 2 persisting teacher+student board ops."""
+        has_student_meta = student_payload.get("whiteboard_actions") is not None or bool(
+            student_payload.get("fallback_triggered")
+        )
+        if not _has_teacher_board_delta(self.params.body) and not has_student_meta:
+            return
+        turn_id = self.params.body.turn_id
+        artifact_key = await _await_artifact_upload(
+            self.upload_task,
+            turn_id=turn_id,
+            capture=self.capture,
+            out_queue=self.out_queue,
+        )
+        outcome = await commit_board_turn_with_payload(
+            self.database_service,
+            self.params.run_id,
+            teacher_update=_build_teacher_board_update(self.params, artifact_key),
+            student_update=_build_student_board_update(turn_id, student_payload),
+        )
+        await self._emit_whiteboard_outcome(outcome)
+
     async def _handle_student_response(self, event: TurnStreamEvent) -> None:
         self.capture.student_response = event.payload
+        await self.out_queue.put(event)
+        await self._commit_whiteboard_post_llm(event.payload)
         self.tts.configure_speaker(
             student_id=event.payload.get("student_id"),
             voice_name=event.payload.get("voice_name"),
@@ -367,13 +526,13 @@ class _TurnStreamRunner:
         self.tts.ensure_final_text(str(event.payload.get("text", "")))
         # Close TTS input immediately so short/trailing clauses flush before inline_feedback runs.
         self.tts.close_input()
-        await self.out_queue.put(event)
 
     async def _handle_done(self, event: TurnStreamEvent) -> None:
         await self.tts.finish()
         done_status = str(event.payload.get("status", "completed"))
         is_failed = done_status == "failed"
-        done_payload = {**event.payload, "board_version": self.params.board_version}
+        final_version = self.capture.committed_board_version
+        done_payload = {**event.payload, "board_version": final_version}
         if not is_failed and self.tts.tts_ttfa_ms is not None:
             done_payload["tts_ttfa_ms"] = self.tts.tts_ttfa_ms
         self.finalized = True
@@ -381,7 +540,7 @@ class _TurnStreamRunner:
             self.database_service,
             self.params,
             TurnStatus.FAILED if is_failed else TurnStatus.COMPLETED,
-            None if is_failed else self.capture.to_payload(self.params.board_version),
+            None if is_failed else self.capture.to_payload(final_version),
         )
         await self.out_queue.put(
             TurnStreamEvent(type=TurnStreamEventType.DONE, turn_id=self.params.body.turn_id, payload=done_payload)
@@ -413,6 +572,7 @@ class _TurnStreamRunner:
 
     async def run(self) -> None:
         """Consume orchestrator stream, relay events + TTS chunks, and release lease safely."""
+        self.upload_task = _spawn_artifact_upload(self.params)
         turn_request = TurnRequest(
             run_id=self.params.run_id,
             user_id=self.params.user_id,
@@ -422,6 +582,7 @@ class _TurnStreamRunner:
             teacher_audio=self.params.audio_bytes,
             teacher_audio_mime_type=self.params.body.audio_mime_type,
             target_agent_id=self.params.body.target_agent_id,
+            whiteboard=self.params.whiteboard_context,
         )
         stream = self.orchestrator.stream_turn(turn_request)
         try:
@@ -429,6 +590,7 @@ class _TurnStreamRunner:
                 if await self._handle_event(event):
                     return
         except Exception as exc:  # noqa: BLE001
+            await _cancel_upload_task(self.upload_task)
             await self.tts.abort()
             logger.error(
                 "session_turn_failed",
@@ -456,6 +618,7 @@ class _TurnStreamRunner:
             )
         finally:
             await _close_stream_if_supported(stream)
+            await _cancel_upload_task(self.upload_task)
             await self.tts.abort()
             if not self.finalized:
                 await _safe_finalize_failed(self.database_service, self.params)
@@ -476,7 +639,7 @@ async def execute_session_turn_events(
         return
 
     out_queue: asyncio.Queue[TurnStreamEvent | Exception | object] = asyncio.Queue()
-    capture = _ReplayCapture()
+    capture = _ReplayCapture(committed_board_version=params.board_version)
     tts = _StreamingTtsCoordinator(
         tts_service=tts_service,
         options=_TtsCoordinatorOptions(

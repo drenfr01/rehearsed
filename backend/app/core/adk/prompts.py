@@ -12,6 +12,7 @@ from google.genai import types
 from app.core.adk.types import HistorySummary, InlineFeedbackConfig, StudentProfile
 from app.core.prompts.feedback import format_feedback_instructions
 from app.core.prompts.students import STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE
+from app.core.whiteboard.validation import unwrap_whiteboard_dialogue
 
 DEFAULT_HISTORY_EVENT_LIMIT = 80
 
@@ -188,7 +189,7 @@ def _event_to_classroom_content(
     if event.author == "user":
         return types.Content(role="user", parts=list(event.content.parts))
 
-    visible_text = extract_visible_text(event.content.parts).strip()
+    visible_text = unwrap_whiteboard_dialogue(extract_visible_text(event.content.parts).strip())
     if not visible_text:
         return None
     event_student_id, display_name = resolve_event_speaker(event, student_names)
@@ -203,6 +204,7 @@ def build_classroom_contents(
     selected_student_id: str,
     student_names: Mapping[str, str],
     current_turn_image_bytes: bytes | None = None,
+    current_turn_image_mime_type: str = "image/png",
 ) -> list[types.Content]:
     """Assemble clean multi-student history with ``[StudentName]:`` peer labels and transient image."""
     contents: list[types.Content] = []
@@ -219,7 +221,12 @@ def build_classroom_contents(
     if current_turn_image_bytes and contents:
         latest = contents[-1]
         latest_parts = list(latest.parts or [])
-        latest_parts.append(types.Part.from_bytes(data=current_turn_image_bytes, mime_type="image/png"))
+        latest_parts.append(
+            types.Part.from_bytes(
+                data=current_turn_image_bytes,
+                mime_type=current_turn_image_mime_type or "image/png",
+            )
+        )
         contents[-1] = types.Content(role=latest.role, parts=latest_parts)
     return contents
 
@@ -242,7 +249,7 @@ def _capture_prior_history(
             sink.append(HistorySummary(speaker="Teacher", text=text))
         else:
             _, display_name = resolve_event_speaker(event, student_names)
-            sink.append(HistorySummary(speaker=display_name, text=text))
+            sink.append(HistorySummary(speaker=display_name, text=unwrap_whiteboard_dialogue(text)))
 
 
 def _strip_adk_identity_suffix(llm_request: LlmRequest, agent_name: str) -> None:
@@ -266,6 +273,7 @@ class ClassroomHistoryCallbackConfig:
     selected_student_id: str
     student_names: Mapping[str, str] = field(default_factory=dict)
     current_turn_image_bytes: bytes | None = None
+    current_turn_image_mime_type: str = "image/png"
     prior_history_sink: list[HistorySummary] | None = None
     agent_name: str = ""
 
@@ -288,6 +296,7 @@ def build_classroom_contents_callback(
                 selected_student_id=config.selected_student_id,
                 student_names=frozen_names,
                 current_turn_image_bytes=config.current_turn_image_bytes,
+                current_turn_image_mime_type=config.current_turn_image_mime_type,
             )
             if rebuilt:
                 llm_request.contents = rebuilt

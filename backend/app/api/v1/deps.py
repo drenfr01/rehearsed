@@ -200,15 +200,22 @@ class TurnExecutionDeps:
     database_service: DatabaseService
     orchestrator: ClassroomOrchestrator
     tts_service: TextToSpeech
+    artifact_service: BaseArtifactService
 
 
 def get_turn_execution_deps(
     db: DatabaseService = Depends(get_database_service),
     orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
     tts_service: TextToSpeech = Depends(get_text_to_speech_service),
+    artifact_service: BaseArtifactService = Depends(get_artifact_service),
 ) -> TurnExecutionDeps:
-    """Provide bundled database, orchestrator, and TTS dependencies for turn streaming."""
-    return TurnExecutionDeps(database_service=db, orchestrator=orchestrator, tts_service=tts_service)
+    """Provide bundled database, orchestrator, TTS, and artifact dependencies for turn streaming."""
+    return TurnExecutionDeps(
+        database_service=db,
+        orchestrator=orchestrator,
+        tts_service=tts_service,
+        artifact_service=artifact_service,
+    )
 
 
 def get_genai_client(request: Request) -> genai.Client | None:

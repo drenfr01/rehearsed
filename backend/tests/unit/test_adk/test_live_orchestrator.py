@@ -97,9 +97,20 @@ class TestLiveClientAndRunConfig:
                 api_version="v1alpha",
             )
             call_kwargs = mock_client_cls.call_args.kwargs
+            assert call_kwargs["vertexai"] is False
             assert call_kwargs["api_key"] == "paid-ai-studio-key"
-            assert "vertexai" not in call_kwargs
             assert call_kwargs["http_options"].api_version == "v1alpha"
+
+    def test_build_live_client_ai_studio_ignores_vertexai_env_vars(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
+        monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "proj-1")
+        monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "global")
+        client = build_live_client(
+            backend=GeminiLiveBackend.AI_STUDIO,
+            api_key="paid-ai-studio-key",
+            api_version="",
+        )
+        assert client.vertexai is False
 
     def test_build_live_client_vertexai_uses_separate_live_location(self) -> None:
         with (
@@ -114,6 +125,13 @@ class TestLiveClientAndRunConfig:
             assert call_kwargs["project"] == "proj-1"
             assert call_kwargs["location"] == "us-central1"
             assert call_kwargs["http_options"] is None
+
+    def test_default_live_backend_prefers_vertexai(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from app.core.config import Settings
+
+        monkeypatch.delenv("GEMINI_LIVE_BACKEND", raising=False)
+        fresh = Settings()
+        assert fresh.GEMINI_LIVE_BACKEND == GeminiLiveBackend.VERTEXAI
 
     def test_configured_gemini_for_live_injects_client_and_model(self) -> None:
         fake_client = MagicMock(spec=genai.Client)
@@ -308,6 +326,35 @@ class TestADKLiveOrchestrator:
         assert cfg.thinking_config.thinking_budget is None
         assert root.model.model == "gemini-live-1"
         assert root.model.client is fake_client
+
+    def test_build_app_omits_thinking_config_for_gemini_3_8_live(self) -> None:
+        from app.models.agent_llm_config import ThinkingLevel
+
+        fake_client = MagicMock(spec=genai.Client)
+        fake_client.vertexai = True
+        orchestrator = ADKLiveOrchestrator(
+            session_service=InMemorySessionService(),
+            live_client=fake_client,
+        )
+        spec = LiveSessionSpec(
+            run_id="run-live-3",
+            user_id=7,
+            research_subject_id="subj_abc123",
+            scenario_id=1,
+            scenario_name="Fish Tank",
+            agent_id="agent-maya",
+            agent_name="Maya",
+            system_prompt="You are Maya.",
+            voice_name="Aoede",
+            initial_prompt="Introduce yourself.",
+            model_name="gemini-3.8-live",
+            thinking_level=ThinkingLevel.MINIMAL,
+        )
+        app, is_vertexai = orchestrator._build_app(spec)
+        assert is_vertexai is True
+        root = app.root_agent
+        assert root.generate_content_config is None or root.generate_content_config.thinking_config is None
+        assert root.model.model == "gemini-3.8-live"
 
     async def test_stream_contract_with_fake_llm_connection_preserves_partial_and_final_flags(self) -> None:
         """Exercise real ADK Runner.run_live() over a fake BaseLlmConnection."""

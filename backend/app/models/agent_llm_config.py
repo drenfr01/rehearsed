@@ -83,6 +83,11 @@ def get_allowed_thinking_levels(model_name: str) -> tuple[ThinkingLevel, ...]:
     return MODEL_ALLOWED_THINKING_LEVELS.get(model_name, DEFAULT_ALLOWED_THINKING_LEVELS)
 
 
+def supports_live_thinking_level(model_name: str) -> bool:
+    """Return True when a Gemini Live model accepts custom ``thinking_level`` config."""
+    return model_name.strip().lower() in MODEL_ALLOWED_THINKING_LEVELS
+
+
 def get_allowed_agent_types(model_name: str) -> tuple[AgentType, ...]:
     """Return the allowed AgentType roles for ``model_name``."""
     if model_name in MODEL_ALLOWED_AGENT_TYPES:

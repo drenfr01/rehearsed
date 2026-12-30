@@ -99,6 +99,7 @@ def build_live_client(
         )
 
     return genai.Client(
+        vertexai=False,
         api_key=api_key if api_key is not None else settings.GEMINI_LIVE_API_KEY,
         http_options=http_options,
     )

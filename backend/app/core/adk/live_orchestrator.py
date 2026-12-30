@@ -22,7 +22,7 @@ from app.core.adk.orchestrator import ADK_APP_NAME
 from app.core.adk.telemetry import adk_trace_context
 from app.core.config import GeminiLiveBackend, settings
 from app.core.logging import logger
-from app.models.agent_llm_config import ThinkingLevel
+from app.models.agent_llm_config import ThinkingLevel, supports_live_thinking_level
 
 _NON_IDENT_RE = re.compile(r"[^a-zA-Z0-9_]+")
 LiveModelFactory = Callable[..., BaseLlm]
@@ -239,13 +239,16 @@ class ADKLiveOrchestrator:
             if model_client is not None
             else settings.GEMINI_LIVE_BACKEND == GeminiLiveBackend.VERTEXAI
         )
+        generate_content_config = (
+            types.GenerateContentConfig(thinking_config=build_thinking_config(spec.thinking_level))
+            if supports_live_thinking_level(resolved_model)
+            else None
+        )
         agent = LlmAgent(
             name=safe_agent_name(spec.agent_name),
             model=live_model,
             static_instruction=spec.system_prompt,
-            generate_content_config=types.GenerateContentConfig(
-                thinking_config=build_thinking_config(spec.thinking_level),
-            ),
+            generate_content_config=generate_content_config,
         )
         return App(name=ADK_APP_NAME, root_agent=agent), is_vertexai
 

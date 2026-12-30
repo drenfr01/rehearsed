@@ -31,9 +31,14 @@ if (!existsSync(path.join(DIST_DIR, 'index.html'))) {
 
 function resolveFilePath(rawUrl) {
   const cleanUrl = (rawUrl ?? '/').split('?', 1)[0];
-  const decoded = decodeURIComponent(cleanUrl).replace(/^\/+/, '');
+  let decoded;
+  try {
+    decoded = decodeURIComponent(cleanUrl).replace(/^\/+/, '');
+  } catch {
+    return null;
+  }
   const candidate = path.resolve(DIST_DIR, decoded);
-  if (!candidate.startsWith(DIST_DIR)) {
+  if (candidate !== DIST_DIR && !candidate.startsWith(`${DIST_DIR}${path.sep}`)) {
     return null;
   }
   if (existsSync(candidate) && statSync(candidate).isFile()) {

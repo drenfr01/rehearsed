@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.agent import Agent, AgentPersonality
 from app.models.feedback import Feedback, FeedbackType
 from app.models.scenario import Scenario
+from app.models.simulation import SimulationSession
 from tests.integration.test_api.helpers import (
     create_agent_voice,
     create_feedback,
@@ -129,6 +130,16 @@ class TestUserContentScenarios:
             feedback_type=FeedbackType.INLINE,
             owner_id=user_a.id,
         )
+        run_id = unique_id("cascade_run")
+        run = SimulationSession(
+            id=run_id,
+            user_id=user_a.id,
+            scenario_id=scenario.id,
+            research_subject_id="subj_cascade",
+            app_version="test",
+            prompt_template_version="v1",
+        )
+        db_session.add(run)
         await db_session.commit()
 
         scenario_id = scenario.id
@@ -143,6 +154,9 @@ class TestUserContentScenarios:
         assert await db_session.get(Scenario, scenario_id) is None
         assert await db_session.get(Agent, agent_id) is None
         assert await db_session.get(Feedback, feedback_id) is None
+        detached_run = await db_session.get(SimulationSession, run_id)
+        assert detached_run is not None
+        assert detached_run.scenario_id is None
 
     async def test_cross_tenant_scenario_mutation_blocked(
         self,

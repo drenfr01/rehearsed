@@ -14,10 +14,15 @@ on:
       - 'frontend/**'
       - '.github/workflows/fullstack-e2e.yml'
 
+concurrency:
+  group: fullstack-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   fullstack-e2e:
     name: Playwright E2E (Live FastAPI + Postgres)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16-alpine

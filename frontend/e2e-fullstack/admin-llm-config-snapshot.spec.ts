@@ -9,7 +9,10 @@ import {
   API_BASE_URL,
   E2E_ACCOUNTS,
   apiLoginAndCreateSession,
+  bearerHeaders,
   deleteRow,
+  deleteSimulationRunIfPresent,
+  fillScenarioForm,
   loginAndExpectLanding,
   selectMatOption,
   uniqueSuffix,
@@ -21,9 +24,9 @@ function configCard(page: Page, title: string) {
   });
 }
 
-test.describe('Full-Stack Admin LLM Config -> simulation_session.resolved_llm_config Snapshots', () => {
-  test('persists Admin LLM config changes, enforces 422 validation, freezes snapshots, and reflects live global edits', async ({
-    browser,
+test.describe('Full-Stack Admin LLM Config & Global Scenario Visibility', () => {
+  test('persists Admin LLM config changes, enforces 422 validation, and freezes per-run snapshots', async ({
+    page,
     request,
   }) => {
     const adminAuth = await apiLoginAndCreateSession(
@@ -36,29 +39,26 @@ test.describe('Full-Stack Admin LLM Config -> simulation_session.resolved_llm_co
       E2E_ACCOUNTS.teacherAlpha.email,
       E2E_ACCOUNTS.teacherAlpha.password,
     );
+    const adminHeaders = bearerHeaders(adminAuth.sessionToken);
+    const teacherHeaders = bearerHeaders(teacherAuth.sessionToken);
 
-    const modelsRes = await request.get(`${API_BASE_URL}/api/v1/llm-models`, {
-      headers: { Authorization: `Bearer ${adminAuth.sessionToken}` },
-    });
-    expect(modelsRes.status()).toBe(200);
-    const models = (await modelsRes.json()) as LlmModelResponse[];
-    const heliumModel = models.find((m) => m.name === 'gemini-helium');
+    const models = (await (
+      await request.get(`${API_BASE_URL}/api/v1/llm-models`, { headers: adminHeaders })
+    ).json()) as LlmModelResponse[];
     const neonModel = models.find((m) => m.name === 'gemini-4-neon');
-    expect(heliumModel).toBeTruthy();
+    expect(models.find((m) => m.name === 'gemini-helium')).toBeTruthy();
     expect(neonModel).toBeTruthy();
 
-    const initialConfigsRes = await request.get(`${API_BASE_URL}/api/v1/llm-config`, {
-      headers: { Authorization: `Bearer ${adminAuth.sessionToken}` },
-    });
-    expect(initialConfigsRes.status()).toBe(200);
-    const initialConfigs = (await initialConfigsRes.json()) as AgentLlmConfigResponse[];
+    const initialConfigs = (await (
+      await request.get(`${API_BASE_URL}/api/v1/llm-config`, { headers: adminHeaders })
+    ).json()) as AgentLlmConfigResponse[];
 
-    const adminContext = await browser.newContext();
-    const adminPage = await adminContext.newPage();
+    let run1Id: string | null = null;
+    let run2Id: string | null = null;
 
     try {
-      await loginAndExpectLanding(adminPage, E2E_ACCOUNTS.admin.email, E2E_ACCOUNTS.admin.password);
-      await adminPage.goto('/app/admin/app-config');
+      await loginAndExpectLanding(page, E2E_ACCOUNTS.admin.email, E2E_ACCOUNTS.admin.password);
+      await page.goto('/app/admin/app-config');
 
       for (const label of [
         'Student Agent',
@@ -67,67 +67,57 @@ test.describe('Full-Stack Admin LLM Config -> simulation_session.resolved_llm_co
         'Inline Feedback',
         'Summary Feedback',
       ]) {
-        await expect(configCard(adminPage, label)).toBeVisible({ timeout: 10000 });
+        await expect(configCard(page, label)).toBeVisible({ timeout: 10000 });
       }
 
-      // 1. Switch Student Agent -> gemini-4-neon (medium) and Voice Ingress -> gemini-4-neon (clamped to low)
-      const studentCard = configCard(adminPage, 'Student Agent');
-      await selectMatOption(adminPage, studentCard, 'Select model', 'gemini-4-neon');
-      await expect(adminPage.getByText(/Student Agent updated to gemini-4-neon/)).toBeVisible();
+      // 1. Update Student Agent -> gemini-4-neon (medium) & Voice Ingress -> gemini-4-neon (clamped low)
+      const studentCard = configCard(page, 'Student Agent');
+      await selectMatOption(page, studentCard, 'Select model', 'gemini-4-neon');
+      await expect(page.getByText(/Student Agent updated to gemini-4-neon/)).toBeVisible();
+      await selectMatOption(page, studentCard, 'Select thinking level', 'medium');
+      await expect(page.getByText('Student Agent updated to gemini-4-neon (medium)')).toBeVisible();
 
-      await selectMatOption(adminPage, studentCard, 'Select thinking level', 'medium');
-      await expect(
-        adminPage.getByText('Student Agent updated to gemini-4-neon (medium)'),
-      ).toBeVisible();
+      const voiceCard = configCard(page, 'Voice Ingress');
+      await selectMatOption(page, voiceCard, 'Select model', 'gemini-4-neon');
+      await expect(page.getByText('Voice Ingress updated to gemini-4-neon (low)')).toBeVisible();
 
-      const voiceCard = configCard(adminPage, 'Voice Ingress');
-      await selectMatOption(adminPage, voiceCard, 'Select model', 'gemini-4-neon');
+      // 2. Reload and confirm Postgres persistence
+      await page.reload();
       await expect(
-        adminPage.getByText('Voice Ingress updated to gemini-4-neon (low)'),
-      ).toBeVisible();
-
-      // 2. Reload page and verify Postgres persistence
-      await adminPage.reload();
-      await expect(
-        configCard(adminPage, 'Student Agent').getByRole('combobox', { name: 'Select model' }),
+        configCard(page, 'Student Agent').getByRole('combobox', { name: 'Select model' }),
       ).toContainText('gemini-4-neon');
       await expect(
-        configCard(adminPage, 'Student Agent').getByRole('combobox', {
-          name: 'Select thinking level',
-        }),
+        configCard(page, 'Student Agent').getByRole('combobox', { name: 'Select thinking level' }),
       ).toContainText('medium');
       await expect(
-        configCard(adminPage, 'Voice Ingress').getByRole('combobox', {
-          name: 'Select thinking level',
-        }),
+        configCard(page, 'Voice Ingress').getByRole('combobox', { name: 'Select thinking level' }),
       ).toContainText('low');
 
-      // 3. Real FastAPI backend rejects invalid (gemini-4-neon, minimal) pair with 422
-      const invalidConfigRes = await request.post(`${API_BASE_URL}/api/v1/llm-config`, {
-        headers: { Authorization: `Bearer ${adminAuth.sessionToken}` },
+      // 3. Backend rejects invalid (gemini-4-neon, minimal) pair with 422
+      const invalidRes = await request.post(`${API_BASE_URL}/api/v1/llm-config`, {
+        headers: adminHeaders,
         data: {
           agent_type: 'voice_ingress',
           llm_model_id: neonModel!.id,
           thinking_level: 'minimal',
         },
       });
-      expect(invalidConfigRes.status()).toBe(422);
+      expect(invalidRes.status()).toBe(422);
 
-      // 4. Teacher starts a simulation session -> verify resolved_llm_config snapshot in Postgres
-      const scenariosRes = await request.get(`${API_BASE_URL}/api/v1/scenario/get-all`, {
-        headers: { Authorization: `Bearer ${teacherAuth.sessionToken}` },
-      });
-      expect(scenariosRes.status()).toBe(200);
-      const scenarios = (await scenariosRes.json()) as ScenarioWithOwnerResponse[];
+      // 4. New run captures updated resolved_llm_config snapshot
+      const scenarios = (await (
+        await request.get(`${API_BASE_URL}/api/v1/scenario/get-all`, { headers: teacherHeaders })
+      ).json()) as ScenarioWithOwnerResponse[];
       const linearSystems = scenarios.find((s) => s.name === 'Systems of Linear Equations');
       expect(linearSystems).toBeTruthy();
 
-      const run1CreateRes = await request.post(`${API_BASE_URL}/api/v1/sessions`, {
-        headers: { Authorization: `Bearer ${teacherAuth.sessionToken}` },
+      const run1Res = await request.post(`${API_BASE_URL}/api/v1/sessions`, {
+        headers: teacherHeaders,
         data: { scenario_id: linearSystems!.id, mode: 'classroom', orchestrator_backend: 'adk' },
       });
-      expect(run1CreateRes.status()).toBe(201);
-      const run1 = (await run1CreateRes.json()) as SimulationSessionResponse;
+      expect(run1Res.status()).toBe(201);
+      const run1 = (await run1Res.json()) as SimulationSessionResponse;
+      run1Id = run1.id;
 
       expect(run1.resolved_llm_config?.['student_agent']).toMatchObject({
         model_name: 'gemini-4-neon',
@@ -138,80 +128,48 @@ test.describe('Full-Stack Admin LLM Config -> simulation_session.resolved_llm_co
         thinking_level: 'low',
       });
 
-      // 5. Admin updates Student Agent back to gemini-helium (low) via UI
+      // 5. Switch Student Agent back to gemini-helium (low) via UI
       await selectMatOption(
-        adminPage,
-        configCard(adminPage, 'Student Agent'),
+        page,
+        configCard(page, 'Student Agent'),
         'Select model',
         'gemini-helium',
       );
-      await expect(adminPage.getByText(/Student Agent updated to gemini-helium/)).toBeVisible();
+      await expect(page.getByText(/Student Agent updated to gemini-helium/)).toBeVisible();
       await selectMatOption(
-        adminPage,
-        configCard(adminPage, 'Student Agent'),
+        page,
+        configCard(page, 'Student Agent'),
         'Select thinking level',
         'low',
       );
-      await expect(
-        adminPage.getByText('Student Agent updated to gemini-helium (low)'),
-      ).toBeVisible();
+      await expect(page.getByText('Student Agent updated to gemini-helium (low)')).toBeVisible();
 
-      // 6. Verify run1 snapshot remained IMMUTABLE while a new run2 captures the updated config
-      const run1ReloadRes = await request.get(`${API_BASE_URL}/api/v1/sessions/${run1.id}`, {
-        headers: { Authorization: `Bearer ${teacherAuth.sessionToken}` },
-      });
-      expect(run1ReloadRes.status()).toBe(200);
-      const run1Reloaded = (await run1ReloadRes.json()) as SimulationSessionResponse;
+      // 6. Verify run1 snapshot stayed immutable while run2 captures the updated config
+      const run1Reloaded = (await (
+        await request.get(`${API_BASE_URL}/api/v1/sessions/${run1.id}`, { headers: teacherHeaders })
+      ).json()) as SimulationSessionResponse;
       expect(run1Reloaded.resolved_llm_config?.['student_agent']).toMatchObject({
         model_name: 'gemini-4-neon',
         thinking_level: 'medium',
       });
 
-      const run2CreateRes = await request.post(`${API_BASE_URL}/api/v1/sessions`, {
-        headers: { Authorization: `Bearer ${teacherAuth.sessionToken}` },
+      const run2Res = await request.post(`${API_BASE_URL}/api/v1/sessions`, {
+        headers: teacherHeaders,
         data: { scenario_id: linearSystems!.id, mode: 'classroom', orchestrator_backend: 'adk' },
       });
-      expect(run2CreateRes.status()).toBe(201);
-      const run2 = (await run2CreateRes.json()) as SimulationSessionResponse;
+      expect(run2Res.status()).toBe(201);
+      const run2 = (await run2Res.json()) as SimulationSessionResponse;
+      run2Id = run2.id;
       expect(run2.resolved_llm_config?.['student_agent']).toMatchObject({
         model_name: 'gemini-helium',
         thinking_level: 'low',
       });
-
-      // 7. Verify Admin global scenario creation is immediately visible to teachers (zero cache staleness)
-      const globalScenarioName = `E2E Global Proportions ${uniqueSuffix()}`;
-      await adminPage.goto('/app/admin/scenarios');
-      await adminPage.getByRole('button', { name: /create new scenario/i }).click();
-      const form = adminPage.locator('form.create-form');
-      await form.getByLabel('Name').fill(globalScenarioName);
-      await form.getByLabel('Description').fill('Proportional reasoning task.');
-      await form.getByLabel('Overview').fill('Grade 7 proportional relationships.');
-      await form.getByLabel('System Instructions').fill('Simulate a Grade 7 math classroom.');
-      await form.getByLabel('Initial Prompt').fill('How can we tell if two ratios are equivalent?');
-      await form.getByLabel('Teaching Objectives').fill('Press students to justify scaling.');
-      await form.getByRole('button', { name: /create scenario/i }).click();
-      await expect(adminPage.getByText('Scenario created successfully')).toBeVisible();
-
-      const refreshedScenariosRes = await request.get(`${API_BASE_URL}/api/v1/scenario/get-all`, {
-        headers: { Authorization: `Bearer ${teacherAuth.sessionToken}` },
-      });
-      const refreshedScenarios =
-        (await refreshedScenariosRes.json()) as ScenarioWithOwnerResponse[];
-      expect(refreshedScenarios.some((s) => s.name === globalScenarioName && s.is_global)).toBe(
-        true,
-      );
-
-      // Clean up created global scenario via admin UI
-      const createdRow = adminPage
-        .locator('.scenarios-table tr')
-        .filter({ hasText: globalScenarioName });
-      await deleteRow(adminPage, createdRow, true);
-      await expect(adminPage.getByText('Scenario deleted successfully')).toBeVisible();
     } finally {
-      // Restore original LLM configs so subsequent tests observe deterministic defaults
+      await deleteSimulationRunIfPresent(request, teacherAuth.sessionToken, run1Id);
+      await deleteSimulationRunIfPresent(request, teacherAuth.sessionToken, run2Id);
       for (const cfg of initialConfigs) {
         await request.post(`${API_BASE_URL}/api/v1/llm-config`, {
-          headers: { Authorization: `Bearer ${adminAuth.sessionToken}` },
+          headers: adminHeaders,
           data: {
             agent_type: cfg.agent_type,
             llm_model_id: cfg.llm_model_id,
@@ -219,7 +177,66 @@ test.describe('Full-Stack Admin LLM Config -> simulation_session.resolved_llm_co
           },
         });
       }
-      await adminContext.close();
+    }
+  });
+
+  test('reflects Admin global scenario creation and deletion immediately to teachers', async ({
+    page,
+    request,
+  }) => {
+    const globalScenarioName = `E2E Global Proportions ${uniqueSuffix()}`;
+    const teacherAuth = await apiLoginAndCreateSession(
+      request,
+      E2E_ACCOUNTS.teacherAlpha.email,
+      E2E_ACCOUNTS.teacherAlpha.password,
+    );
+    const adminAuth = await apiLoginAndCreateSession(
+      request,
+      E2E_ACCOUNTS.admin.email,
+      E2E_ACCOUNTS.admin.password,
+    );
+    let createdScenarioId: number | null = null;
+
+    try {
+      await loginAndExpectLanding(page, E2E_ACCOUNTS.admin.email, E2E_ACCOUNTS.admin.password);
+      await page.goto('/app/admin/scenarios');
+      await page.getByRole('button', { name: /create new scenario/i }).click();
+
+      await fillScenarioForm(page.locator('form.create-form'), {
+        name: globalScenarioName,
+        description: 'Proportional reasoning task.',
+        overview: 'Grade 7 proportional relationships.',
+        systemInstructions: 'Simulate a Grade 7 math classroom.',
+        initialPrompt: 'How can we tell if two ratios are equivalent?',
+        teachingObjectives: 'Press students to justify scaling.',
+      });
+      await page
+        .locator('form.create-form')
+        .getByRole('button', { name: /create scenario/i })
+        .click();
+      await expect(page.getByText('Scenario created successfully')).toBeVisible();
+
+      const refreshedScenarios = (await (
+        await request.get(`${API_BASE_URL}/api/v1/scenario/get-all`, {
+          headers: bearerHeaders(teacherAuth.sessionToken),
+        })
+      ).json()) as ScenarioWithOwnerResponse[];
+      const match = refreshedScenarios.find((s) => s.name === globalScenarioName && s.is_global);
+      expect(match).toBeTruthy();
+      createdScenarioId = match!.id;
+
+      const createdRow = page
+        .locator('.scenarios-table tr')
+        .filter({ hasText: globalScenarioName });
+      await deleteRow(page, createdRow, true);
+      await expect(page.getByText('Scenario deleted successfully')).toBeVisible();
+      createdScenarioId = null;
+    } finally {
+      if (createdScenarioId !== null) {
+        await request.delete(`${API_BASE_URL}/api/v1/admin/scenarios/${createdScenarioId}`, {
+          headers: bearerHeaders(adminAuth.sessionToken),
+        });
+      }
     }
   });
 });

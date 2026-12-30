@@ -1,19 +1,27 @@
 import { expect, test } from '@playwright/test';
-import type { ScenarioAdminResponse, SimulationSessionResponse } from '../src/app/core/api';
+import type {
+  AgentPersonalityResponse,
+  ScenarioAdminResponse,
+  SimulationSessionResponse,
+} from '../src/app/core/api';
 import {
   API_BASE_URL,
   E2E_ACCOUNTS,
   apiLoginAndCreateSession,
+  bearerHeaders,
   deleteRow,
+  deleteSimulationRunIfPresent,
+  expectAllForbidden,
+  fillScenarioForm,
   loginAndExpectLanding,
   openRowEditDialog,
   selectMatOption,
   uniqueSuffix,
 } from './fixtures/e2e-helpers';
 
-test.describe('Full-Stack User-Content Ownership & Cross-Tenant Isolation', () => {
-  test('isolates private scenarios, user-content CRUD, and simulation runs across teachers', async ({
-    browser,
+test.describe('Full-Stack User-Content CRUD, Ownership & Cross-Tenant Isolation', () => {
+  test('manages My Scenarios, Personalities, Agents, and Feedback CRUD plus global scenario copy', async ({
+    page,
     request,
   }) => {
     const suffix = uniqueSuffix();
@@ -21,220 +29,163 @@ test.describe('Full-Stack User-Content Ownership & Cross-Tenant Isolation', () =
     const editedScenarioName = `Alpha Fractions Edited ${suffix}`;
     const privatePersonalityName = `Alpha Curious ${suffix}`;
     const privateAgentId = `alpha_agent_${suffix.replace(/[^a-z0-9]/gi, '_')}`;
-
-    const alphaContext = await browser.newContext();
-    const betaContext = await browser.newContext();
-    const alphaPage = await alphaContext.newPage();
-    const betaPage = await betaContext.newPage();
+    const feedbackObjective = `Press for visual models ${suffix}`;
+    const editedFeedbackObjective = `Press for area models ${suffix}`;
 
     const alphaAuth = await apiLoginAndCreateSession(
       request,
       E2E_ACCOUNTS.teacherAlpha.email,
       E2E_ACCOUNTS.teacherAlpha.password,
     );
-    const betaAuth = await apiLoginAndCreateSession(
-      request,
-      E2E_ACCOUNTS.teacherBeta.email,
-      E2E_ACCOUNTS.teacherBeta.password,
-    );
+    const alphaHeaders = bearerHeaders(alphaAuth.sessionToken);
 
     let copiedScenarioId: number | null = null;
     let privateScenarioId: number | null = null;
+    let privatePersonalityId: number | null = null;
 
     try {
-      // 1. Teacher Alpha logs in and copies global "Fish Tank" to My Scenarios via UI
       await loginAndExpectLanding(
-        alphaPage,
+        page,
         E2E_ACCOUNTS.teacherAlpha.email,
         E2E_ACCOUNTS.teacherAlpha.password,
       );
-      const fishTankCard = alphaPage
-        .locator('.scenario-card')
-        .filter({ hasText: 'Fish Tank' })
-        .first();
-      await expect(fishTankCard).toBeVisible();
-      await fishTankCard.getByRole('button', { name: /copy to my scenarios/i }).click();
-      await expect(alphaPage.getByText('Copied "Fish Tank" to My Scenarios')).toBeVisible();
 
-      // 2. Teacher Alpha creates and edits a private scenario in /app/my-content/scenarios
-      await alphaPage.goto('/app/my-content/scenarios');
-      await expect(
-        alphaPage.locator('.scenarios-table tr').filter({ hasText: 'Fish Tank (Copy)' }),
-      ).toBeVisible();
+      await test.step('Copy global Fish Tank scenario to My Scenarios', async () => {
+        const beforeScenarios = (await (
+          await request.get(`${API_BASE_URL}/api/v1/user-content/scenarios`, {
+            headers: alphaHeaders,
+          })
+        ).json()) as ScenarioAdminResponse[];
+        const existingCopyIds = new Set(beforeScenarios.map((s) => s.id));
 
-      await alphaPage.getByRole('button', { name: /create new scenario/i }).click();
-      const scenarioForm = alphaPage.locator('form.create-form');
-      await scenarioForm.getByLabel('Name').fill(privateScenarioName);
-      await scenarioForm.getByLabel('Description').fill('Private fraction equivalence practice.');
-      await scenarioForm.getByLabel('Overview').fill('Grade 4 fractions discussion.');
-      await scenarioForm.getByLabel('System Instructions').fill('Simulate Grade 4 math students.');
-      await scenarioForm.getByLabel('Initial Prompt').fill('Why is 2/4 equivalent to 1/2?');
-      await scenarioForm.getByLabel('Teaching Objectives').fill('Surface visual fraction models.');
-      await scenarioForm.getByRole('button', { name: /create scenario/i }).click();
-      await expect(alphaPage.getByText('Scenario created successfully')).toBeVisible();
+        const fishTankCard = page
+          .locator('.scenario-card')
+          .filter({ hasText: 'Fish Tank' })
+          .first();
+        await expect(fishTankCard).toBeVisible();
+        await fishTankCard.getByRole('button', { name: /copy to my scenarios/i }).click();
+        await expect(page.getByText('Copied "Fish Tank" to My Scenarios')).toBeVisible();
 
-      const createdRow = alphaPage
-        .locator('.scenarios-table tr')
-        .filter({ hasText: privateScenarioName });
-      await expect(createdRow).toBeVisible();
-
-      const editDialog = await openRowEditDialog(alphaPage, createdRow);
-      await editDialog.getByLabel('Name').fill(editedScenarioName);
-      await editDialog.getByRole('button', { name: /save changes/i }).click();
-      await expect(alphaPage.getByText('Scenario updated successfully')).toBeVisible();
-
-      // Reload and confirm Postgres persistence
-      await alphaPage.reload();
-      await expect(
-        alphaPage.locator('.scenarios-table tr').filter({ hasText: editedScenarioName }),
-      ).toBeVisible();
-
-      // 3. Teacher Alpha creates a local personality & local student agent tied to the private scenario
-      await alphaPage.goto('/app/my-content/personalities');
-      await alphaPage.getByRole('button', { name: /create new personality/i }).click();
-      const persForm = alphaPage.locator('form.create-form');
-      await persForm.getByLabel('Name').fill(privatePersonalityName);
-      await persForm
-        .getByLabel('Personality Description')
-        .fill('Draws fraction bars to explain reasoning.');
-      await persForm.getByRole('button', { name: /create personality/i }).click();
-      await expect(alphaPage.getByText('Agent personality created successfully')).toBeVisible();
-
-      await alphaPage.goto('/app/my-content/agents');
-      await alphaPage.getByRole('button', { name: /create new agent/i }).click();
-      const agentForm = alphaPage.locator('form.create-form');
-      await agentForm.getByLabel('Agent ID').fill(privateAgentId);
-      await agentForm.getByLabel('Name').fill('Lina');
-      await selectMatOption(alphaPage, agentForm, 'Scenario', editedScenarioName);
-      await selectMatOption(alphaPage, agentForm, 'Personality', privatePersonalityName);
-      await selectMatOption(alphaPage, agentForm, 'Voice', 'Aoede');
-      await agentForm.getByRole('button', { name: /create agent/i }).click();
-      await expect(alphaPage.getByText('Agent created successfully')).toBeVisible();
-
-      // Resolve created scenario IDs from live API
-      const alphaScenariosRes = await request.get(`${API_BASE_URL}/api/v1/user-content/scenarios`, {
-        headers: { Authorization: `Bearer ${alphaAuth.sessionToken}` },
+        const afterScenarios = (await (
+          await request.get(`${API_BASE_URL}/api/v1/user-content/scenarios`, {
+            headers: alphaHeaders,
+          })
+        ).json()) as ScenarioAdminResponse[];
+        const createdCopy = afterScenarios.find(
+          (s) => !existingCopyIds.has(s.id) && s.name.startsWith('Fish Tank (Copy)'),
+        );
+        expect(createdCopy).toBeTruthy();
+        copiedScenarioId = createdCopy!.id;
       });
-      expect(alphaScenariosRes.status()).toBe(200);
-      const alphaScenarios = (await alphaScenariosRes.json()) as ScenarioAdminResponse[];
-      const privateScenario = alphaScenarios.find((s) => s.name === editedScenarioName);
-      const copiedScenario = alphaScenarios.find((s) => s.name.startsWith('Fish Tank (Copy)'));
-      expect(privateScenario).toBeTruthy();
-      expect(copiedScenario).toBeTruthy();
-      privateScenarioId = privateScenario!.id;
-      copiedScenarioId = copiedScenario!.id;
 
-      // 4. Teacher Beta logs in -> cannot see Alpha's private or copied scenarios in UI
-      await loginAndExpectLanding(
-        betaPage,
-        E2E_ACCOUNTS.teacherBeta.email,
-        E2E_ACCOUNTS.teacherBeta.password,
-      );
-      await expect(betaPage.getByText('Fish Tank', { exact: true })).toBeVisible();
-      await expect(betaPage.getByText(editedScenarioName)).toHaveCount(0);
-      await expect(betaPage.getByText('Fish Tank (Copy)')).toHaveCount(0);
+      await test.step('Create, edit, and verify Postgres persistence for a private scenario', async () => {
+        await page.goto('/app/my-content/scenarios');
+        await expect(
+          page.locator('.scenarios-table tr').filter({ hasText: 'Fish Tank (Copy)' }).first(),
+        ).toBeVisible();
 
-      await betaPage.goto('/app/my-content/scenarios');
-      await expect(betaPage.getByText(editedScenarioName)).toHaveCount(0);
+        await page.getByRole('button', { name: /create new scenario/i }).click();
+        const scenarioForm = page.locator('form.create-form');
+        await fillScenarioForm(scenarioForm, {
+          name: privateScenarioName,
+          description: 'Private fraction equivalence practice.',
+          overview: 'Grade 4 fractions discussion.',
+          systemInstructions: 'Simulate Grade 4 math students.',
+          initialPrompt: 'Why is 2/4 equivalent to 1/2?',
+          teachingObjectives: 'Surface visual fraction models.',
+        });
+        await scenarioForm.getByRole('button', { name: /create scenario/i }).click();
+        await expect(page.getByText('Scenario created successfully')).toBeVisible();
 
-      // 5. Cross-tenant API matrix: Teacher Beta receives 403 on ALL of Alpha's private scenario endpoints
-      const betaHeaders = { Authorization: `Bearer ${betaAuth.sessionToken}` };
-      expect(
-        (
-          await request.get(`${API_BASE_URL}/api/v1/scenario/get-by-id/${privateScenarioId}`, {
-            headers: betaHeaders,
+        const createdRow = page
+          .locator('.scenarios-table tr')
+          .filter({ hasText: privateScenarioName });
+        await expect(createdRow).toBeVisible();
+
+        const editDialog = await openRowEditDialog(page, createdRow);
+        await editDialog.getByLabel('Name').fill(editedScenarioName);
+        await editDialog.getByRole('button', { name: /save changes/i }).click();
+        await expect(page.getByText('Scenario updated successfully')).toBeVisible();
+
+        await page.reload();
+        await expect(
+          page.locator('.scenarios-table tr').filter({ hasText: editedScenarioName }),
+        ).toBeVisible();
+
+        const scenarios = (await (
+          await request.get(`${API_BASE_URL}/api/v1/user-content/scenarios`, {
+            headers: alphaHeaders,
           })
-        ).status(),
-      ).toBe(403);
-      expect(
-        (
-          await request.put(`${API_BASE_URL}/api/v1/user-content/scenarios/${privateScenarioId}`, {
-            headers: betaHeaders,
-            data: { name: 'Hijacked Name' },
-          })
-        ).status(),
-      ).toBe(403);
-      expect(
-        (
-          await request.delete(
-            `${API_BASE_URL}/api/v1/user-content/scenarios/${privateScenarioId}`,
-            { headers: betaHeaders },
-          )
-        ).status(),
-      ).toBe(403);
-      expect(
-        (
-          await request.post(
-            `${API_BASE_URL}/api/v1/user-content/scenarios/${privateScenarioId}/copy`,
-            { headers: betaHeaders },
-          )
-        ).status(),
-      ).toBe(403);
-      expect(
-        (
-          await request.post(`${API_BASE_URL}/api/v1/sessions`, {
-            headers: betaHeaders,
-            data: { scenario_id: privateScenarioId },
-          })
-        ).status(),
-      ).toBe(403);
-
-      // 6. Teacher Alpha creates a simulation session on their private scenario; Teacher Beta gets 403 across all run endpoints
-      const alphaRunRes = await request.post(`${API_BASE_URL}/api/v1/sessions`, {
-        headers: { Authorization: `Bearer ${alphaAuth.sessionToken}` },
-        data: { scenario_id: privateScenarioId, mode: 'classroom', orchestrator_backend: 'adk' },
+        ).json()) as ScenarioAdminResponse[];
+        privateScenarioId = scenarios.find((s) => s.name === editedScenarioName)?.id ?? null;
+        expect(privateScenarioId).not.toBeNull();
       });
-      expect(alphaRunRes.status()).toBe(201);
-      const alphaRun = (await alphaRunRes.json()) as SimulationSessionResponse;
 
-      expect(
-        (
-          await request.get(`${API_BASE_URL}/api/v1/sessions/${alphaRun.id}`, {
-            headers: betaHeaders,
-          })
-        ).status(),
-      ).toBe(403);
-      expect(
-        (
-          await request.get(`${API_BASE_URL}/api/v1/sessions/${alphaRun.id}/messages`, {
-            headers: betaHeaders,
-          })
-        ).status(),
-      ).toBe(403);
-      expect(
-        (
-          await request.post(`${API_BASE_URL}/api/v1/sessions/${alphaRun.id}/turn`, {
-            headers: betaHeaders,
-            data: { turn_id: 'beta-hijack', teacher_text: 'Hello?' },
-          })
-        ).status(),
-      ).toBe(403);
-      expect(
-        (
-          await request.post(`${API_BASE_URL}/api/v1/sessions/${alphaRun.id}/summary-feedback`, {
-            headers: betaHeaders,
-          })
-        ).status(),
-      ).toBe(403);
-      expect(
-        (
-          await request.delete(`${API_BASE_URL}/api/v1/sessions/${alphaRun.id}`, {
-            headers: betaHeaders,
-          })
-        ).status(),
-      ).toBe(403);
+      await test.step('Create local personality, local agent, and CRUD local feedback', async () => {
+        await page.goto('/app/my-content/personalities');
+        await page.getByRole('button', { name: /create new personality/i }).click();
+        const persForm = page.locator('form.create-form');
+        await persForm.getByLabel('Name').fill(privatePersonalityName);
+        await persForm
+          .getByLabel('Personality Description')
+          .fill('Draws fraction bars to explain reasoning.');
+        await persForm.getByRole('button', { name: /create personality/i }).click();
+        await expect(page.getByText('Agent personality created successfully')).toBeVisible();
 
-      // 7. Teacher Alpha deletes the private scenario cleanly via UI
-      await alphaPage.goto('/app/my-content/scenarios');
-      const editedRow = alphaPage
-        .locator('.scenarios-table tr')
-        .filter({ hasText: editedScenarioName });
-      await deleteRow(alphaPage, editedRow, true);
-      await expect(alphaPage.getByText('Scenario deleted successfully')).toBeVisible();
-      await expect(editedRow).toHaveCount(0);
-      privateScenarioId = null;
+        const personalities = (await (
+          await request.get(`${API_BASE_URL}/api/v1/user-content/agent-personalities`, {
+            headers: alphaHeaders,
+          })
+        ).json()) as AgentPersonalityResponse[];
+        privatePersonalityId =
+          personalities.find((p) => p.name === privatePersonalityName)?.id ?? null;
+        expect(privatePersonalityId).not.toBeNull();
+
+        await page.goto('/app/my-content/agents');
+        await page.getByRole('button', { name: /create new agent/i }).click();
+        const agentForm = page.locator('form.create-form');
+        await agentForm.getByLabel('Agent ID').fill(privateAgentId);
+        await agentForm.getByLabel('Name').fill('Lina');
+        await selectMatOption(page, agentForm, 'Scenario', editedScenarioName);
+        await selectMatOption(page, agentForm, 'Personality', privatePersonalityName);
+        await selectMatOption(page, agentForm, 'Voice', 'Aoede');
+        await agentForm.getByRole('button', { name: /create agent/i }).click();
+        await expect(page.getByText('Agent created successfully')).toBeVisible();
+
+        // My Feedback create, edit, and delete
+        await page.goto('/app/my-content/feedback');
+        await page.getByRole('button', { name: /create new feedback/i }).click();
+        const feedbackForm = page.locator('form.create-form');
+        await selectMatOption(page, feedbackForm, 'Scenario', editedScenarioName);
+        await feedbackForm.getByLabel('Objective').fill(feedbackObjective);
+        await feedbackForm.getByLabel('Instructions').fill('Coach on visual fraction prompts.');
+        await feedbackForm.getByLabel('Constraints').fill('Keep coaching concise.');
+        await feedbackForm.getByLabel('Context').fill('Grade 4 fractions.');
+        await feedbackForm.getByRole('button', { name: /create feedback/i }).click();
+        await expect(page.getByText('Feedback created successfully')).toBeVisible();
+
+        const feedbackRow = page.locator('.data-table tr').filter({ hasText: editedScenarioName });
+        await expect(feedbackRow).toBeVisible();
+        const fbEditDialog = await openRowEditDialog(page, feedbackRow);
+        await fbEditDialog.getByLabel('Objective').fill(editedFeedbackObjective);
+        await fbEditDialog.getByRole('button', { name: /save changes/i }).click();
+        await expect(page.getByText('Feedback updated successfully')).toBeVisible();
+
+        await deleteRow(page, feedbackRow, true);
+        await expect(page.getByText('Feedback deleted successfully')).toBeVisible();
+      });
+
+      await test.step('Delete private scenario via UI (cascades child agent)', async () => {
+        await page.goto('/app/my-content/scenarios');
+        const editedRow = page
+          .locator('.scenarios-table tr')
+          .filter({ hasText: editedScenarioName });
+        await deleteRow(page, editedRow, true);
+        await expect(page.getByText('Scenario deleted successfully')).toBeVisible();
+        await expect(editedRow).toHaveCount(0);
+        privateScenarioId = null;
+      });
     } finally {
-      const alphaHeaders = { Authorization: `Bearer ${alphaAuth.sessionToken}` };
       if (privateScenarioId !== null) {
         await request.delete(`${API_BASE_URL}/api/v1/user-content/scenarios/${privateScenarioId}`, {
           headers: alphaHeaders,
@@ -245,8 +196,98 @@ test.describe('Full-Stack User-Content Ownership & Cross-Tenant Isolation', () =
           headers: alphaHeaders,
         });
       }
-      await alphaContext.close();
-      await betaContext.close();
+      if (privatePersonalityId !== null) {
+        await request.delete(
+          `${API_BASE_URL}/api/v1/user-content/agent-personalities/${privatePersonalityId}`,
+          { headers: alphaHeaders },
+        );
+      }
+    }
+  });
+
+  test('enforces cross-tenant 403 isolation across private scenarios and simulation runs', async ({
+    page,
+    request,
+  }) => {
+    const suffix = uniqueSuffix();
+    const privateScenarioName = `Alpha Isolated ${suffix}`;
+    const alphaAuth = await apiLoginAndCreateSession(
+      request,
+      E2E_ACCOUNTS.teacherAlpha.email,
+      E2E_ACCOUNTS.teacherAlpha.password,
+    );
+    const betaAuth = await apiLoginAndCreateSession(
+      request,
+      E2E_ACCOUNTS.teacherBeta.email,
+      E2E_ACCOUNTS.teacherBeta.password,
+    );
+    const alphaHeaders = bearerHeaders(alphaAuth.sessionToken);
+
+    let privateScenarioId: number | null = null;
+    let alphaRunId: string | null = null;
+
+    try {
+      const scenarioRes = await request.post(`${API_BASE_URL}/api/v1/user-content/scenarios`, {
+        headers: alphaHeaders,
+        data: {
+          name: privateScenarioName,
+          description: 'Alpha-only private scenario.',
+          overview: 'Isolated math lesson.',
+          system_instructions: 'Simulate math students.',
+          initial_prompt: 'How do ratios scale?',
+          teaching_objectives: 'Press for multiplicative reasoning.',
+        },
+      });
+      expect(scenarioRes.status()).toBe(200);
+      privateScenarioId = ((await scenarioRes.json()) as ScenarioAdminResponse).id;
+
+      const runRes = await request.post(`${API_BASE_URL}/api/v1/sessions`, {
+        headers: alphaHeaders,
+        data: { scenario_id: privateScenarioId, mode: 'classroom', orchestrator_backend: 'adk' },
+      });
+      expect(runRes.status()).toBe(201);
+      alphaRunId = ((await runRes.json()) as SimulationSessionResponse).id;
+
+      // Teacher Beta cannot see Alpha's private scenario anywhere in UI
+      await loginAndExpectLanding(
+        page,
+        E2E_ACCOUNTS.teacherBeta.email,
+        E2E_ACCOUNTS.teacherBeta.password,
+      );
+      await expect(page.getByText('Fish Tank', { exact: true })).toBeVisible();
+      await expect(page.getByText(privateScenarioName)).toHaveCount(0);
+
+      await page.goto('/app/my-content/scenarios');
+      await expect(page.getByText(privateScenarioName)).toHaveCount(0);
+
+      // Cross-tenant API matrix: Beta gets 403 across all private scenario and simulation run routes
+      await expectAllForbidden(request, betaAuth.sessionToken, [
+        { method: 'get', path: `/api/v1/scenario/get-by-id/${privateScenarioId}` },
+        {
+          method: 'put',
+          path: `/api/v1/user-content/scenarios/${privateScenarioId}`,
+          data: { name: 'Hijacked Name' },
+        },
+        { method: 'delete', path: `/api/v1/user-content/scenarios/${privateScenarioId}` },
+        { method: 'post', path: `/api/v1/user-content/scenarios/${privateScenarioId}/copy` },
+        { method: 'post', path: '/api/v1/sessions', data: { scenario_id: privateScenarioId } },
+        { method: 'get', path: `/api/v1/sessions/${alphaRunId}` },
+        { method: 'get', path: `/api/v1/sessions/${alphaRunId}/messages` },
+        {
+          method: 'post',
+          path: `/api/v1/sessions/${alphaRunId}/turn`,
+          data: { turn_id: 'beta-hijack', teacher_text: 'Hello?' },
+        },
+        { method: 'post', path: `/api/v1/sessions/${alphaRunId}/summary-feedback` },
+        { method: 'delete', path: `/api/v1/sessions/${alphaRunId}` },
+      ]);
+    } finally {
+      await deleteSimulationRunIfPresent(request, alphaAuth.sessionToken, alphaRunId);
+      if (privateScenarioId !== null) {
+        await request.delete(`${API_BASE_URL}/api/v1/user-content/scenarios/${privateScenarioId}`, {
+          headers: alphaHeaders,
+        });
+      }
     }
   });
 });

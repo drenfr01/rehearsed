@@ -44,51 +44,13 @@ if TYPE_CHECKING:
     from app.core.adk.summary_feedback import SessionSummaryRequest
 
 DEFAULT_E2E_ALLOWED_ORIGINS = "http://127.0.0.1:4201,http://localhost:4201,http://127.0.0.1:4200,http://localhost:4200"
+_ALLOWED_E2E_ENVS = frozenset({"development", "dev", "test"})
 _DEFAULT_E2E_JWT_SECRET = "e2e-only-jwt-secret-key-at-least-32-bytes-long"  # noqa: S105
 _PCM_SILENCE_CHUNK = b"\x00\x00" * 2400  # 100 ms of 24 kHz 16-bit mono PCM
 _EXCHANGE_SPEAKER_RE = re.compile(r"<LATEST_EXCHANGE>\s*Teacher:.*?\n([^:\n]+):", re.DOTALL)
 _NAME_PREFIX_RE = re.compile(r"Name:\s*([^.\n]+)")
-_E2E_RATE_LIMIT_OVERRIDES = (
-    "RATE_LIMIT_GET_ALL_USERS",
-    "RATE_LIMIT_GET_USER_BY_ID",
-    "RATE_LIMIT_CREATE_USER",
-    "RATE_LIMIT_UPDATE_USER",
-    "RATE_LIMIT_DELETE_USER",
-    "RATE_LIMIT_GET_ALL_SCENARIOS",
-    "RATE_LIMIT_GET_SCENARIO_BY_ID",
-    "RATE_LIMIT_CREATE_SIMULATION_SESSION",
-    "RATE_LIMIT_LIST_SIMULATION_SESSIONS",
-    "RATE_LIMIT_GET_SIMULATION_SESSION",
-    "RATE_LIMIT_DELETE_SIMULATION_SESSION",
-    "RATE_LIMIT_STREAM_SESSION_TURN",
-    "RATE_LIMIT_GET_SESSION_MESSAGES",
-    "RATE_LIMIT_CREATE_SESSION_SUMMARY_FEEDBACK",
-    "RATE_LIMIT_GET_ALL_AGENT_VOICES",
-    "RATE_LIMIT_GET_ALL_AGENT_PERSONALITIES",
-    "RATE_LIMIT_GET_AGENT_PERSONALITY_BY_ID",
-    "RATE_LIMIT_CREATE_AGENT_PERSONALITY",
-    "RATE_LIMIT_UPDATE_AGENT_PERSONALITY",
-    "RATE_LIMIT_DELETE_AGENT_PERSONALITY",
-    "RATE_LIMIT_GET_ALL_AGENTS",
-    "RATE_LIMIT_GET_AGENT_BY_ID",
-    "RATE_LIMIT_CREATE_AGENT",
-    "RATE_LIMIT_UPDATE_AGENT",
-    "RATE_LIMIT_DELETE_AGENT",
-    "RATE_LIMIT_GET_ALL_FEEDBACK",
-    "RATE_LIMIT_GET_FEEDBACK_BY_ID",
-    "RATE_LIMIT_CREATE_FEEDBACK",
-    "RATE_LIMIT_UPDATE_FEEDBACK",
-    "RATE_LIMIT_DELETE_FEEDBACK",
-    "RATE_LIMIT_CREATE_SCENARIO",
-    "RATE_LIMIT_UPDATE_SCENARIO",
-    "RATE_LIMIT_DELETE_SCENARIO",
-    "RATE_LIMIT_LOGIN",
-    "RATE_LIMIT_REGISTER",
-    "RATE_LIMIT_GET_PENDING_USERS",
-    "RATE_LIMIT_APPROVE_USER",
-    "RATE_LIMIT_REJECT_USER",
-    "RATE_LIMIT_HEALTH",
-)
+FAIL_TTS_MARKER = "[E2E_FAIL_TTS]"
+FAIL_FEEDBACK_MARKER = "[E2E_FAIL_FEEDBACK]"
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,9 +72,12 @@ E2E_USERS: tuple[E2EUserSpec, ...] = (
 
 
 def validate_e2e_environment(*, app_env: str, database_url: str) -> None:
-    """Refuse to start the stubbed E2E server in production or without an explicit DB URL."""
-    if app_env.strip().lower() in {"production", "prod"}:
-        raise RuntimeError("Refusing to launch E2E stub server when APP_ENV is production.")
+    """Refuse to start the stubbed E2E server outside development/test or without a DB URL."""
+    normalized_env = app_env.strip().lower()
+    if normalized_env not in _ALLOWED_E2E_ENVS:
+        raise RuntimeError(
+            f"Refusing to launch E2E stub server when APP_ENV={app_env!r}; only development or test is allowed."
+        )
     if not database_url.strip():
         raise RuntimeError("DATABASE_URL or TEST_DATABASE_URL must be explicitly set for E2E runs.")
 
@@ -133,8 +98,6 @@ def configure_e2e_env() -> str:
     os.environ["LANGFUSE_TRACING_ENABLED"] = "false"
     os.environ["LANGFUSE_PUBLIC_KEY"] = ""
     os.environ["LANGFUSE_SECRET_KEY"] = ""
-    for key in _E2E_RATE_LIMIT_OVERRIDES:
-        os.environ.setdefault(key, "1000 per minute")
     return db_url
 
 
@@ -264,6 +227,38 @@ class _StubDecisionsApi:
         return genai_decisions.CreateDecisionResponse(answers=answers)
 
 
+def _is_inline_feedback_schema(schema: Any) -> bool:
+    """Return True when ``schema`` is ``InlineFeedbackPayload``."""
+    from app.core.adk.inline_feedback import InlineFeedbackPayload
+
+    return schema is InlineFeedbackPayload
+
+
+def _is_enum_schema(schema: Any, mime: str | None) -> bool:
+    """Return True when the request asks for enum-constrained routing output."""
+    return mime == "text/x.enum" and isinstance(schema, types.Schema) and bool(schema.enum)
+
+
+def _is_voice_ingress_schema(schema: Any) -> bool:
+    """Return True when ``schema`` matches the structured voice ingress payload."""
+    return isinstance(schema, types.Schema) and "utterance_text" in (schema.properties or {})
+
+
+def _dispatch_stub_model_response(prompt_text: str, schema: Any, mime: str | None) -> str:
+    """Resolve deterministic stub text for a single ``models.generate_content`` call."""
+    if _is_enum_schema(schema, mime):
+        return str(schema.enum[0])
+    if _is_inline_feedback_schema(schema):
+        if FAIL_FEEDBACK_MARKER in prompt_text:
+            raise RuntimeError("Simulated inline feedback failure")
+        return _build_inline_feedback_json(prompt_text)
+    if schema is SummaryFeedbackResponse:
+        return _build_summary_feedback_json(prompt_text)
+    if _is_voice_ingress_schema(schema):
+        return _build_voice_ingress_json(schema)
+    return "Deterministic E2E transcript response."
+
+
 class _StubModelsApi:
     """Async stub matching ``genai.Client.aio.models``."""
 
@@ -278,18 +273,8 @@ class _StubModelsApi:
         del model
         prompt_text = contents if isinstance(contents, str) else ""
         schema = config.response_schema if config is not None else None
-        schema_name = getattr(schema, "__name__", "")
         mime = config.response_mime_type if config is not None else None
-
-        if mime == "text/x.enum" and isinstance(schema, types.Schema) and schema.enum:
-            return SimpleNamespace(text=str(schema.enum[0]))
-        if schema_name == "InlineFeedbackPayload":
-            return SimpleNamespace(text=_build_inline_feedback_json(prompt_text))
-        if schema is SummaryFeedbackResponse or schema_name == "SummaryFeedbackResponse":
-            return SimpleNamespace(text=_build_summary_feedback_json(prompt_text))
-        if isinstance(schema, types.Schema) and "utterance_text" in (schema.properties or {}):
-            return SimpleNamespace(text=_build_voice_ingress_json(schema))
-        return SimpleNamespace(text="Deterministic E2E transcript response.")
+        return SimpleNamespace(text=_dispatch_stub_model_response(prompt_text, schema, mime))
 
 
 class E2EStubGenAiClient:
@@ -308,7 +293,9 @@ class E2EStubTextToSpeech:
 
     async def synthesize(self, *, prompt: str, text: str, voice_name: str) -> bytes:
         """Return non-empty deterministic audio bytes for buffered synthesis calls."""
-        del prompt, text, voice_name
+        del prompt, voice_name
+        if FAIL_TTS_MARKER in text:
+            raise RuntimeError("Simulated TTS failure")
         return _PCM_SILENCE_CHUNK
 
     async def synthesize_stream(
@@ -320,8 +307,10 @@ class E2EStubTextToSpeech:
     ) -> AsyncIterator[bytes]:
         """Drain streamed student text and yield two valid 24 kHz PCM audio chunks."""
         del prompt, voice_name
-        collected = [chunk async for chunk in text_stream]
-        if "".join(collected).strip():
+        full_text = "".join([chunk async for chunk in text_stream])
+        if FAIL_TTS_MARKER in full_text:
+            raise RuntimeError("Simulated TTS failure")
+        if full_text.strip():
             yield _PCM_SILENCE_CHUNK
             yield _PCM_SILENCE_CHUNK
 
@@ -349,16 +338,19 @@ def seed_e2e_users(session: Session) -> None:
 
 
 def apply_e2e_dependency_overrides(target_app: FastAPI) -> None:
-    """Override ONLY external LLM/TTS FastAPI DI boundaries on ``target_app``."""
+    """Override ONLY external LLM/TTS FastAPI DI boundaries and disable rate limiting."""
     from app.api.v1.deps import (
         get_classroom_orchestrator,
+        get_genai_client,
         get_summary_feedback_generator,
         get_text_to_speech_service,
     )
     from app.core.adk.orchestrator import ADKClassroomOrchestrator, ADKOrchestratorDeps
     from app.core.adk.summary_feedback import generate_adk_summary_feedback
+    from app.core.limiter import limiter
     from app.services.database import database_service
 
+    limiter.enabled = False
     stub_client = cast(genai.Client, E2EStubGenAiClient())
     stub_tts = E2EStubTextToSpeech()
 
@@ -390,6 +382,7 @@ def apply_e2e_dependency_overrides(target_app: FastAPI) -> None:
     target_app.dependency_overrides[get_classroom_orchestrator] = _orchestrator_override
     target_app.dependency_overrides[get_text_to_speech_service] = lambda: stub_tts
     target_app.dependency_overrides[get_summary_feedback_generator] = lambda: _summary_override
+    target_app.dependency_overrides[get_genai_client] = lambda: stub_client
 
 
 def prepare_e2e_database(*, run_migrations: bool = True) -> None:

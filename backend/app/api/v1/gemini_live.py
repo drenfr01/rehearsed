@@ -9,7 +9,8 @@ import asyncio
 import base64
 import json
 
-from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from google import genai
 from langfuse import get_client, observe, propagate_attributes
 from pydantic import BaseModel, Field
 
@@ -19,6 +20,7 @@ from app.api.v1.deps import (
     can_access_scenario,
     get_current_session,
     get_database_service,
+    get_genai_client,
 )
 from app.core.config import Environment, settings
 from app.core.logging import logger
@@ -58,9 +60,9 @@ class SummaryFeedbackApiResponse(BaseModel):
 @router.post("/summary-feedback", response_model=SummaryFeedbackApiResponse)
 async def get_summary_feedback(
     request: SummaryFeedbackRequest,
-    http_request: Request,
     session=Depends(get_current_session),
     db: DatabaseService = Depends(get_database_service),
+    genai_client: genai.Client | None = Depends(get_genai_client),
 ):
     """Generate summary feedback for a Gemini Live conversation transcript."""
     async with db.unit_of_work() as uow:
@@ -74,7 +76,7 @@ async def get_summary_feedback(
         conversation,
         model_name=model_name,
         thinking_level=thinking_level,
-        client=getattr(http_request.app.state, "genai_client", None),
+        client=genai_client,
     )
 
     return SummaryFeedbackApiResponse(summary_feedback=result)

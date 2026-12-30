@@ -15,10 +15,12 @@ from sqlmodel import Session, select
 
 from app.api.v1.deps import (
     get_classroom_orchestrator,
+    get_genai_client,
     get_summary_feedback_generator,
     get_text_to_speech_service,
 )
 from app.core.adk.inline_feedback import InlineFeedbackPayload
+from app.core.limiter import limiter
 from app.core.protocols import ClassroomOrchestrator, TextToSpeech
 from app.main import app
 from app.models.feedback import Feedback, FeedbackType
@@ -40,16 +42,24 @@ class TestE2EEnvironmentSafety:
     """Ensure the E2E server refuses unsafe production or unconfigured DB targets."""
 
     def test_rejects_production_environment(self):
-        with pytest.raises(RuntimeError, match="production"):
+        with pytest.raises(RuntimeError, match="development or test"):
             validate_e2e_environment(app_env="production", database_url="postgresql://u:p@localhost/db")
+
+    def test_rejects_staging_environment(self):
+        with pytest.raises(RuntimeError, match="development or test"):
+            validate_e2e_environment(app_env="staging", database_url="postgresql://u:p@localhost/db")
 
     def test_rejects_missing_database_url(self):
         with pytest.raises(RuntimeError, match="DATABASE_URL"):
             validate_e2e_environment(app_env="development", database_url="")
 
-    def test_accepts_development_with_explicit_url(self):
+    def test_accepts_development_and_test_with_explicit_url(self):
         validate_e2e_environment(
             app_env="development",
+            database_url="postgresql://postgres:postgres@localhost:5432/rehearsed_e2e",
+        )
+        validate_e2e_environment(
+            app_env="test",
             database_url="postgresql://postgres:postgres@localhost:5432/rehearsed_e2e",
         )
 
@@ -74,6 +84,29 @@ class TestE2EStubs:
 
         buffered = await tts.synthesize(prompt="p", text="Hello", voice_name="Kore")
         assert len(buffered) > 0
+
+    async def test_stub_tts_and_inline_feedback_support_fault_injection(self):
+        tts = E2EStubTextToSpeech()
+
+        async def _fail_stream() -> AsyncIterator[str]:
+            yield "Thinking about [E2E_FAIL_TTS], lines cross."
+
+        with pytest.raises(RuntimeError, match="Simulated TTS failure"):
+            _ = [
+                chunk
+                async for chunk in tts.synthesize_stream(prompt="p", text_stream=_fail_stream(), voice_name="Kore")
+            ]
+
+        client = E2EStubGenAiClient()
+        with pytest.raises(RuntimeError, match="Simulated inline feedback failure"):
+            await client.aio.models.generate_content(
+                model="gemini-helium",
+                contents="<LATEST_EXCHANGE>\nTeacher: [E2E_FAIL_FEEDBACK]\nAsh: Slopes differ.\n</LATEST_EXCHANGE>",
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=InlineFeedbackPayload,
+                ),
+            )
 
     async def test_stub_student_llm_streams_deltas_and_final_response(self):
         llm = E2EStubStudentLlm(model="gemini-helium")
@@ -219,11 +252,14 @@ class TestApplyE2EDependencyOverrides:
         await db_session.commit()
         app.state.adk_session_service = InMemorySessionService()
         previous_overrides = dict(app.dependency_overrides)
+        previous_limiter_enabled = limiter.enabled
         apply_e2e_dependency_overrides(app)
         try:
+            assert limiter.enabled is False
             assert get_classroom_orchestrator in app.dependency_overrides
             assert get_text_to_speech_service in app.dependency_overrides
             assert get_summary_feedback_generator in app.dependency_overrides
+            assert get_genai_client in app.dependency_overrides
 
             fake_request = SimpleNamespace(app=app)
             orch = app.dependency_overrides[get_classroom_orchestrator](fake_request)
@@ -250,7 +286,24 @@ class TestApplyE2EDependencyOverrides:
                 payload = summary_resp.json()["summary_feedback"]
                 assert payload["lesson_summary"]
                 assert payload["key_moments"]
+
+                live_summary_resp = await client.post(
+                    "/api/v1/gemini-live/summary-feedback",
+                    headers=authenticated_headers,
+                    json={
+                        "scenario_id": scenario.id,
+                        "transcript": [
+                            {"role": "user", "text": "Why do different slopes cross?"},
+                            {"role": "agent", "text": "Because their rates of change differ."},
+                        ],
+                    },
+                )
+                assert live_summary_resp.status_code == 200
+                live_payload = live_summary_resp.json()["summary_feedback"]
+                assert live_payload["lesson_summary"]
+                assert live_payload["celebration"]
         finally:
+            limiter.enabled = previous_limiter_enabled
             app.dependency_overrides.clear()
             app.dependency_overrides.update(previous_overrides)
             app.state.adk_session_service = None

@@ -174,7 +174,8 @@ class TestQueryCountBudgets:
             db_session.add(ChatSession(id=str(uuid.uuid4()), user_id=target.id, name=f"Session {idx}"))
         await db_session.commit()
 
-        with assert_max_queries(async_test_engine, max_queries=6):
+        # O(1) query budget: auth + user lookup + bulk deletes for sessions, owned content, and user
+        with assert_max_queries(async_test_engine, max_queries=10):
             response = await async_client.delete(f"/api/v1/admin/users/{target.id}", headers=admin_headers)
 
         assert response.status_code == 200

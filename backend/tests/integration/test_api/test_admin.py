@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.agent import Agent, AgentPersonality
 from app.models.feedback import FeedbackType
 from app.models.scenario import Scenario
+from app.models.session import Session as AuthSession
+from app.models.simulation import SimulationSession
 from app.models.user import User
 from app.utils.auth import create_access_token
 from tests.integration.test_api.helpers import create_agent_voice, unique_email, unique_id
@@ -154,6 +156,79 @@ class TestAdminUsers:
             headers=admin_headers,
         )
         assert delete_resp.status_code == 200
+
+    async def test_delete_user_cascades_sessions_and_owned_content(
+        self,
+        async_client: AsyncClient,
+        admin_headers: dict,
+        db_session: AsyncSession,
+    ):
+        """Deleting a user removes their auth sessions, simulation runs, and owned content."""
+        user = User(
+            email=unique_email("del-cascade"),
+            hashed_password=User.hash_password("StrongPass123!"),
+            is_approved=True,
+        )
+        db_session.add(user)
+        await db_session.flush()
+        assert user.id is not None
+
+        auth_sess = AuthSession(id=unique_id("sess"), user_id=user.id, name="Active")
+        scenario = Scenario(
+            name="Owned Scenario",
+            description="d",
+            overview="o",
+            system_instructions="si",
+            initial_prompt="ip",
+            teaching_objectives="to",
+            owner_id=user.id,
+        )
+        personality = AgentPersonality(
+            name="Owned Pers",
+            personality_description="desc",
+            owner_id=user.id,
+        )
+        db_session.add_all([auth_sess, scenario, personality])
+        await db_session.flush()
+        assert scenario.id is not None
+        assert personality.id is not None
+
+        agent = Agent(
+            id=unique_id("owned_agent"),
+            name="Student",
+            scenario_id=scenario.id,
+            agent_personality_id=personality.id,
+            owner_id=user.id,
+        )
+        run = SimulationSession(
+            id=unique_id("simrun"),
+            user_id=user.id,
+            scenario_id=scenario.id,
+            research_subject_id="subj_test",
+            app_version="test",
+            prompt_template_version="v1",
+        )
+        db_session.add_all([agent, run])
+        await db_session.commit()
+
+        user_id, auth_sess_id, scenario_id, agent_id, personality_id, run_id = (
+            user.id,
+            auth_sess.id,
+            scenario.id,
+            agent.id,
+            personality.id,
+            run.id,
+        )
+
+        resp = await async_client.delete(f"/api/v1/admin/users/{user_id}", headers=admin_headers)
+        assert resp.status_code == 200
+        db_session.expire_all()
+        assert await db_session.get(User, user_id) is None
+        assert await db_session.get(AuthSession, auth_sess_id) is None
+        assert await db_session.get(Scenario, scenario_id) is None
+        assert await db_session.get(Agent, agent_id) is None
+        assert await db_session.get(AgentPersonality, personality_id) is None
+        assert await db_session.get(SimulationSession, run_id) is None
 
     async def test_delete_self_returns_400(
         self,

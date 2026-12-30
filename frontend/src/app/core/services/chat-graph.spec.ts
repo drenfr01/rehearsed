@@ -1,11 +1,30 @@
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import {
+  HttpTestingController,
+  TestRequest,
+  provideHttpClientTesting,
+} from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom, lastValueFrom, of } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { ChatGraphService } from './chat-graph.service';
 import { ClassroomAudioService } from './classroom-audio.service';
 import { SseClient, SseEvent } from './sse-client.service';
+
+async function waitForHttpRequest(
+  httpMock: HttpTestingController,
+  url: string,
+  maxAttempts = 50,
+  intervalMs = 10,
+): Promise<TestRequest> {
+  let matched = httpMock.match(url);
+  for (let attempt = 0; attempt < maxAttempts && matched.length === 0; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    matched = httpMock.match(url);
+  }
+  expect(matched.length).toBe(1);
+  return matched[0];
+}
 
 describe('ChatGraphService', () => {
   let service: ChatGraphService;
@@ -243,13 +262,8 @@ describe('ChatGraphService', () => {
 
     const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/webm;codecs=opus' });
     const p = lastValueFrom(service.sendAudioTurn(blob, null, 1));
-    let matched = httpMock.match(`${environment.baseUrl}/api/v1/sessions`);
-    for (let attempt = 0; attempt < 50 && matched.length === 0; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      matched = httpMock.match(`${environment.baseUrl}/api/v1/sessions`);
-    }
-    expect(matched.length).toBe(1);
-    matched[0].flush({ id: 'run-aud' });
+    const sessionReq = await waitForHttpRequest(httpMock, `${environment.baseUrl}/api/v1/sessions`);
+    sessionReq.flush({ id: 'run-aud' });
     await p;
 
     expect(service.loadedTranscribedText()).toBe('Sage, why parallel?');

@@ -1,5 +1,7 @@
 import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
-import type { SessionResponse, TokenResponse } from '../../src/app/core/api';
+import type { SessionResponse, TokenResponse, UserResponse } from '../../src/app/core/api';
+
+export { deleteRow, openRowEditDialog, selectMatOption } from '../../e2e/fixtures/ui-helpers';
 
 export const API_BASE_URL = process.env['E2E_API_URL'] ?? 'http://127.0.0.1:8001';
 
@@ -27,8 +29,27 @@ export interface ParsedSseEvent {
   data: Record<string, unknown>;
 }
 
+export interface ScenarioFormFields {
+  name: string;
+  description: string;
+  overview: string;
+  systemInstructions: string;
+  initialPrompt: string;
+  teachingObjectives: string;
+}
+
+export interface ForbiddenCheck {
+  method: 'get' | 'post' | 'put' | 'delete';
+  path: string;
+  data?: Record<string, unknown>;
+}
+
 export function uniqueSuffix(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function bearerHeaders(token: string): Record<string, string> {
+  return { Authorization: `Bearer ${token}` };
 }
 
 export async function loginThroughUi(page: Page, email: string, password: string): Promise<void> {
@@ -59,7 +80,7 @@ export async function apiLoginAndCreateSession(
   const loginBody = (await loginRes.json()) as TokenResponse;
 
   const sessionRes = await request.post(`${API_BASE_URL}/api/v1/auth/session`, {
-    headers: { Authorization: `Bearer ${loginBody.access_token}` },
+    headers: bearerHeaders(loginBody.access_token),
   });
   expect(sessionRes.status()).toBe(200);
   const sessionBody = (await sessionRes.json()) as SessionResponse;
@@ -70,26 +91,114 @@ export async function apiLoginAndCreateSession(
   };
 }
 
-export async function selectMatOption(
-  page: Page,
-  scope: Locator,
-  comboboxName: string | RegExp,
-  optionName: string | RegExp,
+export async function fillScenarioForm(form: Locator, fields: ScenarioFormFields): Promise<void> {
+  await form.getByLabel('Name').fill(fields.name);
+  await form.getByLabel('Description').fill(fields.description);
+  await form.getByLabel('Overview').fill(fields.overview);
+  await form.getByLabel('System Instructions').fill(fields.systemInstructions);
+  await form.getByLabel('Initial Prompt').fill(fields.initialPrompt);
+  await form.getByLabel('Teaching Objectives').fill(fields.teachingObjectives);
+}
+
+export async function expectAllForbidden(
+  request: APIRequestContext,
+  token: string,
+  checks: readonly ForbiddenCheck[],
 ): Promise<void> {
-  await scope.getByRole('combobox', { name: comboboxName }).click();
-  await page.getByRole('option', { name: optionName }).click();
+  const headers = bearerHeaders(token);
+  for (const check of checks) {
+    const url = `${API_BASE_URL}${check.path}`;
+    const res =
+      check.data !== undefined
+        ? await request[check.method](url, { headers, data: check.data })
+        : await request[check.method](url, { headers });
+    expect(res.status(), `${check.method.toUpperCase()} ${check.path} should return 403`).toBe(403);
+  }
 }
 
-export async function openRowEditDialog(page: Page, row: Locator): Promise<Locator> {
-  await row.getByRole('button', { name: /^edit/i }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  return dialog;
+export async function startClassroomForScenario(page: Page, scenarioName: string): Promise<void> {
+  const card = page.locator('.scenario-card').filter({ hasText: scenarioName }).first();
+  await expect(card).toBeVisible();
+  await card.getByRole('button', { name: /view details/i }).click();
+  await expect(page).toHaveURL(/\/app\/scenario-overview/);
+  await page.getByRole('button', { name: /begin simulation/i }).click();
+  await expect(page).toHaveURL(/\/app\/classroom/);
+  await expect(page.locator('.assistant-bubble')).toHaveCount(1, { timeout: 15000 });
 }
 
-export async function deleteRow(page: Page, row: Locator, confirm = true): Promise<void> {
-  page.once('dialog', (dialog) => (confirm ? dialog.accept() : dialog.dismiss()));
-  await row.getByRole('button', { name: /^delete/i }).click();
+export async function installMockVoiceRecorder(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    class MockMediaRecorder {
+      static isTypeSupported(): boolean {
+        return true;
+      }
+
+      state: 'inactive' | 'recording' = 'inactive';
+      ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      private readonly mimeType: string;
+
+      constructor(_stream: MediaStream, options?: { mimeType?: string }) {
+        this.mimeType = options?.mimeType ?? 'audio/webm';
+      }
+
+      start(): void {
+        this.state = 'recording';
+      }
+
+      stop(): void {
+        if (this.state === 'inactive') return;
+        this.state = 'inactive';
+        const chunk = new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x02])], {
+          type: this.mimeType,
+        });
+        this.ondataavailable?.({ data: chunk });
+        this.onstop?.();
+      }
+    }
+
+    const fakeStream = {
+      getTracks: () => [{ stop: () => undefined }],
+    };
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: () => Promise.resolve(fakeStream),
+      },
+    });
+    Object.defineProperty(window, 'MediaRecorder', {
+      configurable: true,
+      writable: true,
+      value: MockMediaRecorder,
+    });
+  });
+}
+
+export async function deleteUserByEmailIfExists(
+  request: APIRequestContext,
+  adminToken: string,
+  email: string,
+): Promise<void> {
+  const headers = bearerHeaders(adminToken);
+  const res = await request.get(`${API_BASE_URL}/api/v1/admin/users`, { headers });
+  if (res.status() !== 200) return;
+  const users = (await res.json()) as UserResponse[];
+  const target = users.find((u) => u.email === email);
+  if (target) {
+    await request.delete(`${API_BASE_URL}/api/v1/admin/users/${target.id}`, { headers });
+  }
+}
+
+export async function deleteSimulationRunIfPresent(
+  request: APIRequestContext,
+  token: string,
+  runId: string | null,
+): Promise<void> {
+  if (!runId) return;
+  await request.delete(`${API_BASE_URL}/api/v1/sessions/${runId}`, {
+    headers: bearerHeaders(token),
+  });
 }
 
 export function parseSseBody(rawBody: string): ParsedSseEvent[] {

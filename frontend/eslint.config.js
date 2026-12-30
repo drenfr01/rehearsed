@@ -10,7 +10,7 @@ module.exports = defineConfig([
     ignores: ['src/app/core/api/**'],
   },
   {
-    files: ['src/**/*.ts', 'e2e/**/*.ts'],
+    files: ['src/**/*.ts', 'e2e/**/*.ts', 'e2e-fullstack/**/*.ts'],
     extends: [
       eslint.configs.recommended,
       tseslint.configs.recommended,

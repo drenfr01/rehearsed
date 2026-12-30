@@ -671,7 +671,9 @@ class TestGeminiLiveWebSocket:
             expires_at=live_run.created_at,
             disconnected_at=live_run.created_at,
         )
-        sync_session.add_all([classroom_run, live_run, prev_conn])
+        sync_session.add_all([classroom_run, live_run])
+        sync_session.flush()
+        sync_session.add(prev_conn)
         sync_session.commit()
 
         # Classroom run_id must be rejected

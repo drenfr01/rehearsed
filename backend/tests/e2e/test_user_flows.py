@@ -72,8 +72,62 @@ class TestUserRegistrationFlow:
 @pytest.mark.slow
 @pytest.mark.asyncio
 class TestSessionCreationFlow:
-    """Test complete session creation and usage flow."""
+    """Test complete auth session creation, rotation, simulation run creation, and teardown."""
 
-    async def test_create_and_use_session(self, async_client: AsyncClient, authenticated_headers, test_user):
-        """Test creating a session and using it."""
-        pass
+    async def test_create_and_use_session(
+        self,
+        async_client: AsyncClient,
+        test_user,
+        test_scenario,
+    ):
+        """Log in, create & rename an auth session, create a simulation run, and delete the auth session."""
+        # Step 1: Login with real credentials to obtain a user JWT
+        login_resp = await async_client.post(
+            "/api/v1/auth/login",
+            data={"username": test_user.email, "password": "testpassword123"},
+        )
+        assert login_resp.status_code == 200
+        user_token = login_resp.json()["access_token"]
+        user_headers = {"Authorization": f"Bearer {user_token}"}
+
+        # Step 2: Create an auth session using the user JWT
+        session_resp = await async_client.post("/api/v1/auth/session", headers=user_headers)
+        assert session_resp.status_code == 200
+        session_payload = session_resp.json()
+        session_id = session_payload["session_id"]
+        session_headers = {"Authorization": f"Bearer {session_payload['token']['access_token']}"}
+
+        # Step 3: Rename the auth session and verify it appears in session listing
+        rename_resp = await async_client.patch(
+            f"/api/v1/auth/session/{session_id}/name",
+            headers=session_headers,
+            data={"name": "Algebra Rehearsal"},
+        )
+        assert rename_resp.status_code == 200
+        assert rename_resp.json()["name"] == "Algebra Rehearsal"
+
+        list_resp = await async_client.get("/api/v1/auth/sessions", headers=session_headers)
+        assert list_resp.status_code == 200
+        assert any(
+            item["session_id"] == session_id and item["name"] == "Algebra Rehearsal" for item in list_resp.json()
+        )
+
+        # Step 4: Create and fetch a simulation run using the active session token
+        run_resp = await async_client.post(
+            "/api/v1/sessions",
+            headers=session_headers,
+            json={"scenario_id": test_scenario.id},
+        )
+        assert run_resp.status_code == 201
+        run_id = run_resp.json()["id"]
+
+        get_run_resp = await async_client.get(f"/api/v1/sessions/{run_id}", headers=session_headers)
+        assert get_run_resp.status_code == 200
+        assert get_run_resp.json()["scenario_id"] == test_scenario.id
+
+        # Step 5: Delete the auth session and verify its token is immediately rejected
+        delete_resp = await async_client.delete(f"/api/v1/auth/session/{session_id}", headers=session_headers)
+        assert delete_resp.status_code == 200
+
+        after_delete = await async_client.get(f"/api/v1/sessions/{run_id}", headers=session_headers)
+        assert after_delete.status_code == 401

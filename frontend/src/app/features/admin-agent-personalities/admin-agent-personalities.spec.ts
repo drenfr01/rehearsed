@@ -79,6 +79,24 @@ describe('AdminAgentPersonalities', () => {
     expect(component.displayedColumns).toContain('actions');
   });
 
+  it('should render markdown formatting in personality descriptions', async () => {
+    await flushInit([
+      {
+        id: 1,
+        name: 'Receiving',
+        personality_description:
+          '**Baseline Disposition**\nWait for teacher.\n\n- **Do:** Keep brief.',
+        created_at: '2026-01-01T00:00:00Z',
+      },
+    ]);
+    const descriptionEl: HTMLElement | null =
+      fixture.nativeElement.querySelector('.description-content');
+    expect(descriptionEl).not.toBeNull();
+    expect(descriptionEl?.querySelector('strong')?.textContent).toBe('Baseline Disposition');
+    expect(descriptionEl?.querySelector('li')?.textContent).toContain('Do:');
+    expect(descriptionEl?.textContent).not.toContain('**');
+  });
+
   it('should have a create form with name and personality_description', async () => {
     await flushInit();
     expect(component.createPersonalityForm.controls['name']).toBeTruthy();

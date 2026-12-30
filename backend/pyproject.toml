@@ -90,8 +90,6 @@ convention = "google"
 # Remove entries as each file is cleaned up.
 exclude = [
     "app/core/logging.py",
-    "app/seed_data/agent_personality_seed_data.py",
-    "app/seed_data/agent_seed_data.py",
     "app/seed_data/feedback_seed_data.py",
     "app/seed_data/scenario_seed_data.py",
 ]

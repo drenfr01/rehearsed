@@ -82,7 +82,7 @@
                 (selectionChange)="onModelChange(row, $event.value)"
                 [disabled]="savingAgentTypes().has(row.agent_type)"
               >
-                @for (model of llmModels(); track model.id) {
+                @for (model of row.availableModels; track model.id) {
                   <mat-option [value]="model.id">{{ model.name }}</mat-option>
                 }
               </mat-select>

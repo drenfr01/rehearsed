@@ -96,15 +96,15 @@
           [disabled]="isLoading()"
         >
           @if (isLoading()) {
-            <ng-container>
+            <span class="begin-button-content">
               <mat-icon class="spinner-icon">hourglass_empty</mat-icon>
               <span>Starting...</span>
-            </ng-container>
+            </span>
           } @else {
-            <ng-container>
+            <span class="begin-button-content">
               <mat-icon>mic</mat-icon>
               <span>Begin Conversation</span>
-            </ng-container>
+            </span>
           }
         </button>
       </div>

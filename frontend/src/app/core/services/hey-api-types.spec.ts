@@ -43,6 +43,13 @@ describe('Hey API generated types with native Angular HTTP', () => {
         id: 1,
         name: 'gemini-helium',
         allowed_thinking_levels: thinkingLevels,
+        allowed_agent_types: [
+          'student_agent',
+          'student_choice_agent',
+          'voice_ingress',
+          'inline_feedback',
+          'summary_feedback',
+        ],
       },
     ];
 

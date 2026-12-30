@@ -163,6 +163,28 @@
   font-size: 0.875rem;
   margin: 0;
   line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
+.student-description ::ng-deep p,
+.student-description ::ng-deep ul,
+.student-description ::ng-deep ol {
+  margin: 0 0 0.5rem 0;
+}
+
+.student-description ::ng-deep ul,
+.student-description ::ng-deep ol {
+  padding-left: 1.25rem;
+}
+
+.student-description ::ng-deep li {
+  margin-bottom: 0.25rem;
+}
+
+.student-description ::ng-deep p:last-child,
+.student-description ::ng-deep ul:last-child,
+.student-description ::ng-deep ol:last-child {
+  margin-bottom: 0;
 }
 
 .begin-simulation-button-container {

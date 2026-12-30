@@ -33,11 +33,25 @@ describe('LlmConfigService', () => {
           id: 1,
           name: 'gemini-helium',
           allowed_thinking_levels: ['minimal', 'low', 'medium', 'high'],
+          allowed_agent_types: [
+            'student_agent',
+            'student_choice_agent',
+            'voice_ingress',
+            'inline_feedback',
+            'summary_feedback',
+          ],
         },
         {
           id: 2,
           name: 'gemini-4-neon',
           allowed_thinking_levels: ['low', 'medium', 'high', 'xhigh'],
+          allowed_agent_types: [
+            'student_agent',
+            'student_choice_agent',
+            'voice_ingress',
+            'inline_feedback',
+            'summary_feedback',
+          ],
         },
       ];
 

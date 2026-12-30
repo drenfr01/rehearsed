@@ -12,6 +12,8 @@ from app.core.whiteboard.engine import (
     check_pedagogical_alignment,
     extract_fallback_dialogue,
     simplify_freehand_strokes,
+    unwrap_whiteboard_dialogue,
+    validate_actions_against_board,
     validate_student_whiteboard_output,
 )
 from app.core.whiteboard.narrator import narrate_board
@@ -29,6 +31,7 @@ from app.core.whiteboard.schemas import (
     WhiteboardAction,
     WhiteboardActionType,
     WhiteboardElement,
+    WhiteboardElementParams,
     WhiteboardImperfectionFlag,
     WhiteboardPrimitiveKind,
     build_turn_response_schema,
@@ -49,6 +52,7 @@ __all__ = [
     "WhiteboardAction",
     "WhiteboardActionType",
     "WhiteboardElement",
+    "WhiteboardElementParams",
     "WhiteboardImperfectionFlag",
     "WhiteboardPrimitiveKind",
     "apply_board_ops",
@@ -61,5 +65,7 @@ __all__ = [
     "narrate_board",
     "save_whiteboard_snapshot",
     "simplify_freehand_strokes",
+    "unwrap_whiteboard_dialogue",
+    "validate_actions_against_board",
     "validate_student_whiteboard_output",
 ]

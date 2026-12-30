@@ -95,6 +95,10 @@ class SimulationSessionRepository:
         """Initialize repository with a request-scoped AsyncSession."""
         self._session = session
 
+    async def lock_session(self, session_id: str) -> None:
+        """Acquire the namespaced per-session Postgres transaction advisory lock."""
+        await self._lock_session_turn(session_id)
+
     async def _lock_session_turn(self, session_id: str) -> None:
         """Acquire a namespaced Postgres advisory lock for ``session_id``."""
         bind = self._session.get_bind()
@@ -275,15 +279,6 @@ class SimulationSessionRepository:
         result = await self._session.execute(statement)
         return result.scalar_one_or_none()
 
-    async def _lock_session_advisory(self, session_id: str) -> None:
-        """Acquire a per-session Postgres transaction advisory lock when available."""
-        bind = self._session.get_bind()
-        if bind is not None and bind.dialect.name == "postgresql":
-            await self._session.execute(
-                text("SELECT pg_advisory_xact_lock(hashtext(:sid))"),
-                {"sid": session_id},
-            )
-
     def _encode_history_ops(
         self,
         actions: Sequence[WhiteboardAction],
@@ -304,6 +299,85 @@ class SimulationSessionRepository:
             )
         return encoded
 
+    def _apply_teacher_update(
+        self,
+        session_id: str,
+        state: WhiteboardState,
+        elements: list[dict[str, Any]],
+        strokes: list[dict[str, Any]],
+        teacher_update: TeacherBoardUpdate,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Apply a teacher delta to elements/strokes and append a ``WhiteboardHistory`` row."""
+        has_delta = bool(
+            teacher_update.board_diff
+            or teacher_update.freehand_strokes is not None
+            or teacher_update.focused_element_id
+            or teacher_update.artifact_key
+        )
+        if not has_delta:
+            return elements, strokes
+        next_version = state.board_version + 1
+        updated_elements = apply_board_ops(
+            elements, teacher_update.board_diff, actor_id="teacher", turn_index=next_version
+        )
+        updated_strokes = (
+            simplify_freehand_strokes(teacher_update.freehand_strokes)
+            if teacher_update.freehand_strokes is not None
+            else strokes
+        )
+        state.board_version = next_version
+        self._session.add(
+            WhiteboardHistory(
+                session_id=session_id,
+                turn_id=teacher_update.turn_id,
+                board_version=next_version,
+                actor=WhiteboardActor.TEACHER,
+                ops=self._encode_history_ops(
+                    teacher_update.board_diff,
+                    focused_element_id=teacher_update.focused_element_id,
+                ),
+                artifact_key=teacher_update.artifact_key,
+            )
+        )
+        return updated_elements, updated_strokes
+
+    def _apply_student_update(
+        self,
+        session_id: str,
+        state: WhiteboardState,
+        elements: list[dict[str, Any]],
+        student_update: StudentBoardUpdate,
+    ) -> list[dict[str, Any]]:
+        """Apply a validated student delta to elements and append a ``WhiteboardHistory`` row."""
+        has_delta = bool(
+            student_update.actions or student_update.focused_element_id or student_update.fallback_triggered
+        )
+        if not has_delta:
+            return elements
+        next_version = state.board_version + 1
+        updated_elements = apply_board_ops(
+            elements,
+            student_update.actions,
+            actor_id=student_update.student_id,
+            turn_index=next_version,
+        )
+        state.board_version = next_version
+        self._session.add(
+            WhiteboardHistory(
+                session_id=session_id,
+                turn_id=student_update.turn_id,
+                board_version=next_version,
+                actor=WhiteboardActor.STUDENT,
+                ops=self._encode_history_ops(
+                    student_update.actions,
+                    focused_element_id=student_update.focused_element_id,
+                    fallback_triggered=student_update.fallback_triggered,
+                ),
+                artifact_key=None,
+            )
+        )
+        return updated_elements
+
     async def commit_board_turn(
         self,
         session_id: str,
@@ -312,7 +386,7 @@ class SimulationSessionRepository:
         student_update: StudentBoardUpdate | None = None,
     ) -> BoardCommitResult:
         """Atomically validate version, apply teacher+student ops, and append history."""
-        await self._lock_session_advisory(session_id)
+        await self._lock_session_turn(session_id)
         state = await self.get_or_init_whiteboard_state(session_id)
         if teacher_update is not None and state.board_version != teacher_update.base_version:
             return BoardCommitResult(conflict=True, state=state)
@@ -320,59 +394,9 @@ class SimulationSessionRepository:
         elements = list(state.elements or [])
         strokes = list(state.freehand_strokes or [])
         if teacher_update is not None:
-            has_teacher_delta = bool(
-                teacher_update.board_diff
-                or teacher_update.freehand_strokes is not None
-                or teacher_update.focused_element_id
-                or teacher_update.artifact_key
-            )
-            if has_teacher_delta:
-                next_version = state.board_version + 1
-                elements = apply_board_ops(
-                    elements, teacher_update.board_diff, actor_id="teacher", turn_index=next_version
-                )
-                if teacher_update.freehand_strokes is not None:
-                    strokes = simplify_freehand_strokes(teacher_update.freehand_strokes)
-                state.board_version = next_version
-                self._session.add(
-                    WhiteboardHistory(
-                        session_id=session_id,
-                        turn_id=teacher_update.turn_id,
-                        board_version=next_version,
-                        actor=WhiteboardActor.TEACHER,
-                        ops=self._encode_history_ops(
-                            teacher_update.board_diff,
-                            focused_element_id=teacher_update.focused_element_id,
-                        ),
-                        artifact_key=teacher_update.artifact_key,
-                    )
-                )
-
-        if student_update is not None and (
-            student_update.actions or student_update.focused_element_id or student_update.fallback_triggered
-        ):
-            next_version = state.board_version + 1
-            elements = apply_board_ops(
-                elements,
-                student_update.actions,
-                actor_id=student_update.student_id,
-                turn_index=next_version,
-            )
-            state.board_version = next_version
-            self._session.add(
-                WhiteboardHistory(
-                    session_id=session_id,
-                    turn_id=student_update.turn_id,
-                    board_version=next_version,
-                    actor=WhiteboardActor.STUDENT,
-                    ops=self._encode_history_ops(
-                        student_update.actions,
-                        focused_element_id=student_update.focused_element_id,
-                        fallback_triggered=student_update.fallback_triggered,
-                    ),
-                    artifact_key=None,
-                )
-            )
+            elements, strokes = self._apply_teacher_update(session_id, state, elements, strokes, teacher_update)
+        if student_update is not None:
+            elements = self._apply_student_update(session_id, state, elements, student_update)
 
         state.elements = elements
         state.freehand_strokes = strokes

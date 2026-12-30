@@ -31,6 +31,7 @@ from app.core.protocols import ClassroomOrchestrator
 from app.core.whiteboard.artifacts import load_whiteboard_snapshot
 from app.core.whiteboard.engine import apply_board_ops, simplify_freehand_strokes
 from app.core.whiteboard.narrator import narrate_board
+from app.core.whiteboard.schemas import FreehandStroke, WhiteboardElement
 from app.models.simulation import OrchestratorBackend, SimulationSession
 from app.models.user import User
 from app.schemas.simulation import (
@@ -53,6 +54,7 @@ from app.services.database.uow import UnitOfWork
 from app.services.research_export import build_export_zip, build_research_export, render_export_csv
 from app.services.session_turn import SessionTurnParams, execute_session_turn_events, stream_with_heartbeats
 from app.services.simulation_session_service import SimulationSessionService
+from app.services.whiteboard_service import SnapshotDecodeError, decode_whiteboard_snapshot
 
 router = APIRouter()
 
@@ -153,8 +155,6 @@ async def delete_simulation_session(
 
 
 _MAX_TURN_AUDIO_BYTES = 10 * 1024 * 1024
-_MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
-_ALLOWED_SNAPSHOT_MIME_TYPES = frozenset({"image/webp", "image/jpeg", "image/png"})
 _SAFE_FILENAME_RE = re.compile(r"[^a-zA-Z0-9_-]+")
 
 
@@ -203,17 +203,11 @@ class _PreparedTurn:
 
 
 def _decode_snapshot_bytes(body: SessionTurnRequest) -> bytes | None:
-    """Validate optional base64 whiteboard snapshot bytes (<= 2 MB, allowed MIME)."""
-    if not body.snapshot_base64 or not body.snapshot_base64.strip():
-        return None
-    if body.snapshot_mime_type.lower() not in _ALLOWED_SNAPSHOT_MIME_TYPES:
-        raise HTTPException(status_code=422, detail="Unsupported snapshot MIME type")
+    """Validate optional base64 whiteboard snapshot bytes via the shared whiteboard decoder."""
     try:
-        raw = base64.b64decode(body.snapshot_base64, validate=True)
-    except (binascii.Error, ValueError):
-        raise HTTPException(status_code=422, detail="Invalid base64 snapshot payload")
-    if len(raw) > _MAX_SNAPSHOT_BYTES:
-        raise HTTPException(status_code=422, detail="Snapshot exceeds maximum allowed size of 2 MB")
+        raw, _ = decode_whiteboard_snapshot(body.snapshot_base64, body.snapshot_mime_type)
+    except SnapshotDecodeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     return raw
 
 
@@ -442,7 +436,9 @@ async def create_session_summary_feedback(
 
 
 @router.get("/{run_id}/whiteboard", response_model=WhiteboardStateResponse)
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["get_session_whiteboard"][0])
 async def get_session_whiteboard(
+    request: Request,
     run_id: str,
     user: User = Depends(get_current_user_from_any_token),
     database_service: DatabaseService = Depends(get_database_service),
@@ -466,14 +462,16 @@ async def get_session_whiteboard(
     return WhiteboardStateResponse(
         run_id=run_id,
         board_version=board_version,
-        elements=elements,
-        freehand_strokes=strokes,
+        elements=[WhiteboardElement.model_validate(el) for el in elements],
+        freehand_strokes=[FreehandStroke.model_validate(st) for st in strokes],
         narrated_board=narrate_board(elements, freehand_stroke_count=len(strokes)),
     )
 
 
 @router.get("/{run_id}/artifacts/{turn_id}")
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["get_session_artifact"][0])
 async def get_session_artifact(
+    request: Request,
     run_id: str,
     turn_id: str,
     user: User = Depends(get_current_user_from_any_token),
@@ -518,21 +516,21 @@ async def get_session_artifact(
         }
     },
 )
+@limiter.limit(settings.RATE_LIMIT_ENDPOINTS["export_simulation_session"][0])
 async def export_simulation_session(
+    request: Request,
     run_id: str,
     format: ExportFormat = ExportFormat.JSON,
     user: User = Depends(get_current_user_from_any_token),
-    database_service: DatabaseService = Depends(get_database_service),
-    orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
-    artifact_service: BaseArtifactService = Depends(get_artifact_service),
+    deps: TurnExecutionDeps = Depends(get_turn_execution_deps),
 ) -> ResearchExportResponse | Response:
     """Export paired turn-by-turn IRB-safe research data as JSON, CSV, or offline ZIP."""
     user_id = _require_user_id(user)
     # Close DB Tx before calling ADK session service and GCS artifact storage.
-    async with database_service.unit_of_work() as uow:
+    async with deps.database_service.unit_of_work() as uow:
         run = await _get_owned_run_with_access(uow, run_id, user_id)
         history = await uow.simulation_sessions.list_whiteboard_history(run_id)
-    snapshot = await orchestrator.get_session_snapshot(run_id, user_id)
+    snapshot = await deps.orchestrator.get_session_snapshot(run_id, user_id)
     export = build_research_export(
         run,
         messages=list(snapshot.get("messages", [])),
@@ -546,7 +544,7 @@ async def export_simulation_session(
             headers={"Content-Disposition": f'attachment; filename="{_safe_export_filename(run_id, "csv")}"'},
         )
     if format == ExportFormat.ZIP:
-        archive = await build_export_zip(export, artifact_service=artifact_service, user_id=run.user_id)
+        archive = await build_export_zip(export, artifact_service=deps.artifact_service, user_id=run.user_id)
         return Response(
             content=archive,
             media_type="application/zip",

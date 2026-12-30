@@ -132,6 +132,22 @@ def score_persona_keywords(turn: GoldenTurn, reply_text: str) -> float | None:
     return 1.0 if matched else 0.0
 
 
+def _score_single_whiteboard_action(action: dict[str, Any]) -> list[str]:
+    """Return MathemaTikZ error category tags for a single emitted whiteboard action."""
+    kind = str(action.get("action", ""))
+    if kind == "add_group":
+        errors: list[str] = []
+        count = action.get("item_count")
+        if count is None or not (1 <= int(count) <= 50):
+            errors.append(MathemaTikzErrorCategory.GEOMETRIC_OR_PROPORTIONAL_CONSTRAINT.value)
+        if not str(action.get("label") or "").strip():
+            errors.append(MathemaTikzErrorCategory.PEDAGOGICAL_DIAGRAM_CONVENTION.value)
+        return errors
+    if kind == "plot_linear_equation" and (action.get("slope") is None or action.get("y_intercept") is None):
+        return [MathemaTikzErrorCategory.SPATIAL_PLACEMENT.value]
+    return []
+
+
 def score_whiteboard_actions(
     turn: GoldenTurn,
     actions: list[dict[str, Any]],
@@ -143,17 +159,7 @@ def score_whiteboard_actions(
     if turn.expected_action_types and not any(t in emitted_types for t in turn.expected_action_types):
         return 0.0, (MathemaTikzErrorCategory.MATHEMATICAL_RELATIONSHIP_PRESERVATION.value,)
 
-    errors: list[str] = []
-    for action in actions:
-        kind = str(action.get("action", ""))
-        if kind == "add_group":
-            count = action.get("item_count")
-            if count is None or not (1 <= int(count) <= 50):
-                errors.append(MathemaTikzErrorCategory.GEOMETRIC_OR_PROPORTIONAL_CONSTRAINT.value)
-            if not str(action.get("label") or "").strip():
-                errors.append(MathemaTikzErrorCategory.PEDAGOGICAL_DIAGRAM_CONVENTION.value)
-        elif kind == "plot_linear_equation" and (action.get("slope") is None or action.get("y_intercept") is None):
-            errors.append(MathemaTikzErrorCategory.SPATIAL_PLACEMENT.value)
+    errors = [err for action in actions for err in _score_single_whiteboard_action(action)]
     deduped = tuple(dict.fromkeys(errors))
     return (1.0 if not deduped else 0.5), deduped
 

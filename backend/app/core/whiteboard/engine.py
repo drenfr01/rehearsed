@@ -9,6 +9,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from app.core.adk.models import strip_markdown_json_fence
 from app.core.whiteboard.schemas import (
     MAX_ACTIONS_PER_TURN,
     MAX_BOARD_ELEMENTS,
@@ -45,13 +46,18 @@ class Tier1ValidationResult:
     errors: list[str] = field(default_factory=list)
 
 
-def _strip_code_fence(raw_text: str) -> str:
-    """Strip surrounding markdown code fences from an LLM JSON string."""
-    cleaned = raw_text.strip()
-    if cleaned.startswith("```"):
-        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-        cleaned = re.sub(r"\s*```$", "", cleaned)
-    return cleaned.strip()
+def unwrap_whiteboard_dialogue(text: str) -> str:
+    """Extract spoken ``dialogue`` from persisted whiteboard JSON, or return ``text`` unchanged."""
+    stripped = strip_markdown_json_fence(text)
+    if not stripped.startswith("{"):
+        return text
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError:
+        return text
+    if isinstance(parsed, dict) and isinstance(parsed.get("dialogue"), str) and "whiteboard_actions" in parsed:
+        return parsed["dialogue"].strip() or text
+    return text
 
 
 def simplify_freehand_strokes(strokes: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -226,12 +232,45 @@ def _check_action_bounds(idx: int, action: WhiteboardAction, known_ids: set[str]
     return errors
 
 
+def validate_actions_against_board(
+    actions: Sequence[WhiteboardAction],
+    active_element_ids: set[str],
+) -> list[str]:
+    """Validate action bounds and target IDs sequentially against active board elements."""
+    errors: list[str] = []
+    known_ids = set(active_element_ids)
+    for idx, action in enumerate(actions):
+        errors.extend(_check_action_bounds(idx, action, known_ids))
+        if action.action in (WhiteboardActionType.ADD_GROUP, WhiteboardActionType.PLOT_LINEAR_EQUATION):
+            if action.element_id:
+                known_ids.add(action.element_id)
+        elif action.action == WhiteboardActionType.CLEAR_BOARD:
+            known_ids.clear()
+        elif action.action == WhiteboardActionType.ERASE and action.element_id:
+            known_ids.discard(action.element_id)
+    return errors
+
+
+def _final_known_ids(actions: Sequence[WhiteboardAction], active_element_ids: set[str]) -> set[str]:
+    """Compute the set of known element IDs after applying ``actions``."""
+    known_ids = set(active_element_ids)
+    for action in actions:
+        if action.action in (WhiteboardActionType.ADD_GROUP, WhiteboardActionType.PLOT_LINEAR_EQUATION):
+            if action.element_id:
+                known_ids.add(action.element_id)
+        elif action.action == WhiteboardActionType.CLEAR_BOARD:
+            known_ids.clear()
+        elif action.action == WhiteboardActionType.ERASE and action.element_id:
+            known_ids.discard(action.element_id)
+    return known_ids
+
+
 def validate_student_whiteboard_output(
     raw_text: str,
     active_element_ids: set[str],
 ) -> Tier1ValidationResult:
     """Validate LLM JSON output against Tier-1 structural and render-safety rules."""
-    cleaned = _strip_code_fence(raw_text)
+    cleaned = strip_markdown_json_fence(raw_text)
     try:
         parsed_json = json.loads(cleaned)
         output = StudentWhiteboardTurnOutput.model_validate(parsed_json)
@@ -241,17 +280,8 @@ def validate_student_whiteboard_output(
     errors: list[str] = []
     if not output.dialogue.strip():
         errors.append("dialogue must not be empty")
-    known_ids = set(active_element_ids)
-    for idx, action in enumerate(output.whiteboard_actions):
-        errors.extend(_check_action_bounds(idx, action, known_ids))
-        if action.action in (WhiteboardActionType.ADD_GROUP, WhiteboardActionType.PLOT_LINEAR_EQUATION):
-            if action.element_id:
-                known_ids.add(action.element_id)
-        elif action.action == WhiteboardActionType.CLEAR_BOARD:
-            known_ids.clear()
-        elif action.action == WhiteboardActionType.ERASE and action.element_id:
-            known_ids.discard(action.element_id)
-
+    errors.extend(validate_actions_against_board(output.whiteboard_actions, active_element_ids))
+    known_ids = _final_known_ids(output.whiteboard_actions, active_element_ids)
     if output.focused_element_id and output.focused_element_id not in known_ids:
         errors.append(f"focused_element_id '{output.focused_element_id}' does not exist")
     return Tier1ValidationResult(ok=not errors, output=output if not errors else None, errors=errors)
@@ -259,7 +289,7 @@ def validate_student_whiteboard_output(
 
 def extract_fallback_dialogue(raw_text: str) -> str:
     """Recover natural spoken dialogue when structured whiteboard JSON fails validation."""
-    cleaned = _strip_code_fence(raw_text)
+    cleaned = strip_markdown_json_fence(raw_text)
     match = _DIALOGUE_FIELD_RE.search(cleaned)
     if match:
         try:

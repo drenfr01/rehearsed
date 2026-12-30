@@ -2497,6 +2497,168 @@
         "title": "WhiteboardActionType",
         "type": "string"
       },
+      "WhiteboardElement": {
+        "description": "Server-authoritative structured whiteboard element with authorship metadata.",
+        "properties": {
+          "created_at_turn": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Created At Turn",
+            "type": "integer"
+          },
+          "created_by": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Created By",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "imperfections": {
+            "items": {
+              "$ref": "#/components/schemas/WhiteboardImperfectionFlag"
+            },
+            "title": "Imperfections",
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WhiteboardPrimitiveKind"
+          },
+          "last_modified_at_turn": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Last Modified At Turn",
+            "type": "integer"
+          },
+          "last_modified_by": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Last Modified By",
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/components/schemas/WhiteboardElementParams"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "created_by",
+          "last_modified_by"
+        ],
+        "title": "WhiteboardElement",
+        "type": "object"
+      },
+      "WhiteboardElementParams": {
+        "additionalProperties": true,
+        "description": "Typed parameters stored on structured whiteboard primitives.",
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "highlight_color": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Highlight Color"
+          },
+          "highlighted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Highlighted"
+          },
+          "item_count": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Count"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "linked_concept": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Concept"
+          },
+          "slope": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": -100.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slope"
+          },
+          "y_intercept": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": -100.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y Intercept"
+          }
+        },
+        "title": "WhiteboardElementParams",
+        "type": "object"
+      },
       "WhiteboardImperfectionFlag": {
         "description": "Optional authentic hand-drawn student imperfection markers.",
         "enum": [
@@ -2505,6 +2667,15 @@
           "crossed_out"
         ],
         "title": "WhiteboardImperfectionFlag",
+        "type": "string"
+      },
+      "WhiteboardPrimitiveKind": {
+        "description": "V1 deterministic structured whiteboard primitive types.",
+        "enum": [
+          "equal_groups",
+          "coordinate_plane"
+        ],
+        "title": "WhiteboardPrimitiveKind",
         "type": "string"
       },
       "WhiteboardStateResponse": {
@@ -2519,8 +2690,7 @@
           "elements": {
             "description": "Structured primitives",
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/WhiteboardElement"
             },
             "title": "Elements",
             "type": "array"
@@ -2528,8 +2698,7 @@
           "freehand_strokes": {
             "description": "Simplified freehand strokes",
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/FreehandStroke"
             },
             "title": "Freehand Strokes",
             "type": "array"

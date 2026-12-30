@@ -78,4 +78,3 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_active_live_connection_run_id"), table_name="active_live_connection")
     op.drop_index(op.f("ix_active_live_connection_user_id"), table_name="active_live_connection")
     op.drop_table("active_live_connection")
-

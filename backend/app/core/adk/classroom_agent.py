@@ -29,6 +29,7 @@ from app.core.adk.types import (
 )
 from app.core.config import settings
 from app.core.logging import logger
+from app.core.whiteboard.engine import unwrap_whiteboard_dialogue
 from app.core.whiteboard.schemas import build_turn_response_schema
 from app.models.agent_llm_config import AgentType
 from app.models.simulation import TurnStatus
@@ -72,6 +73,7 @@ def extract_recent_history(
             speaker = "Teacher"
         else:
             _, speaker = resolve_event_speaker(event, names)
+            text = unwrap_whiteboard_dialogue(text)
         summaries.append(HistorySummary(speaker=speaker, text=text))
     return summaries
 

@@ -14,7 +14,6 @@ from app.core.domain import TurnRequest, TurnStreamEvent, TurnStreamEventType, W
 from app.core.logging import logger
 from app.core.protocols import ClassroomOrchestrator, TextToSpeech
 from app.core.whiteboard.artifacts import save_whiteboard_snapshot
-from app.core.whiteboard.narrator import narrate_board
 from app.core.whiteboard.schemas import WhiteboardAction
 from app.models.simulation import TurnStatus
 from app.schemas.simulation import SessionTurnRequest
@@ -26,6 +25,7 @@ from app.services.database.simulation_session import (
     TurnLeaseState,
 )
 from app.services.gemini_text_to_speech import PCM_SAMPLE_RATE_HZ
+from app.services.whiteboard_service import commit_board_turn_with_payload
 
 SSE_HEARTBEAT = ": keep-alive\n\n"
 _TTS_VOICE_PROMPT = "Speak naturally as a curious middle school student in a classroom discussion."
@@ -437,38 +437,31 @@ async def _commit_whiteboard_post_llm(
         focused_element_id=student_payload.get("focused_element_id"),
         fallback_triggered=bool(student_payload.get("fallback_triggered", False)),
     )
-    async with database_service.unit_of_work() as uow:
-        commit_result = await uow.simulation_sessions.commit_board_turn(
-            params.run_id,
-            teacher_update=teacher_update,
-            student_update=student_update,
+    outcome = await commit_board_turn_with_payload(
+        database_service,
+        params.run_id,
+        teacher_update=teacher_update,
+        student_update=student_update,
+    )
+    capture.committed_board_version = outcome.board_version
+    if outcome.conflict and outcome.conflict_payload is not None:
+        await out_queue.put(
+            TurnStreamEvent(
+                type=TurnStreamEventType.WHITEBOARD_CONFLICT,
+                turn_id=params.body.turn_id,
+                payload=outcome.conflict_payload.model_dump(mode="json"),
+            )
         )
-
-    state = commit_result.state
-    capture.committed_board_version = state.board_version
-    action_dicts = [a.model_dump(mode="json", exclude_none=True) for a in student_actions]
-    update_payload: dict[str, Any] = {
-        "board_version": state.board_version,
-        "elements": list(state.elements or []),
-        "freehand_strokes": list(state.freehand_strokes or []),
-        "narrated_board": narrate_board(
-            state.elements or [],
-            current_turn_diff=action_dicts,
-            focused_element_id=student_update.focused_element_id or params.body.focused_element_id,
-            freehand_stroke_count=len(state.freehand_strokes or []),
-        ),
-        "student_actions": action_dicts,
-        "focused_element_id": student_update.focused_element_id,
-        "fallback_triggered": student_update.fallback_triggered,
-        "snapshot_file": artifact_key,
-        "conflict": commit_result.conflict,
-    }
-    capture.whiteboard_update = update_payload
+        return
+    if outcome.update_payload is None:
+        return
+    update_dict = outcome.update_payload.model_dump(mode="json")
+    capture.whiteboard_update = update_dict
     await out_queue.put(
         TurnStreamEvent(
             type=TurnStreamEventType.WHITEBOARD_UPDATE,
             turn_id=params.body.turn_id,
-            payload=update_payload,
+            payload=update_dict,
         )
     )
 

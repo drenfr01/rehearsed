@@ -21,3 +21,13 @@ output "allowed_origins" {
   description = "Configured explicit CORS origins wired to the backend service."
   value       = var.allowed_origins
 }
+
+output "artifacts_bucket_name" {
+  description = "Name of the private IAM-only GCS bucket storing ADK and whiteboard artifacts."
+  value       = google_storage_bucket.artifacts.name
+}
+
+output "artifacts_bucket_url" {
+  description = "Canonical gs:// URL of the private artifacts bucket."
+  value       = google_storage_bucket.artifacts.url
+}

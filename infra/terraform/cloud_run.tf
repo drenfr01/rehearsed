@@ -2,6 +2,8 @@ resource "google_cloud_run_v2_service" "backend" {
   name     = "${var.cloud_run_service_name}-${var.environment}"
   location = var.region
 
+  depends_on = [google_storage_bucket_iam_member.cloud_run_artifacts_object_admin]
+
   template {
     service_account = var.cloud_run_service_account_email
     timeout         = "3600s"
@@ -47,6 +49,10 @@ resource "google_cloud_run_v2_service" "backend" {
       env {
         name  = "ALLOWED_ORIGINS"
         value = join(",", var.allowed_origins)
+      }
+      env {
+        name  = "GCS_ARTIFACTS_BUCKET"
+        value = google_storage_bucket.artifacts.name
       }
       env {
         name  = "GOOGLE_CLOUD_PROJECT"

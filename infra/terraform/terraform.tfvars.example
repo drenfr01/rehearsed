@@ -12,3 +12,4 @@ postgres_user            = "postgres"
 postgres_password_secret = "rehearsed-postgres-password"
 jwt_secret_key_secret    = "rehearsed-jwt-secret-key"
 enable_migration_job     = true
+artifacts_retention_days = 365

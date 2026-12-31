@@ -6,6 +6,12 @@ from typing import Annotated, Any
 
 from pydantic import Base64Bytes, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
+from app.core.whiteboard.sketch_schemas import (
+    MAX_SKETCH_INTENT_LENGTH,
+    MAX_SKETCH_SHAPES,
+    SketchShape,
+)
+
 MIN_GROUP_ITEMS = 0
 MAX_GROUP_ITEMS = 50
 MIN_ARRAY_DIM = 1
@@ -30,6 +36,7 @@ class WhiteboardPrimitiveKind(StrEnum):
     TEXT_NOTE = "text_note"
     ARRAY = "array"
     NUMBER_LINE = "number_line"
+    SKETCH = "sketch"
 
 
 class WhiteboardActionType(StrEnum):
@@ -41,6 +48,8 @@ class WhiteboardActionType(StrEnum):
     ADD_TEXT_NOTE = "add_text_note"
     ADD_ARRAY = "add_array"
     ADD_NUMBER_LINE = "add_number_line"
+    ADD_SKETCH = "add_sketch"
+    UPDATE_SKETCH = "update_sketch"
     UPDATE_ELEMENT = "update_element"
     LABEL_ELEMENT = "label_element"
     HIGHLIGHT = "highlight"
@@ -123,6 +132,8 @@ class _WhiteboardCommonParams(BaseModel):
     min_value: float | None = Field(default=None, ge=-MAX_NUMBER_LINE_BOUND, le=MAX_NUMBER_LINE_BOUND)
     max_value: float | None = Field(default=None, ge=-MAX_NUMBER_LINE_BOUND, le=MAX_NUMBER_LINE_BOUND)
     marked_values: list[float] | None = Field(default=None, max_length=MAX_NUMBER_LINE_MARKS)
+    intent: str | None = Field(default=None, max_length=MAX_SKETCH_INTENT_LENGTH)
+    shapes: list[SketchShape] | None = Field(default=None, max_length=MAX_SKETCH_SHAPES)
     label: str | None = Field(default=None, max_length=120)
     color: str | None = Field(default=None, max_length=32)
     linked_concept: str | None = Field(default=None, max_length=120)
@@ -183,6 +194,12 @@ def _validate_number_line_fields(action: "WhiteboardAction") -> None:
         raise ValueError("add_number_line requires min_value < max_value")
 
 
+def _validate_sketch_fields(action: "WhiteboardAction") -> None:
+    """Ensure ``add_sketch`` and ``update_sketch`` include a non-empty natural-language intent."""
+    if not (action.intent or "").strip():
+        raise ValueError(f"{action.action.value} requires non-empty intent")
+
+
 class WhiteboardAction(_WhiteboardCommonParams):
     """Single semantic mutation targeting the shared whiteboard."""
 
@@ -203,6 +220,8 @@ class WhiteboardAction(_WhiteboardCommonParams):
             raise ValueError(f"add_array requires rows and cols in [{MIN_ARRAY_DIM}, {MAX_ARRAY_DIM}]")
         if self.action == WhiteboardActionType.ADD_NUMBER_LINE:
             _validate_number_line_fields(self)
+        if self.action in (WhiteboardActionType.ADD_SKETCH, WhiteboardActionType.UPDATE_SKETCH):
+            _validate_sketch_fields(self)
         if (
             self.action == WhiteboardActionType.UPDATE_ELEMENT
             and self.min_value is not None
@@ -248,6 +267,7 @@ def build_turn_response_schema(active_element_ids: Sequence[str]) -> dict[str, A
             "maxItems": MAX_NUMBER_LINE_MARKS,
             "items": {"type": "number"},
         },
+        "intent": {"type": "string", "maxLength": MAX_SKETCH_INTENT_LENGTH},
         "color": {"type": "string"},
         "linked_concept": {"type": "string"},
         "imperfections": {

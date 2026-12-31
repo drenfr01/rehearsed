@@ -1,5 +1,14 @@
 import type {
   FreehandStroke,
+  SketchArc,
+  SketchArrow,
+  SketchEllipse,
+  SketchFillStyle,
+  SketchLine,
+  SketchPolyline,
+  SketchRect,
+  SketchText,
+  SketchTextSize,
   WhiteboardAction,
   WhiteboardElement,
   WhiteboardSnapshotMimeType,
@@ -8,11 +17,23 @@ import type {
 
 export type {
   FreehandStroke,
+  SketchArc,
+  SketchArrow,
+  SketchEllipse,
+  SketchFillStyle,
+  SketchLine,
+  SketchPolyline,
+  SketchRect,
+  SketchText,
+  SketchTextSize,
   WhiteboardAction,
   WhiteboardElement,
   WhiteboardSnapshotMimeType,
   WhiteboardStateResponse,
 };
+
+export type SketchShape =
+  SketchRect | SketchEllipse | SketchLine | SketchArrow | SketchPolyline | SketchArc | SketchText;
 
 export type WhiteboardTool = 'pen' | 'pin' | 'eraser' | 'label';
 

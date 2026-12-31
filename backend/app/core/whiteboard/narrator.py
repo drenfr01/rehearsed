@@ -37,6 +37,9 @@ def _describe_element_body(kind: str, label: str, el_id: str, owner: str, params
         marked = params.get("marked_values") or []
         marks_text = ", marked at " + ", ".join(_format_number(v) for v in marked) if marked else ""
         return f"number line '{label}' ({el_id}) from {min_v} to {max_v}{marks_text} (by {owner})"
+    if kind == WhiteboardPrimitiveKind.SKETCH.value:
+        intent = str(params.get("intent") or "")
+        return f"sketch '{label}' ({el_id}): \"{intent}\" (by {owner})"
     return f"element '{label}' ({el_id}, {kind}, by {owner})"
 
 

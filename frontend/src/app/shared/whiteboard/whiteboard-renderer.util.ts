@@ -22,6 +22,7 @@ import {
 } from '@core/utils/whiteboard.util';
 import Konva from 'konva';
 import rough from 'roughjs';
+import { buildSketchCanvasImage } from './whiteboard-sketch-renderer.util';
 
 export interface SceneRenderOptions {
   elementsLayer: Konva.Layer;
@@ -450,12 +451,38 @@ function renderLinearEquation(
   layer.add(group);
 }
 
+function renderSketchPrimitive(ctx: CardRenderContext): void {
+  const group = new Konva.Group({ id: ctx.el.id });
+  addCardFrame(group, ctx.box, ctx.el, ctx.color, ctx.focused, '#ffffff');
+  const shapes = ctx.el.params?.shapes ?? [];
+  if (shapes.length > 0) {
+    const messy = (ctx.el.imperfections ?? []).includes('unequal_spacing');
+    group.add(buildSketchCanvasImage(ctx.box, shapes, ctx.color, messy ? 2.1 : 1.5));
+  } else if (ctx.el.params?.intent) {
+    group.add(
+      new Konva.Text({
+        x: ctx.box.x + 16,
+        y: ctx.box.y + 46,
+        width: ctx.box.width - 32,
+        height: ctx.box.height - 62,
+        text: ctx.el.params.intent,
+        fontSize: 16,
+        fill: '#475569',
+        wrap: 'word',
+        listening: false,
+      }),
+    );
+  }
+  finalizeCard(ctx, group);
+}
+
 const CARD_RENDERERS: Record<string, (ctx: CardRenderContext) => void> = {
   equal_groups: renderEqualGroup,
   box: renderBoxPrimitive,
   text_note: renderTextNote,
   array: renderArrayPrimitive,
   number_line: renderNumberLinePrimitive,
+  sketch: renderSketchPrimitive,
 };
 
 export function renderWhiteboardScene(options: SceneRenderOptions): void {

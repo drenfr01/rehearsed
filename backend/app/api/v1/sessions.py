@@ -313,6 +313,8 @@ async def stream_session_turn(
         whiteboard_context=prepared.whiteboard_context,
         artifact_service=deps.artifact_service,
         tts_model_name=prepared.tts_model_name,
+        sketch_compiler=deps.sketch_compiler,
+        representation_rules=str((prepared.run.scenario_snapshot or {}).get("representation_rules") or ""),
     )
     event_source = execute_session_turn_events(
         params,

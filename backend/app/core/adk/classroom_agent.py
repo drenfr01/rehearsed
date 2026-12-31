@@ -137,6 +137,7 @@ def build_student_agent(spec: StudentAgentBuildRequest) -> LlmAgent:
     instruction = build_student_system_instruction(
         spec.student,
         representation_rules=spec.snapshot.representation_rules,
+        whiteboard_enabled=spec.snapshot.whiteboard_enabled,
     )
     callback_cfg = ClassroomHistoryCallbackConfig(
         selected_student_id=spec.student.id,

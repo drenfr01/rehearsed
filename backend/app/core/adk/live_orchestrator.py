@@ -25,6 +25,7 @@ from app.core.adk.orchestrator import ADK_APP_NAME
 from app.core.adk.telemetry import adk_trace_context
 from app.core.config import GeminiLiveBackend, settings
 from app.core.logging import logger
+from app.core.whiteboard.sketch_compiler import WhiteboardSketchCompiler
 from app.models.agent_llm_config import ThinkingLevel, supports_live_thinking_level
 from app.services.database.base import DatabaseService
 from app.services.voice_design import is_custom_voice_id
@@ -235,11 +236,13 @@ class ADKLiveOrchestrator:
         live_client: genai.Client | None = None,
         live_clients: Mapping[GeminiLiveBackend, genai.Client] | None = None,
         model_factory: LiveModelFactory | None = None,
+        sketch_compiler: WhiteboardSketchCompiler | None = None,
     ) -> None:
         """Initialize the Live orchestrator with shared ADK session storage, DB, and GenAI client(s)."""
         self._session_service = session_service
         self._db = database_service
         self._model_factory = model_factory or _build_default_model_factory(live_client, live_clients)
+        self._sketch_compiler = sketch_compiler
 
     async def _ensure_session(self, run_id: str, user_id: int) -> None:
         """Ensure an ADK session exists under ``ADK_APP_NAME`` so summary feedback reads it."""
@@ -268,6 +271,11 @@ class ADKLiveOrchestrator:
             "- Never represent N empty containers by drawing 1 group with N items inside it.\n"
             "- Use `draw_equal_groups(group_count, items_per_group, label_prefix)` in a single call for multiple equal groups (e.g., 3 tanks of 3 fish -> `group_count=3, items_per_group=3`).\n"
             "- Use `plot_linear_equation`, `add_array`, or `add_number_line` for lines, grids, and number lines.\n"
+            "- Use `draw_sketch(intent, label)` for any custom freehand-style drawing not covered above "
+            "(fraction bars/pies, tape diagrams, tally marks, number bonds, geometry/angles, base-ten blocks, "
+            "open number-line jumps, or story drawings). Describe exact counts, shading, labels, and any "
+            "intentional student mistakes clearly in `intent`.\n"
+            "- Use `update_sketch(element_id, intent, label)` to revise an existing sketch card.\n"
             "- Use `update_whiteboard_element`, `annotate_whiteboard_element`, `erase_whiteboard_element`, or `clear_whiteboard` with exact `element_id` values from `[Whiteboard Update]` or prior tool responses.\n"
             "- Never claim you drew, updated, or erased something unless you actually called the tool and received `status: 'ok'`. If a tool returns `status: 'rejected'`, fix the arguments and retry."
         )
@@ -300,6 +308,8 @@ class ADKLiveOrchestrator:
                 student_id=spec.agent_id,
                 database_service=self._db,
                 on_board_updated=_emit_board_update,
+                sketch_compiler=self._sketch_compiler,
+                representation_rules=spec.representation_rules,
             )
         )
 

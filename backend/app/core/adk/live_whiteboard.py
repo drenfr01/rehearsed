@@ -16,9 +16,14 @@ from app.core.whiteboard.schemas import (
     WhiteboardAction,
     WhiteboardActionType,
 )
+from app.core.whiteboard.sketch_compiler import WhiteboardSketchCompiler
 from app.services.database.base import DatabaseService
 from app.services.database.simulation_session import StudentBoardUpdate
-from app.services.whiteboard_service import commit_board_turn_with_payload
+from app.services.whiteboard_service import (
+    SketchResolutionOptions,
+    commit_board_turn_with_payload,
+    resolve_sketch_actions,
+)
 
 _MIN_BATCH_COUNT = 1
 
@@ -31,6 +36,8 @@ class LiveWhiteboardToolDeps:
     student_id: str
     database_service: DatabaseService
     on_board_updated: Callable[[dict[str, Any]], Awaitable[None]]
+    sketch_compiler: WhiteboardSketchCompiler | None = None
+    representation_rules: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +47,7 @@ class _LiveCommitRequest:
     tool_name: str
     actions: tuple[WhiteboardAction, ...]
     focused_element_id: str | None = None
+    fallback_triggered: bool = False
 
 
 def _reject(deps: LiveWhiteboardToolDeps, tool_name: str, error: str) -> dict[str, Any]:
@@ -78,7 +86,7 @@ async def _commit_live_actions(
         student_id=deps.student_id,
         actions=list(request.actions),
         focused_element_id=request.focused_element_id,
-        fallback_triggered=False,
+        fallback_triggered=request.fallback_triggered,
     )
     try:
         async with lock:
@@ -380,10 +388,92 @@ def _build_mutation_tools(deps: LiveWhiteboardToolDeps, lock: asyncio.Lock) -> l
     ]
 
 
+async def _load_current_elements(deps: LiveWhiteboardToolDeps) -> list[dict[str, Any]]:
+    """Read current board elements in a short read-only UoW before sketch compilation."""
+    async with deps.database_service.unit_of_work() as uow:
+        state = await uow.simulation_sessions.get_whiteboard_state(deps.run_id)
+    return list(state.elements or []) if state is not None else []
+
+
+def _build_sketch_tools(deps: LiveWhiteboardToolDeps, lock: asyncio.Lock) -> list[FunctionTool]:
+    """Build focused blocking tools for intent-compiled freehand-style student sketches."""
+
+    async def draw_sketch(intent: str, label: str = "Sketch") -> dict[str, Any]:
+        """Draw a custom hand-sketched math diagram on the whiteboard from a clear description.
+
+        Use this for fraction bars/pies, tape diagrams, tally marks, number bonds, geometry/angles,
+        base-ten blocks, open number-line jumps, or word-problem drawings not covered by other tools.
+
+        Args:
+            intent: Detailed visual description of what to draw (counts, shading, labels, and any
+                intentional student mistake like unequal pieces). Max 300 chars.
+            label: Short human-readable heading for the sketch card.
+        """
+        try:
+            action = WhiteboardAction(action=WhiteboardActionType.ADD_SKETCH, intent=intent, label=label)
+        except ValidationError as exc:
+            return _reject(deps, "draw_sketch", str(exc))
+        resolved = await resolve_sketch_actions(
+            [action],
+            deps.sketch_compiler,
+            SketchResolutionOptions(representation_rules=deps.representation_rules),
+        )
+        return await _commit_live_actions(
+            deps,
+            lock,
+            _LiveCommitRequest(
+                tool_name="draw_sketch",
+                actions=tuple(resolved.actions),
+                fallback_triggered=resolved.fallback_triggered,
+            ),
+        )
+
+    async def update_sketch(element_id: str, intent: str, label: str | None = None) -> dict[str, Any]:
+        """Revise an existing sketch card on the whiteboard based on updated instructions.
+
+        Args:
+            element_id: Exact element ID of the sketch to revise (e.g., 'el_sketch_1').
+            intent: Updated description of how the revised sketch should look. Max 300 chars.
+            label: Optional updated heading for the sketch card.
+        """
+        try:
+            action = WhiteboardAction(
+                action=WhiteboardActionType.UPDATE_SKETCH,
+                element_id=element_id,
+                intent=intent,
+                label=label,
+            )
+        except ValidationError as exc:
+            return _reject(deps, "update_sketch", str(exc))
+        existing = await _load_current_elements(deps)
+        if not any(el.get("id") == element_id for el in existing):
+            return _reject(deps, "update_sketch", f"unknown target element_id '{element_id}'")
+        resolved = await resolve_sketch_actions(
+            [action],
+            deps.sketch_compiler,
+            SketchResolutionOptions(existing_elements=existing, representation_rules=deps.representation_rules),
+        )
+        if not resolved.actions:
+            return {"status": "error", "error": "Could not compile revised sketch right now."}
+        return await _commit_live_actions(
+            deps,
+            lock,
+            _LiveCommitRequest(
+                tool_name="update_sketch",
+                actions=tuple(resolved.actions),
+                focused_element_id=element_id,
+                fallback_triggered=resolved.fallback_triggered,
+            ),
+        )
+
+    return [FunctionTool(draw_sketch), FunctionTool(update_sketch)]
+
+
 def build_live_whiteboard_tools(deps: LiveWhiteboardToolDeps) -> list[FunctionTool]:
     """Create the focused, serialized, blocking ADK whiteboard toolset for 1-on-1 Live sessions."""
     lock = asyncio.Lock()
     return [
         *_build_creation_tools(deps, lock),
+        *_build_sketch_tools(deps, lock),
         *_build_mutation_tools(deps, lock),
     ]

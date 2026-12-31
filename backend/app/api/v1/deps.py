@@ -23,6 +23,7 @@ from app.core.adk.summary_feedback import generate_adk_summary_feedback
 from app.core.config import Environment, settings
 from app.core.logging import logger
 from app.core.protocols import ClassroomOrchestrator, TextToSpeech, VoiceDesigner
+from app.core.whiteboard.sketch_compiler import GeminiSketchCompiler, WhiteboardSketchCompiler
 from app.models.scenario import Scenario
 from app.models.session import Session
 from app.models.user import User
@@ -187,9 +188,18 @@ def get_classroom_orchestrator(
     return ADKClassroomOrchestrator(deps)
 
 
+def get_sketch_compiler(connection: HTTPConnection) -> WhiteboardSketchCompiler | None:
+    """Return a stateless ``GeminiSketchCompiler`` backed by the lifespan Vertex client."""
+    client: genai.Client | None = getattr(connection.app.state, "genai_client", None)
+    if client is None:
+        return None
+    return GeminiSketchCompiler(client=client)
+
+
 def get_live_orchestrator(
     websocket: WebSocket,
     db: DatabaseService = Depends(get_database_service),
+    sketch_compiler: WhiteboardSketchCompiler | None = Depends(get_sketch_compiler),
 ) -> ADKLiveOrchestrator:
     """Provide an ADK Live orchestrator sharing lifespan-managed session, DB, and GenAI singletons."""
     session_service = _get_adk_session_service(websocket.app.state)
@@ -198,6 +208,7 @@ def get_live_orchestrator(
         session_service=session_service,
         database_service=db,
         live_clients=live_clients,
+        sketch_compiler=sketch_compiler,
     )
 
 
@@ -209,6 +220,7 @@ class TurnExecutionDeps:
     orchestrator: ClassroomOrchestrator
     tts_service: TextToSpeech
     artifact_service: BaseArtifactService
+    sketch_compiler: WhiteboardSketchCompiler | None = None
 
 
 def get_turn_execution_deps(
@@ -216,13 +228,15 @@ def get_turn_execution_deps(
     orchestrator: ClassroomOrchestrator = Depends(get_classroom_orchestrator),
     tts_service: TextToSpeech = Depends(get_text_to_speech_service),
     artifact_service: BaseArtifactService = Depends(get_artifact_service),
+    sketch_compiler: WhiteboardSketchCompiler | None = Depends(get_sketch_compiler),
 ) -> TurnExecutionDeps:
-    """Provide bundled database, orchestrator, TTS, and artifact dependencies for turn streaming."""
+    """Provide bundled database, orchestrator, TTS, artifact, and sketch dependencies for turn streaming."""
     return TurnExecutionDeps(
         database_service=db,
         orchestrator=orchestrator,
         tts_service=tts_service,
         artifact_service=artifact_service,
+        sketch_compiler=sketch_compiler,
     )
 
 

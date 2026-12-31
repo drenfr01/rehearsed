@@ -32,6 +32,8 @@ EXPECTED_TOOL_NAMES = {
     "plot_linear_equation",
     "add_array",
     "add_number_line",
+    "draw_sketch",
+    "update_sketch",
     "update_whiteboard_element",
     "annotate_whiteboard_element",
     "erase_whiteboard_element",
@@ -323,3 +325,82 @@ async def test_live_orchestrator_attaches_blocking_tools_and_upgrades_minimal_th
     assert len(wb_frames) == 1
     assert wb_frames[0]["board_version"] == 1
     assert [el["params"]["label"] for el in wb_frames[0]["elements"]] == ["Tank 1", "Tank 2"]
+
+
+@pytest.mark.integration
+async def test_live_whiteboard_sketch_tools_compile_revise_and_fallback(
+    db_session: AsyncSession,
+    test_user: User,
+    test_scenario: Scenario,
+) -> None:
+    """``draw_sketch`` and ``update_sketch`` compile via injected compiler and degrade gracefully."""
+    from app.core.whiteboard import SketchCompileError, SketchCompileRequest, SketchLine, SketchRect
+
+    class _RecordingCompiler:
+        def __init__(self, *, fail: bool = False) -> None:
+            self.fail = fail
+            self.requests: list[SketchCompileRequest] = []
+
+        async def compile(self, request: SketchCompileRequest) -> list[SketchRect | SketchLine]:
+            self.requests.append(request)
+            if self.fail:
+                raise SketchCompileError("boom")
+            if request.previous_intent:
+                return [SketchRect(x=10, y=30, w=80, h=30), SketchLine(x1=36.7, y1=30, x2=36.7, y2=60)]
+            return [SketchRect(x=10, y=30, w=80, h=30)]
+
+    run_id = await _seed_live_run(db_session, test_user, test_scenario, "live-wb-sketch")
+    emitted: list[dict] = []
+    compiler = _RecordingCompiler()
+
+    async def _capture(payload: dict) -> None:
+        emitted.append(payload)
+
+    tools = build_live_whiteboard_tools(
+        LiveWhiteboardToolDeps(
+            run_id=run_id,
+            student_id="student_maya",
+            database_service=database_service,
+            on_board_updated=_capture,
+            sketch_compiler=compiler,
+            representation_rules="Label fractions clearly.",
+        )
+    )
+    by_name = {tool.func.__name__: tool.func for tool in tools}
+
+    drawn = await by_name["draw_sketch"](intent="Draw 1/3 with 3 unequal parts", label="1/3 Bar")
+    assert drawn["status"] == "ok"
+    assert len(emitted[-1]["elements"]) == 1
+    sketch_el = emitted[-1]["elements"][0]
+    assert sketch_el["kind"] == "sketch"
+    assert len(sketch_el["params"]["shapes"]) == 1
+    assert compiler.requests[0].representation_rules == "Label fractions clearly."
+
+    revised = await by_name["update_sketch"](
+        element_id=sketch_el["id"],
+        intent="Make the 3 parts equal",
+        label="Equal 1/3",
+    )
+    assert revised["status"] == "ok"
+    assert len(emitted[-1]["elements"][0]["params"]["shapes"]) == 2
+    assert emitted[-1]["elements"][0]["params"]["label"] == "Equal 1/3"
+    assert compiler.requests[1].previous_intent == "Draw 1/3 with 3 unequal parts"
+
+    # Failing compiler degrades draw_sketch to text_note and rejects update_sketch cleanly
+    failing_tools = build_live_whiteboard_tools(
+        LiveWhiteboardToolDeps(
+            run_id=run_id,
+            student_id="student_maya",
+            database_service=database_service,
+            on_board_updated=_capture,
+            sketch_compiler=_RecordingCompiler(fail=True),
+        )
+    )
+    failing_by_name = {tool.func.__name__: tool.func for tool in failing_tools}
+    degraded = await failing_by_name["draw_sketch"](intent="Draw 5 tallies", label="Tallies")
+    assert degraded["status"] == "ok"
+    assert emitted[-1]["elements"][-1]["kind"] == "text_note"
+    assert emitted[-1]["fallback_triggered"] is True
+
+    failed_update = await failing_by_name["update_sketch"](element_id=sketch_el["id"], intent="Change again")
+    assert failed_update["status"] == "error"

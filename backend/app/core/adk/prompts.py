@@ -44,23 +44,43 @@ def format_conversation_history(
     return "\n".join(lines)
 
 
+_CLASSROOM_WHITEBOARD_GUIDANCE = (
+    "<SHARED_WHITEBOARD>\n"
+    "You share a visual whiteboard with the teacher. Emit `whiteboard_actions` when drawing helps show your thinking:\n"
+    "- Use structured primitives (`add_group`, `add_box`, `add_text_note`, `add_array`, `add_number_line`, "
+    "`plot_linear_equation`) for equal groups, boxes, notes/equations, grids, number lines, and linear graphs.\n"
+    "- Use `add_sketch` with a clear visual `intent` and `label` for any custom freehand-style drawing "
+    "(fraction bars/pies, tape diagrams, tally marks, number bonds, geometry/angles, base-ten blocks, "
+    "open number-line jumps, or word-problem drawings). Specify exact counts, shading, labels, and any "
+    "intentional student mistakes directly in `intent`.\n"
+    "- Use `update_sketch` with `element_id` and updated `intent` to revise an existing sketch card.\n"
+    "- Only target existing `element_id` values shown in `[Whiteboard]` context.\n"
+    "</SHARED_WHITEBOARD>"
+)
+
+
 def build_student_system_instruction(
     student: StudentProfile,
     *,
     representation_rules: str = "",
+    whiteboard_enabled: bool = False,
 ) -> str:
     """Build a byte-identical static system instruction prefix for Gemini implicit caching."""
     persona_header = student.objective.strip()
-    base = STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE.format(
-        objective_and_persona=persona_header,
-        instructions=student.instructions.strip(),
-        constraints=student.constraints.strip(),
-        context=student.context.strip(),
-        personality=student.personality_description.strip(),
-    ).strip()
+    sections = [
+        STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE.format(
+            objective_and_persona=persona_header,
+            instructions=student.instructions.strip(),
+            constraints=student.constraints.strip(),
+            context=student.context.strip(),
+            personality=student.personality_description.strip(),
+        ).strip()
+    ]
+    if whiteboard_enabled:
+        sections.append(_CLASSROOM_WHITEBOARD_GUIDANCE)
     if representation_rules.strip():
-        return f"{base}\n\n<REPRESENTATION_RULES>\n{representation_rules.strip()}\n</REPRESENTATION_RULES>"
-    return base
+        sections.append(f"<REPRESENTATION_RULES>\n{representation_rules.strip()}\n</REPRESENTATION_RULES>")
+    return "\n\n".join(sections)
 
 
 def build_inline_feedback_prompt(

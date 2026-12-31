@@ -623,3 +623,187 @@ class TestPydanticInvariantsAndEdgeCases:
             }
         )
         assert validate_student_whiteboard_output(same_turn, set()).ok is True
+
+
+@pytest.mark.unit
+class TestWhiteboardSketchCore:
+    """Verify sketch DSL schemas, turn schema contract, reducer, validation, and narration."""
+
+    def test_compiled_sketch_validates_all_shape_kinds_and_clamps_polyline_points(self) -> None:
+        from pydantic import ValidationError
+
+        from app.core.whiteboard import (
+            MAX_SKETCH_POLYLINE_POINTS,
+            MAX_SKETCH_SHAPES,
+            MAX_SKETCH_TEXT_LENGTH,
+            CompiledSketch,
+            SketchFillStyle,
+            SketchPolyline,
+            SketchRect,
+            build_sketch_response_schema,
+        )
+
+        compiled = CompiledSketch.model_validate(
+            {
+                "shapes": [
+                    {"kind": "rect", "x": 10, "y": 20, "w": 60, "h": 30, "fill": "hachure"},
+                    {"kind": "ellipse", "cx": 50, "cy": 50, "rx": 10, "ry": 15},
+                    {"kind": "line", "x1": 0, "y1": 0, "x2": 100, "y2": 100, "dashed": True},
+                    {"kind": "arrow", "x1": 10, "y1": 50, "x2": 90, "y2": 50},
+                    {"kind": "polyline", "points": [[-5, 20], [50, 120], [90, 20]], "smooth": True},
+                    {"kind": "arc", "cx": 50, "cy": 50, "r": 30, "start_deg": 0, "end_deg": 90, "closed_wedge": True},
+                    {"kind": "text", "x": 50, "y": 85, "text": "1/3", "size": "lg"},
+                ]
+            }
+        )
+        assert len(compiled.shapes) == 7
+        assert isinstance(compiled.shapes[0], SketchRect)
+        assert compiled.shapes[0].fill == SketchFillStyle.HACHURE
+        # Polyline points are clamped to [0, 100]
+        assert isinstance(compiled.shapes[4], SketchPolyline)
+        assert compiled.shapes[4].points == [(0.0, 20.0), (50.0, 100.0), (90.0, 20.0)]
+
+        with pytest.raises(ValidationError):
+            CompiledSketch.model_validate({"shapes": []})
+        with pytest.raises(ValidationError):
+            CompiledSketch.model_validate({"shapes": [{"kind": "rect", "x": 10, "y": 20, "w": 0, "h": 10}]})
+        with pytest.raises(ValidationError, match="end_deg"):
+            CompiledSketch.model_validate(
+                {"shapes": [{"kind": "arc", "cx": 50, "cy": 50, "r": 20, "start_deg": 90, "end_deg": 90}]}
+            )
+
+        schema = build_sketch_response_schema()
+        serialized = json.dumps(schema)
+        for forbidden in ("$defs", "$ref", "prefixItems", "exclusiveMinimum", '"title"', '"default"'):
+            assert forbidden not in serialized
+        shapes_schema = schema["properties"]["shapes"]
+        assert shapes_schema["minItems"] == 1
+        assert shapes_schema["maxItems"] == MAX_SKETCH_SHAPES
+        variants = shapes_schema["items"]["anyOf"]
+        by_kind = {v["properties"]["kind"]["enum"][0]: v for v in variants}
+        assert set(by_kind) == {"rect", "ellipse", "line", "arrow", "polyline", "arc", "text"}
+        assert all("kind" in v["required"] for v in variants)
+        assert by_kind["rect"]["properties"]["x"]["minimum"] == 0.0
+        assert by_kind["rect"]["properties"]["x"]["maximum"] == 100.0
+        assert by_kind["rect"]["properties"]["w"]["minimum"] > 0.0
+        assert by_kind["polyline"]["properties"]["points"]["maxItems"] == MAX_SKETCH_POLYLINE_POINTS
+        assert by_kind["polyline"]["properties"]["points"]["items"]["minItems"] == 2
+        assert by_kind["polyline"]["properties"]["points"]["items"]["maxItems"] == 2
+        assert by_kind["text"]["properties"]["text"]["maxLength"] == MAX_SKETCH_TEXT_LENGTH
+
+    def test_turn_schema_exposes_sketch_intent_without_raw_shapes(self) -> None:
+        schema = build_turn_response_schema(["el_sketch_1"])
+        action_props = schema["properties"]["whiteboard_actions"]["items"]["properties"]
+        assert "add_sketch" in action_props["action"]["enum"]
+        assert "update_sketch" in action_props["action"]["enum"]
+        assert "intent" in action_props
+        assert "shapes" not in action_props
+
+    def test_sketch_actions_validation_reducer_and_narration(self) -> None:
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError, match="intent"):
+            WhiteboardAction(action=WhiteboardActionType.ADD_SKETCH, intent="   ")
+        with pytest.raises(ValidationError, match="intent"):
+            WhiteboardAction(action=WhiteboardActionType.UPDATE_SKETCH, element_id="el_sketch_1")
+
+        # Tier-1 validator allows add_sketch and rejects update_sketch on unknown element_id
+        ok_turn = json.dumps(
+            {
+                "dialogue": "Here is my fraction bar.",
+                "whiteboard_actions": [
+                    {
+                        "action": "add_sketch",
+                        "element_id": "el_s1",
+                        "label": "1/3 Bar",
+                        "intent": "Fraction bar split into 3 unequal parts with 1 shaded",
+                    }
+                ],
+                "focused_element_id": "el_s1",
+            }
+        )
+        assert validate_student_whiteboard_output(ok_turn, set()).ok is True
+
+        bad_update = json.dumps(
+            {
+                "dialogue": "Fixing my sketch.",
+                "whiteboard_actions": [
+                    {
+                        "action": "update_sketch",
+                        "element_id": "el_missing",
+                        "intent": "Make the 3 parts equal",
+                    }
+                ],
+            }
+        )
+        res = validate_student_whiteboard_output(bad_update, set())
+        assert res.ok is False
+        assert any("unknown target" in e for e in res.errors)
+
+        # Reducer stores compiled shapes & intent, and update_sketch replaces them cleanly
+        add_op = WhiteboardAction.model_validate(
+            {
+                "action": "add_sketch",
+                "label": "1/3 Bar",
+                "intent": "Fraction bar with 3 unequal parts",
+                "shapes": [{"kind": "rect", "x": 10, "y": 30, "w": 80, "h": 30, "fill": "hachure"}],
+            }
+        )
+        state = apply_board_ops([], [add_op], actor_id="student_maya", turn_index=1)
+        assert len(state) == 1
+        assert state[0]["id"] == "el_sketch_1"
+        assert state[0]["kind"] == "sketch"
+        assert state[0]["params"]["intent"] == "Fraction bar with 3 unequal parts"
+        assert len(state[0]["params"]["shapes"]) == 1
+
+        update_op = WhiteboardAction.model_validate(
+            {
+                "action": "update_sketch",
+                "element_id": "el_sketch_1",
+                "label": "Equal Thirds",
+                "intent": "Fraction bar with 3 equal parts",
+                "shapes": [
+                    {"kind": "rect", "x": 10, "y": 30, "w": 80, "h": 30, "fill": "none"},
+                    {"kind": "line", "x1": 36.7, "y1": 30, "x2": 36.7, "y2": 60},
+                ],
+            }
+        )
+        updated = apply_board_ops(state, [update_op], actor_id="student_maya", turn_index=2)
+        assert updated[0]["params"]["label"] == "Equal Thirds"
+        assert updated[0]["params"]["intent"] == "Fraction bar with 3 equal parts"
+        assert len(updated[0]["params"]["shapes"]) == 2
+        assert updated[0]["last_modified_at_turn"] == 2
+
+        narration = narrate_board(updated)
+        assert "sketch 'Equal Thirds' (el_sketch_1)" in narration
+        assert "Fraction bar with 3 equal parts" in narration
+
+        # update_sketch targeting a non-sketch element must not corrupt its params
+        group_state = apply_board_ops(
+            [],
+            [
+                WhiteboardAction(
+                    action=WhiteboardActionType.ADD_GROUP, element_id="el_g1", item_count=3, label="Tank 1"
+                )
+            ],
+            actor_id="teacher",
+            turn_index=1,
+        )
+        after_bad_sketch_update = apply_board_ops(
+            group_state,
+            [
+                WhiteboardAction.model_validate(
+                    {
+                        "action": "update_sketch",
+                        "element_id": "el_g1",
+                        "intent": "Try overwriting group",
+                        "shapes": [{"kind": "rect", "x": 10, "y": 20, "w": 30, "h": 30}],
+                    }
+                )
+            ],
+            actor_id="student_maya",
+            turn_index=2,
+        )
+        assert after_bad_sketch_update[0]["kind"] == "equal_groups"
+        assert "shapes" not in after_bad_sketch_update[0]["params"]
+        assert "intent" not in after_bad_sketch_update[0]["params"]

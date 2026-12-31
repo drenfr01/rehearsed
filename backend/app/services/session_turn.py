@@ -15,6 +15,7 @@ from app.core.logging import logger
 from app.core.protocols import ClassroomOrchestrator, TextToSpeech
 from app.core.whiteboard.artifacts import save_whiteboard_snapshot
 from app.core.whiteboard.schemas import WhiteboardAction
+from app.core.whiteboard.sketch_compiler import WhiteboardSketchCompiler
 from app.models.simulation import TurnStatus
 from app.schemas.simulation import SessionTurnRequest
 from app.services.database.base import DatabaseService
@@ -26,7 +27,12 @@ from app.services.database.simulation_session import (
 )
 from app.services.gemini_text_to_speech import PCM_SAMPLE_RATE_HZ
 from app.services.voice_design import is_custom_voice_id
-from app.services.whiteboard_service import WhiteboardCommitOutcome, commit_board_turn_with_payload
+from app.services.whiteboard_service import (
+    SketchResolutionOptions,
+    WhiteboardCommitOutcome,
+    commit_board_turn_with_payload,
+    resolve_sketch_actions,
+)
 
 SSE_HEARTBEAT = ": keep-alive\n\n"
 _TTS_VOICE_PROMPT = "Speak naturally as a curious middle school student in a classroom discussion."
@@ -48,6 +54,8 @@ class SessionTurnParams:
     whiteboard_context: WhiteboardContext | None = None
     artifact_service: BaseArtifactService | None = None
     tts_model_name: str | None = None
+    sketch_compiler: WhiteboardSketchCompiler | None = None
+    representation_rules: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -493,6 +501,29 @@ class _TurnStreamRunner:
                 TurnStreamEvent(type=TurnStreamEventType.WHITEBOARD_UPDATE, turn_id=turn_id, payload=update_dict)
             )
 
+    async def _resolve_student_sketches(self, student_update: StudentBoardUpdate) -> StudentBoardUpdate:
+        """Compile pending student sketch ops outside DB locks using current board context."""
+        wb = self.params.whiteboard_context
+        existing_elements = wb.current_elements if wb is not None else ()
+        snapshot_bytes = self.params.snapshot_bytes if self.params.body.freehand_changed else None
+        sketch_res = await resolve_sketch_actions(
+            student_update.actions,
+            self.params.sketch_compiler,
+            SketchResolutionOptions(
+                existing_elements=existing_elements,
+                representation_rules=self.params.representation_rules,
+                board_snapshot_bytes=snapshot_bytes,
+                board_snapshot_mime=self.params.body.snapshot_mime_type.value,
+            ),
+        )
+        return StudentBoardUpdate(
+            turn_id=student_update.turn_id,
+            student_id=student_update.student_id,
+            actions=sketch_res.actions,
+            focused_element_id=student_update.focused_element_id,
+            fallback_triggered=student_update.fallback_triggered or sketch_res.fallback_triggered,
+        )
+
     async def _commit_whiteboard_post_llm(self, student_payload: dict[str, Any]) -> None:
         """Await optional artifact upload and run short Tx 2 persisting teacher+student board ops."""
         has_student_meta = student_payload.get("whiteboard_actions") is not None or bool(
@@ -507,25 +538,29 @@ class _TurnStreamRunner:
             capture=self.capture,
             out_queue=self.out_queue,
         )
+        resolved_student_update = await self._resolve_student_sketches(
+            _build_student_board_update(turn_id, student_payload)
+        )
         outcome = await commit_board_turn_with_payload(
             self.database_service,
             self.params.run_id,
             teacher_update=_build_teacher_board_update(self.params, artifact_key),
-            student_update=_build_student_board_update(turn_id, student_payload),
+            student_update=resolved_student_update,
         )
         await self._emit_whiteboard_outcome(outcome)
 
     async def _handle_student_response(self, event: TurnStreamEvent) -> None:
         self.capture.student_response = event.payload
         await self.out_queue.put(event)
-        await self._commit_whiteboard_post_llm(event.payload)
+        # Start TTS before sketch compilation + Tx 2 commit so dialogue audio begins immediately.
         self.tts.configure_speaker(
             student_id=event.payload.get("student_id"),
             voice_name=event.payload.get("voice_name"),
         )
         self.tts.ensure_final_text(str(event.payload.get("text", "")))
-        # Close TTS input immediately so short/trailing clauses flush before inline_feedback runs.
+        # Close TTS input immediately so short/trailing clauses flush before sketch/inline_feedback run.
         self.tts.close_input()
+        await self._commit_whiteboard_post_llm(event.payload)
 
     async def _handle_done(self, event: TurnStreamEvent) -> None:
         await self.tts.finish()

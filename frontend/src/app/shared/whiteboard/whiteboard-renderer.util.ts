@@ -22,6 +22,7 @@ import {
 } from '@core/utils/whiteboard.util';
 import Konva from 'konva';
 import rough from 'roughjs';
+import { buildSketchCanvasImage } from './whiteboard-sketch-renderer.util';
 
 export interface SceneRenderOptions {
   elementsLayer: Konva.Layer;
@@ -40,6 +41,31 @@ const MIN_HIT_STROKE_CSS_PX = 24;
 const MIN_HIT_STROKE_LOGICAL_PX = 16;
 const DEFAULT_WEBP_QUALITY = 0.78;
 const DEFAULT_JPEG_QUALITY = 0.85;
+const DEFAULT_SKETCH_ROUGHNESS = 1.5;
+const MESSY_SKETCH_ROUGHNESS = 2.1;
+
+function hasImperfection(el: WhiteboardElement, flag: string): boolean {
+  return (el.imperfections ?? []).includes(flag as never);
+}
+
+function buildCardBodyText(
+  box: GroupBox,
+  text: string,
+  fontSize: number,
+  fill: string,
+): Konva.Text {
+  return new Konva.Text({
+    x: box.x + 16,
+    y: box.y + 46,
+    width: box.width - 32,
+    height: box.height - 62,
+    text,
+    fontSize,
+    fill,
+    wrap: 'word',
+    listening: false,
+  });
+}
 
 function computeHitStrokeWidth(stageScale: number): number {
   const safeScale = stageScale > 0 ? stageScale : 1;
@@ -286,7 +312,7 @@ function finalizeCard(ctx: CardRenderContext, group: Konva.Group): void {
 }
 
 function renderEqualGroup(ctx: CardRenderContext): void {
-  const unequal = (ctx.el.imperfections ?? []).includes('unequal_spacing');
+  const unequal = hasImperfection(ctx.el, 'unequal_spacing');
   const group = new Konva.Group({ id: ctx.el.id });
   if (isStudentElement(ctx.el)) {
     group.add(buildRoughGroupImage(ctx.box, ctx.el, ctx.color, unequal));
@@ -308,19 +334,7 @@ function renderBoxPrimitive(ctx: CardRenderContext): void {
 function renderTextNote(ctx: CardRenderContext): void {
   const group = new Konva.Group({ id: ctx.el.id });
   addCardFrame(group, ctx.box, ctx.el, ctx.color, ctx.focused, '#fefce8');
-  group.add(
-    new Konva.Text({
-      x: ctx.box.x + 16,
-      y: ctx.box.y + 46,
-      width: ctx.box.width - 32,
-      height: ctx.box.height - 62,
-      text: ctx.el.params?.text ?? '',
-      fontSize: 20,
-      fill: '#0f172a',
-      wrap: 'word',
-      listening: false,
-    }),
-  );
+  group.add(buildCardBodyText(ctx.box, ctx.el.params?.text ?? '', 20, '#0f172a'));
   finalizeCard(ctx, group);
 }
 
@@ -450,12 +464,28 @@ function renderLinearEquation(
   layer.add(group);
 }
 
+function renderSketchPrimitive(ctx: CardRenderContext): void {
+  const group = new Konva.Group({ id: ctx.el.id });
+  addCardFrame(group, ctx.box, ctx.el, ctx.color, ctx.focused, '#ffffff');
+  const shapes = ctx.el.params?.shapes ?? [];
+  if (shapes.length > 0) {
+    const roughness = hasImperfection(ctx.el, 'unequal_spacing')
+      ? MESSY_SKETCH_ROUGHNESS
+      : DEFAULT_SKETCH_ROUGHNESS;
+    group.add(buildSketchCanvasImage(ctx.box, shapes, ctx.color, roughness));
+  } else if (ctx.el.params?.intent) {
+    group.add(buildCardBodyText(ctx.box, ctx.el.params.intent, 16, '#475569'));
+  }
+  finalizeCard(ctx, group);
+}
+
 const CARD_RENDERERS: Record<string, (ctx: CardRenderContext) => void> = {
   equal_groups: renderEqualGroup,
   box: renderBoxPrimitive,
   text_note: renderTextNote,
   array: renderArrayPrimitive,
   number_line: renderNumberLinePrimitive,
+  sketch: renderSketchPrimitive,
 };
 
 export function renderWhiteboardScene(options: SceneRenderOptions): void {

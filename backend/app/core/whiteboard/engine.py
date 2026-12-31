@@ -1,6 +1,6 @@
 """Pure deterministic whiteboard reducer and freehand stroke normalizer."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from app.core.whiteboard.schemas import (
@@ -37,6 +37,7 @@ _ACTION_TO_KIND: dict[WhiteboardActionType, WhiteboardPrimitiveKind] = {
     WhiteboardActionType.ADD_TEXT_NOTE: WhiteboardPrimitiveKind.TEXT_NOTE,
     WhiteboardActionType.ADD_ARRAY: WhiteboardPrimitiveKind.ARRAY,
     WhiteboardActionType.ADD_NUMBER_LINE: WhiteboardPrimitiveKind.NUMBER_LINE,
+    WhiteboardActionType.ADD_SKETCH: WhiteboardPrimitiveKind.SKETCH,
 }
 
 _KIND_PREFIXES: dict[WhiteboardPrimitiveKind, str] = {
@@ -46,6 +47,7 @@ _KIND_PREFIXES: dict[WhiteboardPrimitiveKind, str] = {
     WhiteboardPrimitiveKind.TEXT_NOTE: "el_note",
     WhiteboardPrimitiveKind.ARRAY: "el_array",
     WhiteboardPrimitiveKind.NUMBER_LINE: "el_nline",
+    WhiteboardPrimitiveKind.SKETCH: "el_sketch",
 }
 
 
@@ -70,7 +72,20 @@ def _number_line_params(action: WhiteboardAction) -> dict[str, Any]:
     return params
 
 
-_KIND_PARAM_BUILDERS: dict[WhiteboardPrimitiveKind, Any] = {
+def _dump_sketch_shapes(action: WhiteboardAction) -> list[dict[str, Any]]:
+    """Serialize compiled ``SketchShape`` models into JSON-safe dictionaries."""
+    return [shape.model_dump(mode="json") for shape in (action.shapes or ())]
+
+
+def _sketch_params(action: WhiteboardAction) -> dict[str, Any]:
+    """Build parameter dict for a ``sketch`` element."""
+    return {
+        "intent": (action.intent or "").strip(),
+        "shapes": _dump_sketch_shapes(action),
+    }
+
+
+_KIND_PARAM_BUILDERS: dict[WhiteboardPrimitiveKind, Callable[[WhiteboardAction], dict[str, Any]]] = {
     WhiteboardPrimitiveKind.EQUAL_GROUPS: lambda a: {"item_count": a.item_count if a.item_count is not None else 0},
     WhiteboardPrimitiveKind.COORDINATE_PLANE: lambda a: {
         "slope": a.slope if a.slope is not None else 1.0,
@@ -79,6 +94,7 @@ _KIND_PARAM_BUILDERS: dict[WhiteboardPrimitiveKind, Any] = {
     WhiteboardPrimitiveKind.TEXT_NOTE: lambda a: {"text": (a.text or "").strip()},
     WhiteboardPrimitiveKind.ARRAY: lambda a: {"rows": a.rows or 1, "cols": a.cols or 1},
     WhiteboardPrimitiveKind.NUMBER_LINE: _number_line_params,
+    WhiteboardPrimitiveKind.SKETCH: _sketch_params,
 }
 
 
@@ -149,18 +165,20 @@ def _resolve_updated_imperfections(el: dict[str, Any], action: WhiteboardAction)
     return None
 
 
-def _mutate_element(
-    el: dict[str, Any],
-    action: WhiteboardAction,
-    *,
-    actor_id: str,
-    turn_index: int,
-) -> None:
-    """Apply an in-place attribute mutation to a copied element dict."""
-    params = dict(el.get("params") or {})
-    if action.action == WhiteboardActionType.UPDATE_ELEMENT:
-        _apply_param_updates(params, action)
-    elif action.action == WhiteboardActionType.LABEL_ELEMENT and action.label is not None:
+def _apply_sketch_updates(params: dict[str, Any], action: WhiteboardAction) -> None:
+    """Copy non-null fields from an ``update_sketch`` action into ``params``."""
+    params["intent"] = (action.intent or "").strip()
+    if action.shapes is not None:
+        params["shapes"] = _dump_sketch_shapes(action)
+    if action.label is not None:
+        params["label"] = action.label
+    if action.color is not None:
+        params["color"] = action.color
+
+
+def _apply_annotation_updates(params: dict[str, Any], action: WhiteboardAction) -> None:
+    """Apply label, highlight, or color-link updates onto ``params``."""
+    if action.action == WhiteboardActionType.LABEL_ELEMENT and action.label is not None:
         params["label"] = action.label
     elif action.action == WhiteboardActionType.HIGHLIGHT:
         params["highlighted"] = True
@@ -171,6 +189,25 @@ def _mutate_element(
             params["color"] = action.color
         if action.linked_concept is not None:
             params["linked_concept"] = action.linked_concept
+
+
+def _mutate_element(
+    el: dict[str, Any],
+    action: WhiteboardAction,
+    *,
+    actor_id: str,
+    turn_index: int,
+) -> None:
+    """Apply an in-place attribute mutation to a copied element dict."""
+    if action.action == WhiteboardActionType.UPDATE_SKETCH and el.get("kind") != WhiteboardPrimitiveKind.SKETCH.value:
+        return
+    params = dict(el.get("params") or {})
+    if action.action == WhiteboardActionType.UPDATE_ELEMENT:
+        _apply_param_updates(params, action)
+    elif action.action == WhiteboardActionType.UPDATE_SKETCH:
+        _apply_sketch_updates(params, action)
+    else:
+        _apply_annotation_updates(params, action)
     el["params"] = params
     updated_imperfections = _resolve_updated_imperfections(el, action)
     if updated_imperfections is not None:

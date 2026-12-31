@@ -2488,6 +2488,369 @@
         "title": "SimulationSessionSummaryResponse",
         "type": "object"
       },
+      "SketchArc": {
+        "description": "Circular arc or pie wedge in normalized card coordinates.",
+        "properties": {
+          "closed_wedge": {
+            "default": false,
+            "title": "Closed Wedge",
+            "type": "boolean"
+          },
+          "cx": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Cx",
+            "type": "number"
+          },
+          "cy": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Cy",
+            "type": "number"
+          },
+          "end_deg": {
+            "maximum": 720.0,
+            "minimum": -360.0,
+            "title": "End Deg",
+            "type": "number"
+          },
+          "fill": {
+            "$ref": "#/components/schemas/SketchFillStyle",
+            "default": "none"
+          },
+          "kind": {
+            "const": "arc",
+            "default": "arc",
+            "title": "Kind",
+            "type": "string"
+          },
+          "r": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 50.0,
+            "title": "R",
+            "type": "number"
+          },
+          "start_deg": {
+            "maximum": 360.0,
+            "minimum": -360.0,
+            "title": "Start Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "cx",
+          "cy",
+          "r",
+          "start_deg",
+          "end_deg"
+        ],
+        "title": "SketchArc",
+        "type": "object"
+      },
+      "SketchArrow": {
+        "description": "Directed arrow from ``(x1, y1)`` to ``(x2, y2)`` in normalized card coordinates.",
+        "properties": {
+          "kind": {
+            "const": "arrow",
+            "default": "arrow",
+            "title": "Kind",
+            "type": "string"
+          },
+          "x1": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "X1",
+            "type": "number"
+          },
+          "x2": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "X2",
+            "type": "number"
+          },
+          "y1": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Y1",
+            "type": "number"
+          },
+          "y2": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Y2",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x1",
+          "y1",
+          "x2",
+          "y2"
+        ],
+        "title": "SketchArrow",
+        "type": "object"
+      },
+      "SketchEllipse": {
+        "description": "Ellipse or circle in normalized ``0..100`` card coordinates.",
+        "properties": {
+          "cx": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Cx",
+            "type": "number"
+          },
+          "cy": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Cy",
+            "type": "number"
+          },
+          "dashed": {
+            "default": false,
+            "title": "Dashed",
+            "type": "boolean"
+          },
+          "fill": {
+            "$ref": "#/components/schemas/SketchFillStyle",
+            "default": "none"
+          },
+          "kind": {
+            "const": "ellipse",
+            "default": "ellipse",
+            "title": "Kind",
+            "type": "string"
+          },
+          "rx": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 50.0,
+            "title": "Rx",
+            "type": "number"
+          },
+          "ry": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 50.0,
+            "title": "Ry",
+            "type": "number"
+          }
+        },
+        "required": [
+          "cx",
+          "cy",
+          "rx",
+          "ry"
+        ],
+        "title": "SketchEllipse",
+        "type": "object"
+      },
+      "SketchFillStyle": {
+        "description": "Supported dry-erase fill styles for rough.js sketch primitives.",
+        "enum": [
+          "none",
+          "hachure",
+          "solid"
+        ],
+        "title": "SketchFillStyle",
+        "type": "string"
+      },
+      "SketchLine": {
+        "description": "Straight line segment in normalized ``0..100`` card coordinates.",
+        "properties": {
+          "dashed": {
+            "default": false,
+            "title": "Dashed",
+            "type": "boolean"
+          },
+          "kind": {
+            "const": "line",
+            "default": "line",
+            "title": "Kind",
+            "type": "string"
+          },
+          "x1": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "X1",
+            "type": "number"
+          },
+          "x2": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "X2",
+            "type": "number"
+          },
+          "y1": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Y1",
+            "type": "number"
+          },
+          "y2": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Y2",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x1",
+          "y1",
+          "x2",
+          "y2"
+        ],
+        "title": "SketchLine",
+        "type": "object"
+      },
+      "SketchPolyline": {
+        "description": "Open path, smooth curve, or closed polygon in normalized card coordinates.",
+        "properties": {
+          "closed": {
+            "default": false,
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "fill": {
+            "$ref": "#/components/schemas/SketchFillStyle",
+            "default": "none"
+          },
+          "kind": {
+            "const": "polyline",
+            "default": "polyline",
+            "title": "Kind",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 20,
+            "minItems": 2,
+            "title": "Points",
+            "type": "array"
+          },
+          "smooth": {
+            "default": false,
+            "title": "Smooth",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "points"
+        ],
+        "title": "SketchPolyline",
+        "type": "object"
+      },
+      "SketchRect": {
+        "description": "Axis-aligned rectangle in normalized ``0..100`` card coordinates.",
+        "properties": {
+          "dashed": {
+            "default": false,
+            "title": "Dashed",
+            "type": "boolean"
+          },
+          "fill": {
+            "$ref": "#/components/schemas/SketchFillStyle",
+            "default": "none"
+          },
+          "h": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 100.0,
+            "title": "H",
+            "type": "number"
+          },
+          "kind": {
+            "const": "rect",
+            "default": "rect",
+            "title": "Kind",
+            "type": "string"
+          },
+          "w": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 100.0,
+            "title": "W",
+            "type": "number"
+          },
+          "x": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "title": "SketchRect",
+        "type": "object"
+      },
+      "SketchText": {
+        "description": "Centered text annotation inside a sketch card.",
+        "properties": {
+          "kind": {
+            "const": "text",
+            "default": "text",
+            "title": "Kind",
+            "type": "string"
+          },
+          "size": {
+            "$ref": "#/components/schemas/SketchTextSize",
+            "default": "md"
+          },
+          "text": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "x": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "text"
+        ],
+        "title": "SketchText",
+        "type": "object"
+      },
+      "SketchTextSize": {
+        "description": "Relative label size tiers inside a sketch card.",
+        "enum": [
+          "sm",
+          "md",
+          "lg"
+        ],
+        "title": "SketchTextSize",
+        "type": "string"
+      },
       "SummaryFeedbackResponse": {
         "description": "Structured coaching summary returned at the end of a practice session.",
         "properties": {
@@ -2842,6 +3205,18 @@
             "title": "Imperfections",
             "type": "array"
           },
+          "intent": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent"
+          },
           "item_count": {
             "anyOf": [
               {
@@ -2933,6 +3308,55 @@
             ],
             "title": "Rows"
           },
+          "shapes": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "arc": "#/components/schemas/SketchArc",
+                      "arrow": "#/components/schemas/SketchArrow",
+                      "ellipse": "#/components/schemas/SketchEllipse",
+                      "line": "#/components/schemas/SketchLine",
+                      "polyline": "#/components/schemas/SketchPolyline",
+                      "rect": "#/components/schemas/SketchRect",
+                      "text": "#/components/schemas/SketchText"
+                    },
+                    "propertyName": "kind"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SketchRect"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SketchEllipse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SketchLine"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SketchArrow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SketchPolyline"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SketchArc"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SketchText"
+                    }
+                  ]
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shapes"
+          },
           "slope": {
             "anyOf": [
               {
@@ -2987,6 +3411,8 @@
           "add_text_note",
           "add_array",
           "add_number_line",
+          "add_sketch",
+          "update_sketch",
           "update_element",
           "label_element",
           "highlight",
@@ -3106,6 +3532,18 @@
             ],
             "title": "Highlighted"
           },
+          "intent": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent"
+          },
           "item_count": {
             "anyOf": [
               {
@@ -3197,6 +3635,55 @@
             ],
             "title": "Rows"
           },
+          "shapes": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "arc": "#/components/schemas/SketchArc",
+                      "arrow": "#/components/schemas/SketchArrow",
+                      "ellipse": "#/components/schemas/SketchEllipse",
+                      "line": "#/components/schemas/SketchLine",
+                      "polyline": "#/components/schemas/SketchPolyline",
+                      "rect": "#/components/schemas/SketchRect",
+                      "text": "#/components/schemas/SketchText"
+                    },
+                    "propertyName": "kind"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SketchRect"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SketchEllipse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SketchLine"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SketchArrow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SketchPolyline"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SketchArc"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SketchText"
+                    }
+                  ]
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shapes"
+          },
           "slope": {
             "anyOf": [
               {
@@ -3257,7 +3744,8 @@
           "box",
           "text_note",
           "array",
-          "number_line"
+          "number_line",
+          "sketch"
         ],
         "title": "WhiteboardPrimitiveKind",
         "type": "string"

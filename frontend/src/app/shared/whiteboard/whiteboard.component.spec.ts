@@ -146,6 +146,98 @@ describe('WhiteboardComponent', () => {
     fixture.destroy();
   });
 
+  it('renders agent sketch primitives with all 7 rough.js vector shape kinds inside a card', () => {
+    const fixture = TestBed.createComponent(WhiteboardComponent);
+    const sketchElement: WhiteboardElement = {
+      id: 'el_sketch_1',
+      kind: 'sketch',
+      created_by: 'student_maya',
+      created_at_turn: 1,
+      last_modified_by: 'student_maya',
+      last_modified_at_turn: 1,
+      params: {
+        label: '1/3 Bar',
+        intent: 'Fraction bar with 3 unequal parts, 1 shaded',
+        shapes: [
+          { kind: 'rect', x: 10, y: 30, w: 80, h: 30, fill: 'none', dashed: false },
+          { kind: 'rect', x: 10, y: 30, w: 18, h: 30, fill: 'hachure', dashed: false },
+          { kind: 'ellipse', cx: 80, cy: 20, rx: 5, ry: 8, fill: 'solid' },
+          { kind: 'line', x1: 28, y1: 30, x2: 28, y2: 60, dashed: true },
+          { kind: 'arrow', x1: 15, y1: 75, x2: 40, y2: 65 },
+          {
+            kind: 'polyline',
+            points: [
+              [10, 80],
+              [50, 90],
+              [90, 80],
+            ],
+            smooth: true,
+            closed: false,
+            fill: 'none',
+          },
+          {
+            kind: 'arc',
+            cx: 50,
+            cy: 50,
+            r: 20,
+            start_deg: 0,
+            end_deg: 90,
+            closed_wedge: true,
+            fill: 'hachure',
+          },
+          { kind: 'text', x: 19, y: 74, text: '1/3', size: 'md' },
+        ],
+      },
+    };
+    fixture.componentRef.setInput('elements', [sketchElement]);
+    fixture.detectChanges();
+
+    const stage = getStage(fixture.componentInstance);
+    const sketchGroup = stage.findOne('#el_sketch_1') as Konva.Group;
+    expect(sketchGroup).toBeTruthy();
+    // Must render as a card (Konva.Image from rough.js), not fall through to linear equation Line
+    expect(sketchGroup.find('Image').length).toBeGreaterThanOrEqual(2);
+    expect(sketchGroup.find('Line').length).toBe(0);
+    fixture.destroy();
+  });
+
+  it('renders sketch intent fallback text and ignores degenerate arrow/arc shapes safely', () => {
+    const fixture = TestBed.createComponent(WhiteboardComponent);
+    const fallbackSketch: WhiteboardElement = {
+      id: 'el_sketch_fallback',
+      kind: 'sketch',
+      created_by: 'student_maya',
+      created_at_turn: 1,
+      last_modified_by: 'student_maya',
+      last_modified_at_turn: 1,
+      params: { label: 'Fallback', intent: 'Four tally marks with a diagonal slash' },
+    };
+    const degenerateSketch: WhiteboardElement = {
+      id: 'el_sketch_degenerate',
+      kind: 'sketch',
+      created_by: 'student_maya',
+      created_at_turn: 1,
+      last_modified_by: 'student_maya',
+      last_modified_at_turn: 1,
+      params: {
+        label: 'Degenerate',
+        shapes: [
+          { kind: 'arrow', x1: 50, y1: 50, x2: 50, y2: 50 },
+          { kind: 'arc', cx: 50, cy: 50, r: 20, start_deg: 90, end_deg: 90 },
+        ],
+      },
+    };
+    fixture.componentRef.setInput('elements', [fallbackSketch, degenerateSketch]);
+    fixture.detectChanges();
+
+    const stage = getStage(fixture.componentInstance);
+    const fallbackGroup = stage.findOne('#el_sketch_fallback') as Konva.Group;
+    const textNodes = fallbackGroup.find('Text') as Konva.Text[];
+    expect(textNodes.some((node) => node.text().includes('Four tally marks'))).toBeTrue();
+    expect(stage.findOne('#el_sketch_degenerate')).toBeTruthy();
+    fixture.destroy();
+  });
+
   it('stamps equal groups and linear equations with clamped inputs and trimmed labels', () => {
     const fixture = TestBed.createComponent(WhiteboardComponent);
     fixture.detectChanges();

@@ -1,20 +1,31 @@
 """Transport-agnostic whiteboard validation, snapshot decoding, and commit orchestration."""
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from app.core.logging import logger
 from app.core.whiteboard.narrator import narrate_board
 from app.core.whiteboard.schemas import (
-    MAX_WHITEBOARD_SNAPSHOT_BYTES as MAX_WHITEBOARD_SNAPSHOT_BYTES,
-)
-from app.core.whiteboard.schemas import (
+    MAX_TEXT_NOTE_LENGTH,
     WhiteboardAction,
+    WhiteboardActionType,
+    WhiteboardPrimitiveKind,
     WhiteboardSnapshot,
     WhiteboardSnapshotMimeType,
 )
+from app.core.whiteboard.schemas import (
+    MAX_WHITEBOARD_SNAPSHOT_BYTES as MAX_WHITEBOARD_SNAPSHOT_BYTES,
+)
+from app.core.whiteboard.sketch_compiler import (
+    SketchCompileError,
+    SketchCompileRequest,
+    WhiteboardSketchCompiler,
+)
+from app.core.whiteboard.sketch_schemas import MAX_SKETCHES_PER_TURN
 from app.core.whiteboard.validation import validate_actions_against_board
 from app.models.simulation import WhiteboardState
 from app.services.database.base import DatabaseService
@@ -170,6 +181,137 @@ def _build_committed_outcome(
         conflict=False,
         board_version=state.board_version,
         update_payload=payload,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SketchResolutionOptions:
+    """Context passed to the sketch compiler when resolving ``add_sketch`` / ``update_sketch`` ops."""
+
+    existing_elements: Sequence[dict[str, Any]] = ()
+    representation_rules: str = ""
+    board_snapshot_bytes: bytes | None = None
+    board_snapshot_mime: str = "image/webp"
+
+
+@dataclass(frozen=True, slots=True)
+class SketchResolutionResult:
+    """Resolved whiteboard actions with compiled sketch shapes and fallback flag."""
+
+    actions: list[WhiteboardAction]
+    fallback_triggered: bool = False
+
+
+def _is_uncompiled_sketch(action: WhiteboardAction) -> bool:
+    """Return True when ``action`` is a sketch op that still needs vector compilation."""
+    return action.action in (WhiteboardActionType.ADD_SKETCH, WhiteboardActionType.UPDATE_SKETCH) and not action.shapes
+
+
+def _degrade_sketch_action(action: WhiteboardAction) -> WhiteboardAction | None:
+    """Fallback an ``add_sketch`` to a readable ``add_text_note``; drop failed ``update_sketch``."""
+    if action.action != WhiteboardActionType.ADD_SKETCH:
+        return None
+    fallback_text = (action.intent or action.label or "Sketch").strip()[:MAX_TEXT_NOTE_LENGTH]
+    return WhiteboardAction(
+        action=WhiteboardActionType.ADD_TEXT_NOTE,
+        element_id=action.element_id,
+        label=action.label or "Sketch",
+        text=fallback_text,
+        color=action.color,
+        imperfections=list(action.imperfections),
+    )
+
+
+def _find_prior_sketch(
+    element_id: str | None,
+    existing_elements: Sequence[dict[str, Any]],
+) -> tuple[str | None, tuple[dict[str, Any], ...]]:
+    """Lookup previous intent and shapes for an existing ``sketch`` element."""
+    if not element_id:
+        return None, ()
+    target = next(
+        (
+            el
+            for el in existing_elements
+            if el.get("id") == element_id and el.get("kind") == WhiteboardPrimitiveKind.SKETCH.value
+        ),
+        None,
+    )
+    if target is None:
+        return None, ()
+    params = target.get("params") or {}
+    prev_intent = str(params["intent"]) if params.get("intent") else None
+    return prev_intent, tuple(params.get("shapes") or ())
+
+
+async def _compile_single_sketch(
+    action: WhiteboardAction,
+    compiler: WhiteboardSketchCompiler,
+    opts: SketchResolutionOptions,
+) -> tuple[WhiteboardAction | None, bool]:
+    """Compile one sketch action or degrade gracefully on error."""
+    prev_intent, prev_shapes = (
+        _find_prior_sketch(action.element_id, opts.existing_elements)
+        if action.action == WhiteboardActionType.UPDATE_SKETCH
+        else (None, ())
+    )
+    request = SketchCompileRequest(
+        intent=action.intent or "",
+        label=action.label,
+        imperfections=tuple(action.imperfections),
+        representation_rules=opts.representation_rules,
+        previous_intent=prev_intent,
+        previous_shapes=prev_shapes,
+        board_snapshot_bytes=opts.board_snapshot_bytes,
+        board_snapshot_mime=opts.board_snapshot_mime,
+    )
+    try:
+        shapes = await compiler.compile(request)
+    except SketchCompileError:
+        logger.warning("whiteboard_sketch_fallback_applied", action=action.action.value, element_id=action.element_id)
+        return _degrade_sketch_action(action), True
+    return action.model_copy(update={"shapes": list(shapes)}), False
+
+
+def _plan_sketch_slots(
+    actions: Sequence[WhiteboardAction],
+    *,
+    has_compiler: bool,
+) -> tuple[list[WhiteboardAction | None], list[int], bool]:
+    """Partition actions into pass-throughs, degraded overflows, and pending compiler indices."""
+    slots: list[WhiteboardAction | None] = list(actions)
+    pending_indices: list[int] = []
+    degraded = False
+    for idx, action in enumerate(actions):
+        if not _is_uncompiled_sketch(action):
+            continue
+        if not has_compiler or len(pending_indices) >= MAX_SKETCHES_PER_TURN:
+            slots[idx] = _degrade_sketch_action(action)
+            degraded = True
+        else:
+            pending_indices.append(idx)
+    return slots, pending_indices, degraded
+
+
+async def resolve_sketch_actions(
+    actions: Sequence[WhiteboardAction],
+    compiler: WhiteboardSketchCompiler | None,
+    options: SketchResolutionOptions | None = None,
+) -> SketchResolutionResult:
+    """Compile pending sketch actions concurrently outside DB locks with graceful fallback."""
+    slots, pending_indices, fallback = _plan_sketch_slots(actions, has_compiler=compiler is not None)
+    if pending_indices and compiler is not None:
+        opts = options or SketchResolutionOptions()
+        outcomes = await asyncio.gather(
+            *(_compile_single_sketch(actions[idx], compiler, opts) for idx in pending_indices)
+        )
+        for idx, (compiled_action, did_fallback) in zip(pending_indices, outcomes, strict=True):
+            slots[idx] = compiled_action
+            fallback = fallback or did_fallback
+
+    return SketchResolutionResult(
+        actions=[item for item in slots if item is not None],
+        fallback_triggered=fallback,
     )
 
 

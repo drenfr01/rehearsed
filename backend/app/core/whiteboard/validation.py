@@ -25,11 +25,13 @@ _CREATE_ACTIONS = frozenset(
         WhiteboardActionType.ADD_TEXT_NOTE,
         WhiteboardActionType.ADD_ARRAY,
         WhiteboardActionType.ADD_NUMBER_LINE,
+        WhiteboardActionType.ADD_SKETCH,
     }
 )
 _TARGET_REQUIRED_ACTIONS = frozenset(
     {
         WhiteboardActionType.UPDATE_ELEMENT,
+        WhiteboardActionType.UPDATE_SKETCH,
         WhiteboardActionType.LABEL_ELEMENT,
         WhiteboardActionType.HIGHLIGHT,
         WhiteboardActionType.LINK_COLOR,

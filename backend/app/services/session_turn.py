@@ -501,6 +501,29 @@ class _TurnStreamRunner:
                 TurnStreamEvent(type=TurnStreamEventType.WHITEBOARD_UPDATE, turn_id=turn_id, payload=update_dict)
             )
 
+    async def _resolve_student_sketches(self, student_update: StudentBoardUpdate) -> StudentBoardUpdate:
+        """Compile pending student sketch ops outside DB locks using current board context."""
+        wb = self.params.whiteboard_context
+        existing_elements = wb.current_elements if wb is not None else ()
+        snapshot_bytes = self.params.snapshot_bytes if self.params.body.freehand_changed else None
+        sketch_res = await resolve_sketch_actions(
+            student_update.actions,
+            self.params.sketch_compiler,
+            SketchResolutionOptions(
+                existing_elements=existing_elements,
+                representation_rules=self.params.representation_rules,
+                board_snapshot_bytes=snapshot_bytes,
+                board_snapshot_mime=self.params.body.snapshot_mime_type.value,
+            ),
+        )
+        return StudentBoardUpdate(
+            turn_id=student_update.turn_id,
+            student_id=student_update.student_id,
+            actions=sketch_res.actions,
+            focused_element_id=student_update.focused_element_id,
+            fallback_triggered=student_update.fallback_triggered or sketch_res.fallback_triggered,
+        )
+
     async def _commit_whiteboard_post_llm(self, student_payload: dict[str, Any]) -> None:
         """Await optional artifact upload and run short Tx 2 persisting teacher+student board ops."""
         has_student_meta = student_payload.get("whiteboard_actions") is not None or bool(
@@ -515,26 +538,8 @@ class _TurnStreamRunner:
             capture=self.capture,
             out_queue=self.out_queue,
         )
-        student_update = _build_student_board_update(turn_id, student_payload)
-        existing_elements = (
-            self.params.whiteboard_context.current_elements if self.params.whiteboard_context is not None else ()
-        )
-        sketch_res = await resolve_sketch_actions(
-            student_update.actions,
-            self.params.sketch_compiler,
-            SketchResolutionOptions(
-                existing_elements=existing_elements,
-                representation_rules=self.params.representation_rules,
-                board_snapshot_bytes=self.params.snapshot_bytes,
-                board_snapshot_mime=self.params.body.snapshot_mime_type.value,
-            ),
-        )
-        resolved_student_update = StudentBoardUpdate(
-            turn_id=student_update.turn_id,
-            student_id=student_update.student_id,
-            actions=sketch_res.actions,
-            focused_element_id=student_update.focused_element_id,
-            fallback_triggered=student_update.fallback_triggered or sketch_res.fallback_triggered,
+        resolved_student_update = await self._resolve_student_sketches(
+            _build_student_board_update(turn_id, student_payload)
         )
         outcome = await commit_board_turn_with_payload(
             self.database_service,

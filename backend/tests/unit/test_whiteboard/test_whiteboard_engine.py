@@ -632,7 +632,16 @@ class TestWhiteboardSketchCore:
     def test_compiled_sketch_validates_all_shape_kinds_and_clamps_polyline_points(self) -> None:
         from pydantic import ValidationError
 
-        from app.core.whiteboard import CompiledSketch, SketchFillStyle, build_sketch_response_schema
+        from app.core.whiteboard import (
+            MAX_SKETCH_POLYLINE_POINTS,
+            MAX_SKETCH_SHAPES,
+            MAX_SKETCH_TEXT_LENGTH,
+            CompiledSketch,
+            SketchFillStyle,
+            SketchPolyline,
+            SketchRect,
+            build_sketch_response_schema,
+        )
 
         compiled = CompiledSketch.model_validate(
             {
@@ -648,19 +657,39 @@ class TestWhiteboardSketchCore:
             }
         )
         assert len(compiled.shapes) == 7
+        assert isinstance(compiled.shapes[0], SketchRect)
         assert compiled.shapes[0].fill == SketchFillStyle.HACHURE
         # Polyline points are clamped to [0, 100]
+        assert isinstance(compiled.shapes[4], SketchPolyline)
         assert compiled.shapes[4].points == [(0.0, 20.0), (50.0, 100.0), (90.0, 20.0)]
 
         with pytest.raises(ValidationError):
             CompiledSketch.model_validate({"shapes": []})
         with pytest.raises(ValidationError):
             CompiledSketch.model_validate({"shapes": [{"kind": "rect", "x": 10, "y": 20, "w": 0, "h": 10}]})
+        with pytest.raises(ValidationError, match="end_deg"):
+            CompiledSketch.model_validate(
+                {"shapes": [{"kind": "arc", "cx": 50, "cy": 50, "r": 20, "start_deg": 90, "end_deg": 90}]}
+            )
 
         schema = build_sketch_response_schema()
-        variants = schema["properties"]["shapes"]["items"]["anyOf"]
-        kinds = {v["properties"]["kind"]["enum"][0] for v in variants}
-        assert kinds == {"rect", "ellipse", "line", "arrow", "polyline", "arc", "text"}
+        serialized = json.dumps(schema)
+        for forbidden in ("$defs", "$ref", "prefixItems", "exclusiveMinimum", '"title"', '"default"'):
+            assert forbidden not in serialized
+        shapes_schema = schema["properties"]["shapes"]
+        assert shapes_schema["minItems"] == 1
+        assert shapes_schema["maxItems"] == MAX_SKETCH_SHAPES
+        variants = shapes_schema["items"]["anyOf"]
+        by_kind = {v["properties"]["kind"]["enum"][0]: v for v in variants}
+        assert set(by_kind) == {"rect", "ellipse", "line", "arrow", "polyline", "arc", "text"}
+        assert all("kind" in v["required"] for v in variants)
+        assert by_kind["rect"]["properties"]["x"]["minimum"] == 0.0
+        assert by_kind["rect"]["properties"]["x"]["maximum"] == 100.0
+        assert by_kind["rect"]["properties"]["w"]["minimum"] > 0.0
+        assert by_kind["polyline"]["properties"]["points"]["maxItems"] == MAX_SKETCH_POLYLINE_POINTS
+        assert by_kind["polyline"]["properties"]["points"]["items"]["minItems"] == 2
+        assert by_kind["polyline"]["properties"]["points"]["items"]["maxItems"] == 2
+        assert by_kind["text"]["properties"]["text"]["maxLength"] == MAX_SKETCH_TEXT_LENGTH
 
     def test_turn_schema_exposes_sketch_intent_without_raw_shapes(self) -> None:
         schema = build_turn_response_schema(["el_sketch_1"])
@@ -748,3 +777,33 @@ class TestWhiteboardSketchCore:
         narration = narrate_board(updated)
         assert "sketch 'Equal Thirds' (el_sketch_1)" in narration
         assert "Fraction bar with 3 equal parts" in narration
+
+        # update_sketch targeting a non-sketch element must not corrupt its params
+        group_state = apply_board_ops(
+            [],
+            [
+                WhiteboardAction(
+                    action=WhiteboardActionType.ADD_GROUP, element_id="el_g1", item_count=3, label="Tank 1"
+                )
+            ],
+            actor_id="teacher",
+            turn_index=1,
+        )
+        after_bad_sketch_update = apply_board_ops(
+            group_state,
+            [
+                WhiteboardAction.model_validate(
+                    {
+                        "action": "update_sketch",
+                        "element_id": "el_g1",
+                        "intent": "Try overwriting group",
+                        "shapes": [{"kind": "rect", "x": 10, "y": 20, "w": 30, "h": 30}],
+                    }
+                )
+            ],
+            actor_id="student_maya",
+            turn_index=2,
+        )
+        assert after_bad_sketch_update[0]["kind"] == "equal_groups"
+        assert "shapes" not in after_bad_sketch_update[0]["params"]
+        assert "intent" not in after_bad_sketch_update[0]["params"]

@@ -106,27 +106,25 @@ function drawLine(dc: DrawContext, shape: SketchLine): void {
 }
 
 function drawArrow(dc: DrawContext, shape: SketchArrow): void {
-  const opts = buildRoughOptions(dc, undefined, false);
   const x1 = px(dc.vp, shape.x1);
   const y1 = py(dc.vp, shape.y1);
   const x2 = px(dc.vp, shape.x2);
   const y2 = py(dc.vp, shape.y2);
+  if (Math.hypot(x2 - x1, y2 - y1) < 1) {
+    return;
+  }
+  const opts = buildRoughOptions(dc, undefined, false);
   dc.rc.line(x1, y1, x2, y2, opts);
   const angle = Math.atan2(y2 - y1, x2 - x1);
-  dc.rc.line(
-    x2,
-    y2,
-    x2 - ARROW_HEAD_LENGTH * Math.cos(angle - ARROW_HEAD_ANGLE_RAD),
-    y2 - ARROW_HEAD_LENGTH * Math.sin(angle - ARROW_HEAD_ANGLE_RAD),
-    opts,
-  );
-  dc.rc.line(
-    x2,
-    y2,
-    x2 - ARROW_HEAD_LENGTH * Math.cos(angle + ARROW_HEAD_ANGLE_RAD),
-    y2 - ARROW_HEAD_LENGTH * Math.sin(angle + ARROW_HEAD_ANGLE_RAD),
-    opts,
-  );
+  for (const offset of [-ARROW_HEAD_ANGLE_RAD, ARROW_HEAD_ANGLE_RAD]) {
+    dc.rc.line(
+      x2,
+      y2,
+      x2 - ARROW_HEAD_LENGTH * Math.cos(angle + offset),
+      y2 - ARROW_HEAD_LENGTH * Math.sin(angle + offset),
+      opts,
+    );
+  }
 }
 
 function drawPolyline(dc: DrawContext, shape: SketchPolyline): void {
@@ -145,6 +143,9 @@ function drawPolyline(dc: DrawContext, shape: SketchPolyline): void {
 }
 
 function drawArc(dc: DrawContext, shape: SketchArc): void {
+  if (shape.end_deg <= shape.start_deg) {
+    return;
+  }
   const diameter = ((shape.r * 2) / 100) * Math.min(dc.vp.width, dc.vp.height);
   const startRad = (shape.start_deg * Math.PI) / 180;
   const endRad = (shape.end_deg * Math.PI) / 180;
@@ -163,12 +164,17 @@ function drawArc(dc: DrawContext, shape: SketchArc): void {
 
 function drawText(dc: DrawContext, shape: SketchText): void {
   const fontSize = TEXT_SIZE_PX[shape.size ?? 'md'] ?? TEXT_SIZE_PX.md;
+  const x = px(dc.vp, shape.x);
+  const y = py(dc.vp, shape.y);
   dc.ctx.save();
   dc.ctx.font = `bold ${fontSize}px system-ui, -apple-system, sans-serif`;
-  dc.ctx.fillStyle = '#0f172a';
   dc.ctx.textAlign = 'center';
   dc.ctx.textBaseline = 'middle';
-  dc.ctx.fillText(shape.text, px(dc.vp, shape.x), py(dc.vp, shape.y));
+  dc.ctx.lineWidth = 3;
+  dc.ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  dc.ctx.strokeText(shape.text, x, y, dc.vp.width);
+  dc.ctx.fillStyle = '#0f172a';
+  dc.ctx.fillText(shape.text, x, y, dc.vp.width);
   dc.ctx.restore();
 }
 

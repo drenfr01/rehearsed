@@ -3,9 +3,11 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
+from google import genai
 
 from app.core.whiteboard import (
     MAX_SKETCHES_PER_TURN,
@@ -34,6 +36,13 @@ class _FakeSketchCompiler:
         return [SketchRect(x=10.0, y=20.0, w=80.0, h=40.0)]
 
 
+def _fake_genai_client(generate_content: Any) -> genai.Client:
+    """Build a minimal fake ``genai.Client`` exposing ``aio.models.generate_content``."""
+    return cast(
+        genai.Client, SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)))
+    )
+
+
 @pytest.mark.unit
 class TestGeminiSketchCompiler:
     """Verify prompt construction, structured JSON parsing, and timeout/error wrapping."""
@@ -48,9 +57,9 @@ class TestGeminiSketchCompiler:
             }
         )
         generate = AsyncMock(return_value=SimpleNamespace(text=payload))
-        fake_client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate)))
-
-        compiler = GeminiSketchCompiler(client=fake_client, model_name="gemini-helium", timeout_seconds=5.0)
+        compiler = GeminiSketchCompiler(
+            client=_fake_genai_client(generate), model_name="gemini-helium", timeout_seconds=5.0
+        )
         shapes = await compiler.compile(
             SketchCompileRequest(
                 intent="Make all 3 parts equal",
@@ -66,6 +75,7 @@ class TestGeminiSketchCompiler:
         assert len(shapes) == 2
         assert shapes[0].kind == "rect"
         assert generate.await_count == 1
+        assert generate.await_args is not None
         call_kwargs = generate.await_args.kwargs
         assert call_kwargs["model"] == "gemini-helium"
         contents = call_kwargs["contents"]
@@ -73,14 +83,11 @@ class TestGeminiSketchCompiler:
         assert "Make all 3 parts equal" in contents[0].text
         assert "3 unequal parts" in contents[0].text
         assert "Use clear labels." in contents[0].text
+        assert "whiteboard" in contents[0].text.lower()
         assert contents[1].inline_data.mime_type == "image/webp"
 
     async def test_wraps_invalid_json_and_timeout_as_sketch_compile_error(self) -> None:
-        bad_client = SimpleNamespace(
-            aio=SimpleNamespace(
-                models=SimpleNamespace(generate_content=AsyncMock(return_value=SimpleNamespace(text="{broken")))
-            )
-        )
+        bad_client = _fake_genai_client(AsyncMock(return_value=SimpleNamespace(text="{broken")))
         compiler = GeminiSketchCompiler(client=bad_client, model_name="gemini-helium", timeout_seconds=2.0)
         with pytest.raises(SketchCompileError):
             await compiler.compile(SketchCompileRequest(intent="Draw a triangle"))
@@ -89,7 +96,7 @@ class TestGeminiSketchCompiler:
             await asyncio.sleep(0.2)
             return SimpleNamespace(text="{}")
 
-        slow_client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=_slow)))
+        slow_client = _fake_genai_client(_slow)
         timeout_compiler = GeminiSketchCompiler(client=slow_client, model_name="gemini-helium", timeout_seconds=0.01)
         with pytest.raises(SketchCompileError, match="timed out"):
             await timeout_compiler.compile(SketchCompileRequest(intent="Draw a triangle"))
@@ -196,3 +203,18 @@ class TestClassroomSketchWiring:
         assert "add_sketch" in with_wb
         assert "update_sketch" in with_wb
         assert "add_sketch" not in without_wb
+
+    def test_sessions_extracts_representation_rules_from_nested_scenario_snapshot(self) -> None:
+        from app.api.v1.sessions import _snapshot_representation_rules
+        from app.models.simulation import SimulationSession
+
+        run = SimulationSession(
+            id="run-1",
+            user_id=1,
+            scenario_id=1,
+            research_subject_id="subj",
+            app_version="1",
+            prompt_template_version="v1",
+            scenario_snapshot={"scenario": {"whiteboard_enabled": True, "representation_rules": "Label all units."}},
+        )
+        assert _snapshot_representation_rules(run) == "Label all units."

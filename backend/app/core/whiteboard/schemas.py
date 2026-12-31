@@ -1,6 +1,6 @@
 """Semantic whiteboard primitives, actions, snapshots, imperfection flags, and JSON Schema builder."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from enum import StrEnum
 from typing import Annotated, Any
 
@@ -178,12 +178,30 @@ class FreehandStroke(BaseModel):
         return normalize_stroke_points(value)
 
 
+def _validate_group_fields(action: "WhiteboardAction") -> None:
+    """Ensure ``add_group`` specifies a valid item count."""
+    if action.item_count is None:
+        raise ValueError(f"add_group requires item_count in [{MIN_GROUP_ITEMS}, {MAX_GROUP_ITEMS}]")
+
+
 def _validate_linear_fields(action: "WhiteboardAction") -> None:
     """Ensure ``plot_linear_equation`` includes finite slope and y-intercept."""
     if action.slope is None:
         raise ValueError("plot_linear_equation requires finite slope in [-100, 100]")
     if action.y_intercept is None:
         raise ValueError("plot_linear_equation requires finite y_intercept in [-100, 100]")
+
+
+def _validate_text_note_fields(action: "WhiteboardAction") -> None:
+    """Ensure ``add_text_note`` specifies non-empty text."""
+    if not (action.text or "").strip():
+        raise ValueError("add_text_note requires non-empty text")
+
+
+def _validate_array_fields(action: "WhiteboardAction") -> None:
+    """Ensure ``add_array`` specifies both row and column dimensions."""
+    if action.rows is None or action.cols is None:
+        raise ValueError(f"add_array requires rows and cols in [{MIN_ARRAY_DIM}, {MAX_ARRAY_DIM}]")
 
 
 def _validate_number_line_fields(action: "WhiteboardAction") -> None:
@@ -200,6 +218,24 @@ def _validate_sketch_fields(action: "WhiteboardAction") -> None:
         raise ValueError(f"{action.action.value} requires non-empty intent")
 
 
+def _validate_update_element_fields(action: "WhiteboardAction") -> None:
+    """Ensure ``update_element`` preserves ordered number-line bounds when both are set."""
+    if action.min_value is not None and action.max_value is not None and action.min_value >= action.max_value:
+        raise ValueError("update_element requires min_value < max_value")
+
+
+_ACTION_FIELD_VALIDATORS: dict[WhiteboardActionType, Callable[["WhiteboardAction"], None]] = {
+    WhiteboardActionType.ADD_GROUP: _validate_group_fields,
+    WhiteboardActionType.PLOT_LINEAR_EQUATION: _validate_linear_fields,
+    WhiteboardActionType.ADD_TEXT_NOTE: _validate_text_note_fields,
+    WhiteboardActionType.ADD_ARRAY: _validate_array_fields,
+    WhiteboardActionType.ADD_NUMBER_LINE: _validate_number_line_fields,
+    WhiteboardActionType.ADD_SKETCH: _validate_sketch_fields,
+    WhiteboardActionType.UPDATE_SKETCH: _validate_sketch_fields,
+    WhiteboardActionType.UPDATE_ELEMENT: _validate_update_element_fields,
+}
+
+
 class WhiteboardAction(_WhiteboardCommonParams):
     """Single semantic mutation targeting the shared whiteboard."""
 
@@ -210,25 +246,9 @@ class WhiteboardAction(_WhiteboardCommonParams):
     @model_validator(mode="after")
     def _require_action_fields(self) -> "WhiteboardAction":
         """Enforce required action-specific fields at construction time."""
-        if self.action == WhiteboardActionType.ADD_GROUP and self.item_count is None:
-            raise ValueError(f"add_group requires item_count in [{MIN_GROUP_ITEMS}, {MAX_GROUP_ITEMS}]")
-        if self.action == WhiteboardActionType.PLOT_LINEAR_EQUATION:
-            _validate_linear_fields(self)
-        if self.action == WhiteboardActionType.ADD_TEXT_NOTE and not (self.text or "").strip():
-            raise ValueError("add_text_note requires non-empty text")
-        if self.action == WhiteboardActionType.ADD_ARRAY and (self.rows is None or self.cols is None):
-            raise ValueError(f"add_array requires rows and cols in [{MIN_ARRAY_DIM}, {MAX_ARRAY_DIM}]")
-        if self.action == WhiteboardActionType.ADD_NUMBER_LINE:
-            _validate_number_line_fields(self)
-        if self.action in (WhiteboardActionType.ADD_SKETCH, WhiteboardActionType.UPDATE_SKETCH):
-            _validate_sketch_fields(self)
-        if (
-            self.action == WhiteboardActionType.UPDATE_ELEMENT
-            and self.min_value is not None
-            and self.max_value is not None
-            and self.min_value >= self.max_value
-        ):
-            raise ValueError("update_element requires min_value < max_value")
+        validator = _ACTION_FIELD_VALIDATORS.get(self.action)
+        if validator is not None:
+            validator(self)
         return self
 
 

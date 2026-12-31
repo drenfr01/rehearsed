@@ -161,12 +161,20 @@ def _safe_export_filename(run_id: str, ext: str) -> str:
     return f"{clean}_export.{ext}"
 
 
+def _snapshot_scenario(run: SimulationSession) -> dict[str, Any]:
+    """Return the nested ``scenario`` dict from a run's frozen snapshot, or empty dict."""
+    snap_scenario = (run.scenario_snapshot or {}).get("scenario")
+    return snap_scenario if isinstance(snap_scenario, dict) else {}
+
+
 def _is_whiteboard_enabled(run: SimulationSession) -> bool:
     """Resolve ``whiteboard_enabled`` from the run's frozen scenario snapshot."""
-    snap_scenario = (run.scenario_snapshot or {}).get("scenario")
-    if isinstance(snap_scenario, dict):
-        return bool(snap_scenario.get("whiteboard_enabled", False))
-    return False
+    return bool(_snapshot_scenario(run).get("whiteboard_enabled", False))
+
+
+def _snapshot_representation_rules(run: SimulationSession) -> str:
+    """Resolve ``representation_rules`` from the run's frozen scenario snapshot."""
+    return str(_snapshot_scenario(run).get("representation_rules") or "")
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,7 +322,7 @@ async def stream_session_turn(
         artifact_service=deps.artifact_service,
         tts_model_name=prepared.tts_model_name,
         sketch_compiler=deps.sketch_compiler,
-        representation_rules=str((prepared.run.scenario_snapshot or {}).get("representation_rules") or ""),
+        representation_rules=_snapshot_representation_rules(prepared.run),
     )
     event_source = execute_session_turn_events(
         params,

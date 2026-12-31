@@ -1,6 +1,6 @@
 """Pure deterministic whiteboard reducer and freehand stroke normalizer."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from app.core.whiteboard.schemas import (
@@ -72,15 +72,20 @@ def _number_line_params(action: WhiteboardAction) -> dict[str, Any]:
     return params
 
 
+def _dump_sketch_shapes(action: WhiteboardAction) -> list[dict[str, Any]]:
+    """Serialize compiled ``SketchShape`` models into JSON-safe dictionaries."""
+    return [shape.model_dump(mode="json") for shape in (action.shapes or ())]
+
+
 def _sketch_params(action: WhiteboardAction) -> dict[str, Any]:
     """Build parameter dict for a ``sketch`` element."""
     return {
         "intent": (action.intent or "").strip(),
-        "shapes": [shape.model_dump(mode="json") for shape in (action.shapes or ())],
+        "shapes": _dump_sketch_shapes(action),
     }
 
 
-_KIND_PARAM_BUILDERS: dict[WhiteboardPrimitiveKind, Any] = {
+_KIND_PARAM_BUILDERS: dict[WhiteboardPrimitiveKind, Callable[[WhiteboardAction], dict[str, Any]]] = {
     WhiteboardPrimitiveKind.EQUAL_GROUPS: lambda a: {"item_count": a.item_count if a.item_count is not None else 0},
     WhiteboardPrimitiveKind.COORDINATE_PLANE: lambda a: {
         "slope": a.slope if a.slope is not None else 1.0,
@@ -164,7 +169,7 @@ def _apply_sketch_updates(params: dict[str, Any], action: WhiteboardAction) -> N
     """Copy non-null fields from an ``update_sketch`` action into ``params``."""
     params["intent"] = (action.intent or "").strip()
     if action.shapes is not None:
-        params["shapes"] = [shape.model_dump(mode="json") for shape in action.shapes]
+        params["shapes"] = _dump_sketch_shapes(action)
     if action.label is not None:
         params["label"] = action.label
     if action.color is not None:
@@ -194,6 +199,8 @@ def _mutate_element(
     turn_index: int,
 ) -> None:
     """Apply an in-place attribute mutation to a copied element dict."""
+    if action.action == WhiteboardActionType.UPDATE_SKETCH and el.get("kind") != WhiteboardPrimitiveKind.SKETCH.value:
+        return
     params = dict(el.get("params") or {})
     if action.action == WhiteboardActionType.UPDATE_ELEMENT:
         _apply_param_updates(params, action)

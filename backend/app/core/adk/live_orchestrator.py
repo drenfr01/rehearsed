@@ -26,6 +26,7 @@ from app.core.adk.telemetry import adk_trace_context
 from app.core.config import GeminiLiveBackend, settings
 from app.core.logging import logger
 from app.core.whiteboard.sketch_compiler import WhiteboardSketchCompiler
+from app.core.whiteboard.sketch_schemas import SKETCH_USE_CASES_SUMMARY
 from app.models.agent_llm_config import ThinkingLevel, supports_live_thinking_level
 from app.services.database.base import DatabaseService
 from app.services.voice_design import is_custom_voice_id
@@ -225,6 +226,24 @@ def translate_live_event(event: Event) -> list[LiveOutboundFrame]:
     ]
 
 
+_LIVE_WHITEBOARD_GUIDANCE = (
+    "\n\n## Shared Whiteboard\n"
+    "You have blocking whiteboard tools that immediately update the shared board:\n"
+    "- Use `add_text_note(text, label)` for equations (like '12 ÷ 3 = 4'), expressions, or written notes—never `draw_equal_groups`.\n"
+    "- Use `add_boxes(count, label_prefix)` for empty containers/tanks (e.g., 4 empty tanks -> `add_boxes(count=4, label_prefix='Tank')`), "
+    "or `draw_equal_groups(group_count, items_per_group, label_prefix)` with `items_per_group=0` for empty groups.\n"
+    "- Never represent N empty containers by drawing 1 group with N items inside it.\n"
+    "- Use `draw_equal_groups(group_count, items_per_group, label_prefix)` in a single call for multiple equal groups (e.g., 3 tanks of 3 fish -> `group_count=3, items_per_group=3`).\n"
+    "- Use `plot_linear_equation`, `add_array`, or `add_number_line` for lines, grids, and number lines.\n"
+    "- Use `draw_sketch(intent, label)` for any custom freehand-style drawing not covered above "
+    f"({SKETCH_USE_CASES_SUMMARY}). Describe exact counts, shading, labels, and any "
+    "intentional student mistakes clearly in `intent`.\n"
+    "- Use `update_sketch(element_id, intent, label)` to revise an existing sketch card.\n"
+    "- Use `update_whiteboard_element`, `annotate_whiteboard_element`, `erase_whiteboard_element`, or `clear_whiteboard` with exact `element_id` values from `[Whiteboard Update]` or prior tool responses.\n"
+    "- Never claim you drew, updated, or erased something unless you actually called the tool and received `status: 'ok'`. If a tool returns `status: 'rejected'`, fix the arguments and retry."
+)
+
+
 class ADKLiveOrchestrator:
     """Runs 1-on-1 Gemini Live voice sessions via ADK ``Runner.run_live()``."""
 
@@ -262,23 +281,7 @@ class ADKLiveOrchestrator:
         """Append structured whiteboard tool rules when ``whiteboard_enabled`` is True."""
         if not spec.whiteboard_enabled:
             return spec.system_prompt
-        extra = (
-            "\n\n## Shared Whiteboard\n"
-            "You have blocking whiteboard tools that immediately update the shared board:\n"
-            "- Use `add_text_note(text, label)` for equations (like '12 ÷ 3 = 4'), expressions, or written notes—never `draw_equal_groups`.\n"
-            "- Use `add_boxes(count, label_prefix)` for empty containers/tanks (e.g., 4 empty tanks -> `add_boxes(count=4, label_prefix='Tank')`), "
-            "or `draw_equal_groups(group_count, items_per_group, label_prefix)` with `items_per_group=0` for empty groups.\n"
-            "- Never represent N empty containers by drawing 1 group with N items inside it.\n"
-            "- Use `draw_equal_groups(group_count, items_per_group, label_prefix)` in a single call for multiple equal groups (e.g., 3 tanks of 3 fish -> `group_count=3, items_per_group=3`).\n"
-            "- Use `plot_linear_equation`, `add_array`, or `add_number_line` for lines, grids, and number lines.\n"
-            "- Use `draw_sketch(intent, label)` for any custom freehand-style drawing not covered above "
-            "(fraction bars/pies, tape diagrams, tally marks, number bonds, geometry/angles, base-ten blocks, "
-            "open number-line jumps, or story drawings). Describe exact counts, shading, labels, and any "
-            "intentional student mistakes clearly in `intent`.\n"
-            "- Use `update_sketch(element_id, intent, label)` to revise an existing sketch card.\n"
-            "- Use `update_whiteboard_element`, `annotate_whiteboard_element`, `erase_whiteboard_element`, or `clear_whiteboard` with exact `element_id` values from `[Whiteboard Update]` or prior tool responses.\n"
-            "- Never claim you drew, updated, or erased something unless you actually called the tool and received `status: 'ok'`. If a tool returns `status: 'rejected'`, fix the arguments and retry."
-        )
+        extra = _LIVE_WHITEBOARD_GUIDANCE
         if spec.representation_rules.strip():
             extra += f"\nRepresentation rules: {spec.representation_rules.strip()}"
         return spec.system_prompt + extra

@@ -12,6 +12,7 @@ from google.genai import types
 from app.core.adk.types import HistorySummary, InlineFeedbackConfig, StudentProfile
 from app.core.prompts.feedback import format_feedback_instructions
 from app.core.prompts.students import STUDENT_SYSTEM_INSTRUCTIONS_TEMPLATE
+from app.core.whiteboard.sketch_schemas import SKETCH_USE_CASES_SUMMARY
 from app.core.whiteboard.validation import unwrap_whiteboard_dialogue
 
 DEFAULT_HISTORY_EVENT_LIMIT = 80
@@ -50,8 +51,7 @@ _CLASSROOM_WHITEBOARD_GUIDANCE = (
     "- Use structured primitives (`add_group`, `add_box`, `add_text_note`, `add_array`, `add_number_line`, "
     "`plot_linear_equation`) for equal groups, boxes, notes/equations, grids, number lines, and linear graphs.\n"
     "- Use `add_sketch` with a clear visual `intent` and `label` for any custom freehand-style drawing "
-    "(fraction bars/pies, tape diagrams, tally marks, number bonds, geometry/angles, base-ten blocks, "
-    "open number-line jumps, or word-problem drawings). Specify exact counts, shading, labels, and any "
+    f"({SKETCH_USE_CASES_SUMMARY}). Specify exact counts, shading, labels, and any "
     "intentional student mistakes directly in `intent`.\n"
     "- Use `update_sketch` with `element_id` and updated `intent` to revise an existing sketch card.\n"
     "- Only target existing `element_id` values shown in `[Whiteboard]` context.\n"

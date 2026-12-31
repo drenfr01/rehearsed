@@ -15,6 +15,7 @@ from app.core.whiteboard.schemas import (
     MAX_ACTIONS_PER_TURN,
     WhiteboardAction,
     WhiteboardActionType,
+    WhiteboardPrimitiveKind,
 )
 from app.core.whiteboard.sketch_compiler import WhiteboardSketchCompiler
 from app.services.database.base import DatabaseService
@@ -388,11 +389,56 @@ def _build_mutation_tools(deps: LiveWhiteboardToolDeps, lock: asyncio.Lock) -> l
     ]
 
 
-async def _load_current_elements(deps: LiveWhiteboardToolDeps) -> list[dict[str, Any]]:
-    """Read current board elements in a short read-only UoW before sketch compilation."""
-    async with deps.database_service.unit_of_work() as uow:
-        state = await uow.simulation_sessions.get_whiteboard_state(deps.run_id)
+async def _load_current_elements(deps: LiveWhiteboardToolDeps) -> list[dict[str, Any]] | None:
+    """Read current board elements in a short read-only UoW, or ``None`` on DB failure."""
+    try:
+        async with deps.database_service.unit_of_work() as uow:
+            state = await uow.simulation_sessions.get_whiteboard_state(deps.run_id)
+    except SQLAlchemyError as exc:
+        logger.error("live_whiteboard_load_elements_failed", run_id=deps.run_id, error=str(exc))
+        return None
     return list(state.elements or []) if state is not None else []
+
+
+def _validate_sketch_target(existing: Sequence[dict[str, Any]], element_id: str) -> str | None:
+    """Ensure ``element_id`` exists on the board and is a ``sketch`` element."""
+    target = next((el for el in existing if el.get("id") == element_id), None)
+    if target is None:
+        return f"unknown target element_id '{element_id}'"
+    if target.get("kind") != WhiteboardPrimitiveKind.SKETCH.value:
+        return f"element '{element_id}' is not a sketch"
+    return None
+
+
+async def _compile_and_commit_sketch(
+    deps: LiveWhiteboardToolDeps,
+    lock: asyncio.Lock,
+    tool_name: str,
+    action: WhiteboardAction,
+    *,
+    existing_elements: Sequence[dict[str, Any]] = (),
+) -> dict[str, Any]:
+    """Compile one sketch action outside the tool lock and commit atomically."""
+    resolved = await resolve_sketch_actions(
+        [action],
+        deps.sketch_compiler,
+        SketchResolutionOptions(
+            existing_elements=existing_elements,
+            representation_rules=deps.representation_rules,
+        ),
+    )
+    if not resolved.actions:
+        return {"status": "error", "error": "Could not compile revised sketch right now."}
+    return await _commit_live_actions(
+        deps,
+        lock,
+        _LiveCommitRequest(
+            tool_name=tool_name,
+            actions=tuple(resolved.actions),
+            focused_element_id=action.element_id,
+            fallback_triggered=resolved.fallback_triggered,
+        ),
+    )
 
 
 def _build_sketch_tools(deps: LiveWhiteboardToolDeps, lock: asyncio.Lock) -> list[FunctionTool]:
@@ -413,20 +459,7 @@ def _build_sketch_tools(deps: LiveWhiteboardToolDeps, lock: asyncio.Lock) -> lis
             action = WhiteboardAction(action=WhiteboardActionType.ADD_SKETCH, intent=intent, label=label)
         except ValidationError as exc:
             return _reject(deps, "draw_sketch", str(exc))
-        resolved = await resolve_sketch_actions(
-            [action],
-            deps.sketch_compiler,
-            SketchResolutionOptions(representation_rules=deps.representation_rules),
-        )
-        return await _commit_live_actions(
-            deps,
-            lock,
-            _LiveCommitRequest(
-                tool_name="draw_sketch",
-                actions=tuple(resolved.actions),
-                fallback_triggered=resolved.fallback_triggered,
-            ),
-        )
+        return await _compile_and_commit_sketch(deps, lock, "draw_sketch", action)
 
     async def update_sketch(element_id: str, intent: str, label: str | None = None) -> dict[str, Any]:
         """Revise an existing sketch card on the whiteboard based on updated instructions.
@@ -446,24 +479,16 @@ def _build_sketch_tools(deps: LiveWhiteboardToolDeps, lock: asyncio.Lock) -> lis
         except ValidationError as exc:
             return _reject(deps, "update_sketch", str(exc))
         existing = await _load_current_elements(deps)
-        if not any(el.get("id") == element_id for el in existing):
-            return _reject(deps, "update_sketch", f"unknown target element_id '{element_id}'")
-        resolved = await resolve_sketch_actions(
-            [action],
-            deps.sketch_compiler,
-            SketchResolutionOptions(existing_elements=existing, representation_rules=deps.representation_rules),
-        )
-        if not resolved.actions:
-            return {"status": "error", "error": "Could not compile revised sketch right now."}
-        return await _commit_live_actions(
+        if existing is None:
+            return {"status": "error", "error": "Could not load whiteboard state."}
+        if err := _validate_sketch_target(existing, element_id):
+            return _reject(deps, "update_sketch", err)
+        return await _compile_and_commit_sketch(
             deps,
             lock,
-            _LiveCommitRequest(
-                tool_name="update_sketch",
-                actions=tuple(resolved.actions),
-                focused_element_id=element_id,
-                fallback_triggered=resolved.fallback_triggered,
-            ),
+            "update_sketch",
+            action,
+            existing_elements=existing,
         )
 
     return [FunctionTool(draw_sketch), FunctionTool(update_sketch)]
